@@ -1,0 +1,63 @@
+name: scoring-sw-dev
+
+services:
+  postgres:
+    image: postgres:16.6-alpine3.21
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sw_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sw_dev_loopback_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-scoring_sw}
+      TZ: UTC
+    command:
+      - "postgres"
+      - "-c"
+      - "timezone=UTC"
+      - "-c"
+      - "statement_timeout=15000"
+      - "-c"
+      - "lock_timeout=5000"
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - sw_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-sw_app} -d $${POSTGRES_DB:-scoring_sw}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  redis:
+    image: redis:7.4.1-alpine3.21
+    restart: unless-stopped
+    command:
+      - "redis-server"
+      - "--bind"
+      - "0.0.0.0"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "128mb"
+      - "--maxmemory-policy"
+      - "noeviction"
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - sw_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+
+volumes:
+  sw_pgdata:
+  sw_redisdata:

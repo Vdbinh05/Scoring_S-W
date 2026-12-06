@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IELTS AI Lab Synthetic Dataset & Reference Corpus Schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["dataset_version", "synthetic_disclaimer", "items"],
+  "properties": {
+    "dataset_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "synthetic_disclaimer": {
+      "type": "string",
+      "const": "synthetic_input; not an accuracy measurement"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "split",
+          "synthetic_label",
+          "skill",
+          "task",
+          "topic_tags",
+          "prompt",
+          "answer",
+          "pedagogical_notes"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "split": {
+            "type": "string",
+            "enum": ["practice_reference", "adversarial_regression", "calibration_holdout", "locked_test"]
+          },
+          "synthetic_label": {
+            "type": "string",
+            "const": "synthetic_input; not an accuracy measurement"
+          },
+          "skill": { "type": "string", "enum": ["writing"] },
+          "task": { "type": "string", "enum": ["task2"] },
+          "topic_tags": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "prompt": { "type": "string", "minLength": 1 },
+          "answer": { "type": "string", "minLength": 1 },
+          "pedagogical_notes": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

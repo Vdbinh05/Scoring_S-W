@@ -1,0 +1,66 @@
+"""Scoring package exports (PEP 562 lazy imports to guarantee zero circular import order sensitivity)."""
+from __future__ import annotations
+
+from typing import Any
+
+__all__ = [
+    "AdjudicationResult",
+    "BlindScoringInput",
+    "LimitationNotice",
+    "LockedDatasetSplitError",
+    "MaterializedAssessmentResult",
+    "PROTOCOL_VERSION",
+    "RUBRIC_SOURCE_IDS",
+    "RUBRIC_VERSION",
+    "ReferenceGuidanceHit",
+    "SOURCES_VERIFIED_DATE",
+    "SafeBM25Retriever",
+    "ScoringInvariantError",
+    "TASK2_CLEAN_ROOM_RUBRIC",
+    "TASK2_CRITERIA_ORDER",
+    "VALID_HALF_BANDS",
+    "ValidatedCriterionResult",
+    "adjudicate_blind_evaluations",
+    "build_isolated_examiner_messages",
+    "compute_task_overall_band",
+    "enforce_assessment_cross_field_invariants",
+    "execute_blind_task2_scoring",
+    "normalize_band_or_none",
+    "round_ielts_half_band",
+]
+
+_MODULE_MAP: dict[str, str] = {
+    "AdjudicationResult": "services.scoring.adjudicator",
+    "adjudicate_blind_evaluations": "services.scoring.adjudicator",
+    "MaterializedAssessmentResult": "services.scoring.engine",
+    "ValidatedCriterionResult": "services.scoring.engine",
+    "execute_blind_task2_scoring": "services.scoring.engine",
+    "LimitationNotice": "services.scoring.invariants",
+    "ScoringInvariantError": "services.scoring.invariants",
+    "VALID_HALF_BANDS": "services.scoring.invariants",
+    "compute_task_overall_band": "services.scoring.invariants",
+    "enforce_assessment_cross_field_invariants": "services.scoring.invariants",
+    "normalize_band_or_none": "services.scoring.invariants",
+    "round_ielts_half_band": "services.scoring.invariants",
+    "BlindScoringInput": "services.scoring.prompts",
+    "build_isolated_examiner_messages": "services.scoring.prompts",
+    "LockedDatasetSplitError": "services.scoring.retrieval",
+    "ReferenceGuidanceHit": "services.scoring.retrieval",
+    "SafeBM25Retriever": "services.scoring.retrieval",
+    "PROTOCOL_VERSION": "services.scoring.rubric",
+    "RUBRIC_SOURCE_IDS": "services.scoring.rubric",
+    "RUBRIC_VERSION": "services.scoring.rubric",
+    "SOURCES_VERIFIED_DATE": "services.scoring.rubric",
+    "TASK2_CLEAN_ROOM_RUBRIC": "services.scoring.rubric",
+    "TASK2_CRITERIA_ORDER": "services.scoring.rubric",
+}
+
+
+def __getattr__(name: str) -> Any:
+    mod_name = _MODULE_MAP.get(name)
+    if mod_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    mod = importlib.import_module(mod_name)
+    return getattr(mod, name)

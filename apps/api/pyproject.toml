@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scoring-sw-api"
+version = "0.2.0"
+description = "IELTS AI Lab (Scoring S&W) FastAPI modular monolith & worker"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "pydantic>=2.10.0",
+  "pydantic-settings>=2.6.0",
+  "email-validator>=2.2.0",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "alembic>=1.14.0",
+  "asyncpg>=0.30.0",
+  "psycopg[binary]>=3.2.0",
+  "aiosqlite>=0.20.0",
+  "argon2-cffi>=23.1.0",
+  "httpx>=0.28.0",
+  "arq>=0.26.0",
+  "redis>=5.2.0",
+]
+
+[project.scripts]
+seed-dev-users = "app.cli:seed_dev_users_main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+  "hypothesis>=6.120.0",
+  "jsonschema>=4.23.0",
+  "openapi-spec-validator>=0.7.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = [".", "../.."]
+testpaths = ["tests"]
+markers = [
+  "unit: fast deterministic unit tests",
+  "integration: loopback HTTP and database integration tests",
+  "property: Hypothesis property-based tests",
+  "contract: OpenAPI 3.1 contract parity tests",
+  "security: auth, CSRF, CORS, BOLA, upload, and redaction tests",
+  "postgres: tests requiring a live PostgreSQL server on 127.0.0.1:5432",
+]

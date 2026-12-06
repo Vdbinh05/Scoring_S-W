@@ -29,18 +29,18 @@ htmlcov/
 *.pem
 *.key
 
-# Local databases & private storage
+# Local databases & private storage (anchored to repo root)
 *.db
 *.sqlite
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal
-storage/
-uploads/
-tmp/
+/storage/
+/uploads/
+/tmp/
 
 # Logs & OS artifacts
-logs/
+/logs/
 *.log
 .DS_Store
 Thumbs.db
