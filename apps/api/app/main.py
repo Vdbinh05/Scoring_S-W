@@ -17,7 +17,7 @@ from app.db.session import build_async_engine, build_session_factory
 from app.errors import AppError
 from app.logging_utils import configure_safe_logging
 from app.middleware import RequestIdAndBodyLimitMiddleware, generate_request_id
-from app.routers import auth, assessments, capabilities, disputes, jobs, submissions
+from app.routers import assessments, auth, capabilities, disputes, gated, jobs, submissions
 from app.security import SlidingWindowRateLimiter
 from app.services.provider_policy import has_configured_cloud_provider
 from services.providers.adapters import (
@@ -262,6 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(assessments.router)
     app.include_router(jobs.router)
     app.include_router(disputes.router)
+    app.include_router(gated.router)
 
     return app
 

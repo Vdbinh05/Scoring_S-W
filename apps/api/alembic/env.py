@@ -18,9 +18,9 @@ for p in (str(API_ROOT), str(REPO_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from app.config import get_settings  # noqa: E402
-from app.db import models as _models  # noqa: E402, F401
-from app.db.base import Base  # noqa: E402
+from app.config import get_settings
+from app.db import models as _models  # noqa: F401
+from app.db.base import Base
 
 config = context.config
 

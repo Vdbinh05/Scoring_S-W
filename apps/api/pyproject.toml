@@ -19,6 +19,7 @@ dependencies = [
   "psycopg[binary]>=3.2.0",
   "aiosqlite>=0.20.0",
   "argon2-cffi>=23.1.0",
+  "cryptography>=43.0.0",
   "httpx>=0.28.0",
   "arq>=0.26.0",
   "redis>=5.2.0",
@@ -26,6 +27,7 @@ dependencies = [
 
 [project.scripts]
 seed-dev-users = "app.cli:seed_dev_users_main"
+sw-bench = "app.bench_cli:main"
 
 [dependency-groups]
 dev = [
@@ -34,6 +36,8 @@ dev = [
   "hypothesis>=6.120.0",
   "jsonschema>=4.23.0",
   "openapi-spec-validator>=0.7.1",
+  "ruff>=0.8.0",
+  "schemathesis>=3.38.0",
 ]
 
 [tool.hatch.build.targets.wheel]

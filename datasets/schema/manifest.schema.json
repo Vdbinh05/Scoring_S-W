@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IELTS AI Lab Benchmark Manifest Schema (sw-bench-v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "dataset_id", "synthetic_disclaimer", "items"],
+  "properties": {
+    "manifest_version": {
+      "type": "string",
+      "enum": ["sw-bench-manifest-v1"]
+    },
+    "dataset_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "synthetic_disclaimer": {
+      "type": ["string", "null"]
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "split",
+          "source_kind",
+          "synthetic_label",
+          "writer_group",
+          "prompt_group",
+          "skill",
+          "task",
+          "prompt",
+          "answer",
+          "human_labels",
+          "self_reported_band"
+        ],
+        "properties": {
+          "item_id": { "type": "string", "minLength": 1 },
+          "split": {
+            "type": "string",
+            "enum": ["development", "reference", "calibration", "locked_test"]
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": ["synthetic_input", "human_scored_sample", "self_report", "format_example"]
+          },
+          "synthetic_label": {
+            "type": ["string", "null"]
+          },
+          "writer_group": { "type": "string", "minLength": 1 },
+          "prompt_group": { "type": "string", "minLength": 1 },
+          "skill": { "type": "string", "enum": ["writing"] },
+          "task": { "type": "string", "enum": ["task2", "task1"] },
+          "prompt": { "type": "string", "minLength": 1 },
+          "answer": { "type": "string", "minLength": 1 },
+          "human_labels": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["overall", "criteria"],
+                "properties": {
+                  "overall": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 },
+                  "criteria": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "TR": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 },
+                      "TA": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 },
+                      "CC": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 },
+                      "LR": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 },
+                      "GRA": { "type": ["number", "null"], "minimum": 1.0, "maximum": 9.0, "multipleOf": 0.5 }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "self_reported_band": {
+            "type": ["number", "null"],
+            "minimum": 1.0,
+            "maximum": 9.0,
+            "multipleOf": 0.5
+          }
+        }
+      }
+    }
+  }
+}

@@ -7,18 +7,18 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.config import Settings
 from app.db.base import Base
 from app.logging_utils import RedactingLogFilter, sanitize_mapping
 from app.main import create_app
+from tests.conftest import authenticate_client
+
 from services.storage.guards import (
     StorageGuardError,
     resolve_safe_private_path,
     verify_audio_magic_bytes,
 )
 from services.worker.runner import AssessmentWorker
-from tests.conftest import authenticate_client
 
 
 @pytest.mark.security

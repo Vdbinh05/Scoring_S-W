@@ -43,17 +43,17 @@ async def create_submission(
 ) -> CreateSubmissionResponse:
     if payload.task != "task2":
         raise AppError(
-            status_code=422,
+            status_code=403,
             code="feature_unavailable",
-            message="Writing Task 1 is currently feature-gated; only task='task2' is active in Milestone B2.",
+            message="Writing Task 1 is currently feature-gated; only task='task2' is active.",
             retryable=False,
         )
 
     if payload.provider_id is not None and payload.provider_id not in KNOWN_PROVIDER_IDS:
         raise AppError(
-            status_code=422,
-            code="unknown_provider",
-            message=f"Unknown provider_id '{payload.provider_id}'.",
+            status_code=403,
+            code="provider_not_allowed",
+            message=f"Provider '{payload.provider_id}' is not enabled in the server allowlist.",
             retryable=False,
         )
 

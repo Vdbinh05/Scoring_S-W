@@ -5,14 +5,12 @@ import hashlib
 import json
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app._paths import REPO_ROOT
-from app.db.base import Base
 from app.db import models as _models  # noqa: F401
+from app.db.base import Base
 from app.main import create_app
 
 EXPECTED_CONTRACT_SHA256 = "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e"

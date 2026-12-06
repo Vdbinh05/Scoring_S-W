@@ -2,26 +2,26 @@
 - Truthful `/api/v1/capabilities` & missing-credentials job deferral (no fake 200 scores).
 - Real `httpx` provider adapters (Gemini Dec 2026 allowlist & free-tier gate, Groq 429 Retry-After -> deferred, OpenRouter `:free` allowlist + data_collection='deny', circuit breaker, key rotation).
 - Idempotency replay vs 409 conflict, `mock` vs `daily`/`advanced` separation, stale-lease crash reconciliation, BM25 `locked_test` hard block, and dual-examiner adjudication without mechanical averaging.
-- All 4 adversarial Writing Task 2 cases `L1`–`L4` from `@learner` (#10).
+- All 4 adversarial Writing Task 2 cases `L1`-`L4` from `@learner` (#10).
 """
 from __future__ import annotations
 
 import json
 from datetime import timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select
-
 from app._paths import REPO_ROOT
 from app.config import Settings
 from app.db.base import Base
 from app.db.models import AssessmentJob
 from app.ids import utc_now
 from app.main import create_app
+from sqlalchemy import select
+from tests.conftest import authenticate_client
+
 from services.providers.adapters import (
     GeminiAdapter,
     GroqAdapter,
@@ -41,7 +41,6 @@ from services.scoring.engine import execute_blind_task2_scoring
 from services.scoring.prompts import BlindScoringInput
 from services.scoring.retrieval import LockedDatasetSplitError, SafeBM25Retriever
 from services.worker.runner import AssessmentWorker
-from tests.conftest import authenticate_client
 
 
 def _load_adversarial_cases() -> dict[str, dict[str, Any]]:

@@ -10,14 +10,14 @@ import asyncio
 import os
 
 import pytest
-
 from app.db.models import Assessment, AssessmentJob, Submission, User
 from app.db.session import build_async_engine, build_session_factory
 from app.ids import utc_now, uuid7_str
 from app.security import hash_password, sha256_hex
+from tests.conftest import is_tcp_open
+
 from services.providers.fixture_examiner import DeterministicFixtureExaminer
 from services.worker.runner import AssessmentWorker
-from tests.conftest import is_tcp_open
 
 
 @pytest.mark.postgres

@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | `auth.invitation_session` | Platform | `ready` | Invitation-only Argon2id accounts, `HttpOnly` + `SameSite=lax` cookie session with logout revocation, `X-CSRF-Token` validation, and explicit CORS allowlist active. |
 | `writing.task2.scoring` | Writing / Task 2 | `unavailable` (0 providers) / `experimental` (fixture stub) / `ready` (live provider) | Raw byte-exact submission intake (`POST /api/v1/submissions`), transactional outbox + worker (`POST /api/v1/assessments`, `GET /api/v1/jobs/{id}`), clean-room `sw-rubric-v1` + 0-based Unicode code-point verifier (`GET /api/v1/assessments/{id}`) active. Reports `unavailable` (`missing_credentials`) when zero providers are configured; uncalibrated `mock` mode defers honestly (`mock_calibration_unavailable`). |
-| `writing.task1.scoring` | Writing / Task 1 | `unavailable` (Feature-Gated) | `TA`, `CC`, `LR`, `GRA` criteria supported in `openapi.json`; rejected with `422 feature_unavailable` at runtime in v1. |
+| `writing.task1.scoring` | Writing / Task 1 | `unavailable` (Feature-Gated) | `TA`, `CC`, `LR`, `GRA` criteria supported in `openapi.json`; rejected with `403 feature_unavailable` at runtime in v1. |
 | `speaking.assessment` | Speaking / Full | `unavailable` (Feature-Gated) | `FC`, `LR`, `GRA`, `P` + millisecond `AudioEvidence` on raw audio defined in `openapi.json`; runtime intentionally feature-gated. |
 | `disputes.intake` | Platform | `ready` | Owner-scoped, idempotent `POST /api/v1/assessments/{id}/disputes` active (`409 result_not_ready`, `422 unknown_evidence_id`, distinct `self_report` / `human_same_submission` / `observable_error` handling without mutating historical scores). |
 

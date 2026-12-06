@@ -9,13 +9,13 @@ import unicodedata
 from decimal import Decimal
 
 import pytest
+from app.services.idempotency import canonical_payload_sha256
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.services.idempotency import canonical_payload_sha256
 from services.scoring.invariants import (
-    ScoringInvariantError,
     VALID_HALF_BANDS,
+    ScoringInvariantError,
     compute_task_overall_band,
     enforce_assessment_cross_field_invariants,
     normalize_band_or_none,

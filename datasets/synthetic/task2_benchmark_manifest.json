@@ -1,0 +1,49 @@
+{
+  "manifest_version": "sw-bench-manifest-v1",
+  "dataset_id": "sw-synthetic-task2-bench-v1",
+  "synthetic_disclaimer": "synthetic_input; not an accuracy measurement",
+  "items": [
+    {
+      "item_id": "syn-dev-001",
+      "split": "development",
+      "source_kind": "synthetic_input",
+      "synthetic_label": "synthetic_input; not an accuracy measurement",
+      "writer_group": "syn_cohort_dev_A",
+      "prompt_group": "prompt_urban_mobility",
+      "skill": "writing",
+      "task": "task2",
+      "prompt": "[synthetic_input; not an accuracy measurement] Some cities fund electrified bus corridors rather than widening urban highways. Discuss both approaches and give your opinion.",
+      "answer": "Note: synthetic_input; not an accuracy measurement.\nElectrified bus corridors move commuters reliably without consuming scarce neighborhood land, whereas highway widening often triggers induced car demand within a few years.",
+      "human_labels": null,
+      "self_reported_band": 7.5
+    },
+    {
+      "item_id": "syn-ref-002",
+      "split": "reference",
+      "source_kind": "synthetic_input",
+      "synthetic_label": "synthetic_input; not an accuracy measurement",
+      "writer_group": "syn_cohort_ref_B",
+      "prompt_group": "prompt_workplace_schedules",
+      "skill": "writing",
+      "task": "task2",
+      "prompt": "[synthetic_input; not an accuracy measurement] Organizations debate remote-first schedules versus structured hybrid attendance. Discuss both views and give your opinion.",
+      "answer": "Note: synthetic_input; not an accuracy measurement.\nStructured hybrid attendance preserves mentorship for newly hired graduates while allowing uninterrupted analytical work from home on non-meeting days.",
+      "human_labels": null,
+      "self_reported_band": null
+    },
+    {
+      "item_id": "syn-locked-003",
+      "split": "locked_test",
+      "source_kind": "synthetic_input",
+      "synthetic_label": "synthetic_input; not an accuracy measurement",
+      "writer_group": "syn_cohort_locked_Z",
+      "prompt_group": "prompt_municipal_libraries",
+      "skill": "writing",
+      "task": "task2",
+      "prompt": "[synthetic_input; not an accuracy measurement] Public libraries compete with digital streaming archives for municipal funding. Discuss both priorities and state your opinion.",
+      "answer": "Note: synthetic_input; not an accuracy measurement.\nNeighborhood libraries provide quiet study spaces, early childhood literacy programs, and equitable internet access that purely commercial digital subscriptions cannot replace.",
+      "human_labels": null,
+      "self_reported_band": 8.0
+    }
+  ]
+}

@@ -77,7 +77,7 @@ def _human_review_fallback(
         LimitationNotice(
             code=reason_code,
             message=message_en,
-            message_vi=message_vi if locale == "vi" else message_vi,
+            message_vi=message_vi if locale == "vi" else None,
         ),
         *extra_limitations,
     ]

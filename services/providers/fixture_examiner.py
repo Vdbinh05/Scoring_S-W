@@ -172,7 +172,7 @@ def _extract_verbatim_quotes(answer: str, locale: str) -> list[RawEvidenceItem]:
 
 
 class DeterministicFixtureExaminer:
-    """Deterministic clean-room examiner for local verification, contract tests, and L1–L4 adversarial checks."""
+    """Deterministic clean-room examiner for local verification, contract tests, and L1-L4 adversarial checks."""
 
     provider_id = "deterministic-synthetic-stub"
 

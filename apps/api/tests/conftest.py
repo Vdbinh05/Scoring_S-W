@@ -7,9 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 import pytest_asyncio
-
 from app.cli import seed_ephemeral_dev_users
 from app.config import Settings
 from app.db.base import Base

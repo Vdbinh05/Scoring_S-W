@@ -19,18 +19,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.db.models import (
     Assessment,
     AssessmentCriterion,
     AssessmentEvidence,
     AssessmentJob,
+    ByokConnection,
     OutboxEvent,
     Submission,
 )
 from app.ids import utc_now
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from services.providers.base import (
     ExaminerPort,
     ProviderMissingCredentialsError,
@@ -48,8 +49,11 @@ from services.scoring.retrieval import SafeBM25Retriever
 @dataclass(slots=True, frozen=True)
 class ClaimedJobPayload:
     job_id: str
+    user_id: str
     assessment_id: str
     submission_id: str
+    byok_connection_id: str | None
+    byok_guard_failure: tuple[str, str] | None
     task: str
     mode: str
     prompt: str
@@ -192,10 +196,27 @@ class AssessmentWorker:
                     )
                 ).scalar_one()
 
+                byok_guard_failure: tuple[str, str] | None = None
+                if candidate.byok_connection_id is not None:
+                    byok_row = (
+                        await session.execute(
+                            select(ByokConnection).where(ByokConnection.id == candidate.byok_connection_id)
+                        )
+                    ).scalar_one_or_none()
+                    if byok_row is None:
+                        byok_guard_failure = ("cancelled", "byok_disconnected")
+                    elif byok_row.user_id != candidate.user_id:
+                        byok_guard_failure = ("failed", "cross_user_key_borrowing_forbidden")
+                    elif byok_row.status != "active" or not byok_row.ciphertext_b64:
+                        byok_guard_failure = ("cancelled", "byok_disconnected")
+
                 return ClaimedJobPayload(
                     job_id=candidate.id,
+                    user_id=candidate.user_id,
                     assessment_id=assessment.id,
                     submission_id=submission.id,
+                    byok_connection_id=candidate.byok_connection_id,
+                    byok_guard_failure=byok_guard_failure,
                     task=submission.task,
                     mode=submission.mode,
                     prompt=submission.prompt,
@@ -216,6 +237,17 @@ class AssessmentWorker:
         claimed = await self.claim_next_job(target_job_id=target_job_id, now=now)
         if claimed is None:
             return WorkerStepOutcome(processed=False)
+
+        # BE-TKT-009: Enforce BYOK ownership and active connection guard before any execution!
+        if claimed.byok_guard_failure is not None:
+            guard_state, guard_reason = claimed.byok_guard_failure
+            return await self._transition_non_success(
+                job_id=claimed.job_id,
+                new_state=guard_state,
+                reason_code=guard_reason,
+                retry_after_seconds=None,
+                now=now,
+            )
 
         # Practice (`daily`/`advanced`) vs `mock` separation: NEVER silently downgrade `mock` when uncalibrated!
         if claimed.mode == "mock" and not self._calibration_version:
@@ -490,6 +522,28 @@ class AssessmentWorker:
                     job.lease_owner = None
                     job.lease_expires_at = None
                     job.updated_at = ts
+
+                    if job.byok_connection_id is not None:
+                        byok_row = (
+                            await session.execute(
+                                select(ByokConnection).where(ByokConnection.id == job.byok_connection_id)
+                            )
+                        ).scalar_one_or_none()
+                        if byok_row is not None and byok_row.user_id != job.user_id:
+                            job.state = "failed"
+                            job.reason_code = "cross_user_key_borrowing_forbidden"
+                            job.retry_after_seconds = None
+                            job.next_attempt_at = None
+                            recovered += 1
+                            continue
+                        if byok_row is None or byok_row.status != "active" or not byok_row.ciphertext_b64:
+                            job.state = "cancelled"
+                            job.reason_code = "byok_disconnected"
+                            job.retry_after_seconds = None
+                            job.next_attempt_at = None
+                            recovered += 1
+                            continue
+
                     if job.attempt_count < job.max_attempts:
                         job.state = "deferred"
                         job.reason_code = "lease_expired_reconciled"

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 

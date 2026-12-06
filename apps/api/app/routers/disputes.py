@@ -9,7 +9,7 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Assessment, AssessmentEvidence, Dispute
+from app.db.models import Assessment, Dispute
 from app.deps import AuthDep, CsrfAuthDep, DbSessionDep, IdempotencyKeyDep, RateLimitDep
 from app.errors import AppError
 from app.ids import utc_now, uuid7_str

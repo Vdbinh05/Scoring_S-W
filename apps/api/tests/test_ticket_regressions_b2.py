@@ -10,13 +10,14 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app._paths import REPO_ROOT
 from app.cli import seed_ephemeral_dev_users
 from app.config import Settings
 from app.db.base import Base
 from app.main import create_app
 from app.security import SlidingWindowRateLimiter
+from tests.conftest import authenticate_client
+
 from services.providers.adapters import (
     GeminiAdapter,
     GroqAdapter,
@@ -29,7 +30,6 @@ from services.verifier.text_verifier import (
     verify_text_evidence_batch,
 )
 from services.worker.runner import AssessmentWorker
-from tests.conftest import authenticate_client
 
 
 @pytest.mark.security

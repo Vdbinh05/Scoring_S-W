@@ -6,7 +6,8 @@
 - **Workspace Layout**:
   - `packages/contracts/` — Canonical API contract, schemas, examples, SHA-256 lock, validator.
   - `apps/api/` — FastAPI HTTP entrypoint, auth/CSRF/CORS middleware, routers, Pydantic DTOs, Alembic migrations.
-  - `services/` — Domain modules (scoring rubric protocol, deterministic quote/offset verifier, provider adapters, outbox/job runner, disputes).
+  - `services/` — Domain modules (`scoring/` clean-room rubric & Task 1/Speaking guards, `verifier/` deterministic 0-based Unicode code-point verifier, `providers/` cloud/fixture adapters, `byok/` AES-256-GCM Azure Speech vault, `quota/` atomic reservation & reconciliation, `worker/` outbox runner, `benchmark/` `sw-bench` CLI & metrics).
+  - `scripts/` — Cross-platform local loopback smoke walkthrough (`scripts/dev_smoke.py`).
   - `infrastructure/` — Dev Docker Compose (`127.0.0.1` loopback-only Postgres & Redis) and operational configs.
   - `datasets/` — Dataset schemas and de-identified synthetic fixtures (`synthetic_input; not an accuracy measurement`).
   - `docs/lanes/be/` — Backend lane bootstrap, plan, research sources, skills audit, tickets, outbox, report.
@@ -15,9 +16,14 @@
 ## 2. Core Commands (Backend)
 - Validate contract & Unicode/CRLF examples: `uv run python packages/contracts/validate.py`
 - Sync backend dependencies: `uv sync --project apps/api`
-- Run unit/contract/property tests: `uv run --project apps/api pytest`
-- Run local API (loopback only): `uv run --project apps/api uvicorn app.main:app --host 127.0.0.1 --port 8000`
+- Lint backend & contract code: `uv run --project apps/api ruff check apps/api services packages/contracts scripts`
+- Run unit/contract/property/Schemathesis tests: `uv run --project apps/api pytest`
 - Run database migrations: `uv run --project apps/api alembic upgrade head`
+- Seed ephemeral invitation dev users: `uv run --project apps/api seed-dev-users`
+- Run local API (loopback only): `uv run --project apps/api uvicorn app.main:app --host 127.0.0.1 --port 8000`
+- Drain background worker once: `uv run --project apps/api python -m app.worker --once`
+- Run benchmark validation / dry-run: `uv run --project apps/api sw-bench run datasets/synthetic/task2_benchmark_manifest.json --dry-run`
+- Run zero-key loopback smoke walkthrough: `uv run --project apps/api python scripts/dev_smoke.py`
 
 ## 3. Multi-AI Handoff & Governance Rules (Bắt buộc tuân thủ nguyên văn)
 - Giữ HANDOFF.md luôn dưới 100 dòng (ghi đè trạng thái mới, xóa việc cũ đã chốt, không nối đuôi).

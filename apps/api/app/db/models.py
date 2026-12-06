@@ -252,6 +252,7 @@ class AssessmentJob(Base):
         CheckConstraint("retry_after_seconds IS NULL OR retry_after_seconds >= 1", name="retry_after_valid"),
         Index("ix_assessment_jobs_user_id", "user_id"),
         Index("ix_assessment_jobs_assessment_id", "assessment_id"),
+        Index("ix_assessment_jobs_byok_connection_id", "byok_connection_id"),
         Index(
             "ix_assessment_jobs_claimable",
             "next_attempt_at",
@@ -273,6 +274,9 @@ class AssessmentJob(Base):
     )
     assessment_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False
+    )
+    byok_connection_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("byok_connections.id", ondelete="SET NULL"), nullable=True
     )
     state: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -377,4 +381,142 @@ class IdempotencyRecord(Base):
     request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class ByokConnection(Base):
+    __tablename__ = "byok_connections"
+    __table_args__ = (
+        CheckConstraint("provider IN ('azure_speech')", name="byok_provider_valid"),
+        CheckConstraint("tier IN ('F0')", name="byok_tier_f0_only"),
+        CheckConstraint("guaranteed_pa = false", name="byok_no_guaranteed_pa"),
+        CheckConstraint("status IN ('active', 'disconnected')", name="byok_status_valid"),
+        CheckConstraint("key_version >= 1", name="byok_key_version_pos"),
+        UniqueConstraint("user_id", "stable_resource_key", name="uq_byok_user_resource"),
+        Index("ix_byok_connections_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(Text, nullable=False, default="azure_speech")
+    stable_resource_key: Mapped[str] = mapped_column(Text, nullable=False)
+    region: Mapped[str] = mapped_column(Text, nullable=False)
+    endpoint_host: Mapped[str] = mapped_column(Text, nullable=False)
+    tier: Mapped[str] = mapped_column(Text, nullable=False, default="F0")
+    shared_f0_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    guaranteed_pa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ciphertext_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    nonce_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class QuotaLedger(Base):
+    __tablename__ = "quota_ledgers"
+    __table_args__ = (
+        CheckConstraint(
+            "modality_meter IN ('writing_text', 'tts_audio', 'speech_audio')",
+            name="quota_modality_valid",
+        ),
+        CheckConstraint(
+            "budget_limit >= 0 AND app_observed_usage >= 0 AND reserved_usage >= 0 "
+            "AND unknown_reconcile_usage >= 0 AND active_in_flight >= 0 AND max_concurrent >= 1",
+            name="quota_non_negative",
+        ),
+        CheckConstraint(
+            "app_observed_usage + reserved_usage + unknown_reconcile_usage <= budget_limit",
+            name="quota_within_budget",
+        ),
+        CheckConstraint("active_in_flight <= max_concurrent", name="quota_within_concurrency"),
+        UniqueConstraint(
+            "stable_resource_key",
+            "modality_meter",
+            "period_bucket",
+            "user_id",
+            name="uq_quota_ledger_scope",
+        ),
+        Index("ix_quota_ledgers_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigIntIdentityPK, Identity(always=True), primary_key=True, autoincrement=True
+    )
+    stable_resource_key: Mapped[str] = mapped_column(Text, nullable=False)
+    modality_meter: Mapped[str] = mapped_column(Text, nullable=False)
+    period_bucket: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    budget_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    app_observed_usage: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved_usage: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unknown_reconcile_usage: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    provider_reported_usage: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_in_flight: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class QuotaReservation(Base):
+    __tablename__ = "quota_reservations"
+    __table_args__ = (
+        CheckConstraint("amount >= 1", name="reservation_amount_pos"),
+        CheckConstraint(
+            "state IN ('reserved', 'committed', 'released_pre_dispatch', 'reconcile_pending_unknown_usage', 'provider_auth_halted')",
+            name="reservation_state_valid",
+        ),
+        Index("ix_quota_reservations_ledger_id", "ledger_id"),
+        Index("ix_quota_reservations_user_id", "user_id"),
+        Index("ix_quota_reservations_job_id", "job_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    ledger_id: Mapped[int] = mapped_column(
+        BigIntIdentityPK, ForeignKey("quota_ledgers.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("assessment_jobs.id", ondelete="SET NULL"), nullable=True
+    )
+    usage_event_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="reserved")
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UsageEvent(Base):
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        CheckConstraint("app_observed_units >= 0", name="usage_observed_non_neg"),
+        Index("ix_usage_events_ledger_id", "ledger_id"),
+        Index("ix_usage_events_reservation_id", "reservation_id"),
+        Index("ix_usage_events_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigIntIdentityPK, Identity(always=True), primary_key=True, autoincrement=True
+    )
+    usage_event_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    ledger_id: Mapped[int] = mapped_column(
+        BigIntIdentityPK, ForeignKey("quota_ledgers.id", ondelete="CASCADE"), nullable=False
+    )
+    reservation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("quota_reservations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    modality_meter: Mapped[str] = mapped_column(Text, nullable=False)
+    app_observed_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider_reported_units: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

@@ -1,7 +1,7 @@
 """Domain and HTTP error hierarchy mapping cleanly to sw-api-v1 ErrorEnvelope."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(slots=True)

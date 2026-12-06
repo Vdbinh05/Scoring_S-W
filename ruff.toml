@@ -1,0 +1,10 @@
+target-version = "py313"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "PIE", "RUF"]
+ignore = ["E501", "B008"]
+
+[lint.per-file-ignores]
+"apps/api/alembic/**" = ["E402"]
+"services/benchmark/cli.py" = ["E402"]

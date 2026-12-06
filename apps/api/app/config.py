@@ -77,6 +77,11 @@ class Settings(BaseSettings):
     azure_speech_key: SecretStr | None = Field(default=None, alias="AZURE_SPEECH_KEY")
     azure_speech_region: str | None = Field(default=None, alias="AZURE_SPEECH_REGION")
 
+    # B4 BYOK Master Key (base64-encoded 32-byte key stored strictly outside DB) & Feature Gates
+    byok_master_key_b64: SecretStr | None = Field(default=None, alias="BYOK_MASTER_KEY_B64")
+    enable_learning_features: bool = Field(default=False, alias="ENABLE_LEARNING_FEATURES")
+    enable_privacy_self_service: bool = Field(default=False, alias="ENABLE_PRIVACY_SELF_SERVICE")
+
     @field_validator(
         "calibration_version",
         "ollama_model",
@@ -95,6 +100,7 @@ class Settings(BaseSettings):
         "openrouter_api_key",
         "claude_api_key",
         "azure_speech_key",
+        "byok_master_key_b64",
         mode="before",
     )
     @classmethod
