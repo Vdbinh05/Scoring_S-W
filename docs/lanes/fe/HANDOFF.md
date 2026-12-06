@@ -1,0 +1,24 @@
+# HANDOFF — Frontend Lane (`overnight/fe` · `IELTS AI Lab`)
+
+## 1. Mục tiêu hiện tại
+Hoàn tất bàn giao nhánh `overnight/fe` (từ `base_sha` `f01dba49995254e49756b302c6425604c65174d4`), phủ đầy đủ giao diện song ngữ Việt/Anh (`IELTS AI Lab`) theo hợp đồng `sw-api-v1` (`packages/contracts/openapi.json` SHA-256 `64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`), vượt qua toàn bộ kiểm định độc lập F0–F3 (`11/11` ticket `retested`) và kiểm thử tích hợp hai checkout trực tiếp với `origin/overnight/be` (`2185227` & `95a4aec`).
+
+## 2. Vừa hoàn thành & quyết định
+- **Gate F0 (`modern-web-guidance` + Anti-Slop + WCAG AA)**: Chốt kiến trúc "Bàn học kiêm phiếu nhận xét" tại `docs/lanes/fe/f0-design-gate.md` trước khi viết code trình duyệt. Khóa đúng 3 paint token (`#172B32` Ink, `#FAF8F1` Paper, `#115B57` Accent + `transparent`), đảo vai Ink/Paper ở Dark mode, cấm cặp `#115B57` trên `#172B32` (`1.86:1`), bảo đảm mọi cặp chữ/nền/focus đạt `7.44:1`–`13.84:1`. Dùng font hệ thống hỗ trợ tiếng Việt (`Segoe UI, Roboto, Helvetica Neue, Arial, Noto Sans, sans-serif`), chỉ weight `400/700`, đúng 4 cỡ chữ (`0.875/1/1.25/2rem`), `border-radius: 0`, `0` animation/transition, `0` em-dash trong UI copy, `<dialog>` chuẩn trình duyệt và microtext `aria-describedby` dưới mọi điều khiển.
+- **Luồng F1 & F2 (`apps/web/`)**: Hoàn thiện 8 route (`/`, `/writing/task2`, `/writing`, `/speaking`, `/mock`, `/settings`, `/bank`, `/admin`) với tách biệt cứng `live` vs `fixture` (`NEXT_PUBLIC_API_MODE=fixture` bị khóa ở production trừ khi bật cờ E2E tường minh; BE tắt thì báo `unavailable` trung thực, không fallback dữ liệu giả). Xử lý chuẩn offset **0-based Unicode code point** (`Array.from(rawText)`) qua React text node + `<mark>`, chặn highlight sai khi trích dẫn lệch, lưu nháp cô lập theo user/prompt (xóa khi logout), giữ nguyên `Idempotency-Key` khi retry mạng/`429`, thu hồi `submissionId` cũ khi gặp `404`, kiểm tra magic-byte file âm thanh và tắt `MediaStreamTrack` khi rời trang.
+- **Kiểm thử độc lập F3 & Tích hợp Live BE**: `@learner` (4 kịch bản khó tính) và `@tester` (72 ô Anti-Slop `1440/768/390/320px` Light/Dark + `200%` zoom + `18/18` quét `@axe-core/playwright` + prod no-API smoke) xác nhận `PASS` (`0` vi phạm, `11/11` ticket `FE-QA-001..011` `retested`). Đã chạy tích hợp hai checkout thực tế (`next start` `:3000` -> FastAPI `:8000` + `app.worker` từ `origin/overnight/be` `95a4aec`): đăng nhập Argon2id + CSRF, nộp bài NFD/emoji/CRLF (`201`), chấm điểm worker (`202` -> `200`), tô sáng `4/4` trích dẫn nguyên văn và gửi dispute (`201`) đều `PASS`.
+
+## 3. Lối cụt đã thử nhưng FAIL
+- Dùng `outline-offset: -4px` cho trạng thái `:checked` của radio/checkbox tạo cặp màu `#172B32` trên `#115B57` (`1.86:1`) ở Light mode và `#FAF8F1` trên `#FAF8F1` (`1.00:1`, tàng hình) ở Dark mode, đồng thời bị `:focus-visible` ghi đè (`FE-QA-001`) -> phải dùng `input:checked::before` với `var(--cta-fg)` đạt `7.44:1`.
+- Chỉ kiểm tra đuôi `.wav`/`.mp3` khi upload audio cho phép tệp `text/plain` giả dạng mở khóa tiêu chí `P` (`FE-QA-007`) -> phải kết hợp kiểm tra MIME nghiêm ngặt, magic bytes (`RIFF/WAVE`, `EBML`, `OggS`, `ID3`, `ftyp`) và giải mã metadata `<audio>`.
+- Gán cứng `provider_id: 'gemini'` khi `cloudConsent = true` ở chế độ `live` làm worker BE rơi vào `deferred` (`provider_missing_credentials`) khi máy chủ chưa cấu hình `GEMINI_API_KEY` (`FE-QA-011`) -> phải đọc `capabilities.providers` để chọn provider `ready` hoặc lược bỏ `provider_id` cho BE tự phân giải.
+- Gọi `.cmd` shim trực tiếp trong thư mục `e:\Scoring_S&W` dễ lỗi ký tự `&` trên `cmd.exe` -> luôn gọi `node ./node_modules/...` và đặt đường dẫn trong dấu nháy đơn PowerShell.
+
+## 4. Bước tiếp theo
+1. Chủ dự án cấu hình PostgreSQL 16 + Redis 7 (`docker compose` trên `127.0.0.1`) và API key thật (`GROQ_API_KEY` / `OPENROUTER_API_KEY` / `GEMINI_API_KEY` trả phí, `CALIBRATION_VERSION`) cho nhánh BE khi muốn mở `live_model_e2e` và chế độ Mock đã hiệu chuẩn.
+2. Khi review xong cả hai nhánh `overnight/be` và `overnight/fe`, tích hợp có kiểm soát vào nhánh chính và chạy lại E2E trên môi trường PostgreSQL thật.
+3. Mở rộng runtime BE cho `writing.task1.scoring`, `speaking.assessment` (kèm Azure Speech) và API đồng bộ BYOK/export phía server để chuyển các màn hình `ui_only_capability_blocked` sang `live_integrated`.
+
+## 5. Bug/cảnh báo
+- **0 bug frontend mở** trên `overnight/fe` (`11/11` ticket `retested`).
+- **Giới hạn môi trường trung thực**: Trong phiên đêm không có Docker/PostgreSQL đang chạy và không có khóa API trả phí/cloud (`live_model_e2e`: `BLOCKED / NOT TESTED`); kiểm thử tích hợp hai checkout dùng SQLite tạm trên loopback + `deterministic-synthetic-stub` để xác minh giao thức HTTP/CSRF/Unicode/worker, không thay thế kiểm chứng khóa dòng PostgreSQL hay độ chính xác chấm điểm AI thật.
