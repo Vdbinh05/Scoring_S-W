@@ -1,0 +1,8 @@
+{
+  "criterion": "CC",
+  "reason": "human_tutor_scored_same_essay_higher",
+  "description": "synthetic_input; not an accuracy measurement. An experienced IELTS tutor graded this exact essay text at 7.5 for Coherence and Cohesion.",
+  "evidence_id": "ev-cc-1",
+  "reference_kind": "human_same_submission",
+  "reported_band": 7.5
+}

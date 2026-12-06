@@ -1,0 +1,144 @@
+{
+  "fixture_note": "synthetic_input; not an accuracy measurement. Contains non-BMP emoji (U+1F30D, U+1F680, U+1F4CA), Vietnamese NFD combining marks, raw CRLF (\\r\\n), and repeated phrases to prove 0-based Unicode code-point indexing.",
+  "submission_request": {
+    "skill": "writing",
+    "task": "task2",
+    "mode": "advanced",
+    "prompt": "[synthetic_input; not an accuracy measurement]\r\nMany planners argue that sustainable urban transit and bilingual civic education are vital for modern cities. Discuss this view and give your opinion.",
+    "answer": "Label: synthetic_input; not an accuracy measurement 🌍🚀\r\n\r\nIn rapidly modernizing societies such as Việt Nam, investing in sustainable urban transit reduces commuter fatigue while cutting particulate pollution.\r\nFurthermore, cultivating kỹ năng tư duy phản biện in schools helps citizens evaluate municipal infrastructure budgets objectively 📊.\r\n\r\nCritics claim rail projects cost too much upfront; however, sustainable urban transit lowers household transport spending over decades and strengthens social mobility across metropolitan regions.",
+    "consent": {
+      "cloud_text": false
+    },
+    "provider_id": "deterministic-synthetic-stub",
+    "locale": "vi"
+  },
+  "submission_response": {
+    "submission_id": "01939b11-1111-7000-8000-000000000199"
+  },
+  "assessment_response": {
+    "assessment_id": "01939b12-2222-7000-8000-000000000299",
+    "submission_id": "01939b11-1111-7000-8000-000000000199",
+    "quality": "provisional",
+    "overall_estimate": 6.5,
+    "criteria": [
+      {
+        "code": "TR",
+        "band": 6.5,
+        "rationale": "Addresses sustainable urban transit and civic education with relevant regional examples.",
+        "rationale_vi": "Giải quyết đúng trọng tâm đề bài về giao thông đô thị bền vững và giáo dục công dân."
+      },
+      {
+        "code": "CC",
+        "band": 6.5,
+        "rationale": "Uses cohesive devices across CRLF-delimited paragraphs effectively.",
+        "rationale_vi": "Liên kết ý mạch lạc giữa các đoạn văn phân tách bởi CRLF."
+      },
+      {
+        "code": "LR",
+        "band": 6.5,
+        "rationale": "Demonstrates clear topic vocabulary alongside code-switched NFD Vietnamese terms.",
+        "rationale_vi": "Sử dụng từ vựng theo chủ đề rõ ràng (bài test tổng hợp chứa ký tự tiếng Việt NFD và emoji ngoài BMP)."
+      },
+      {
+        "code": "GRA",
+        "band": 6.5,
+        "rationale": "Maintains accurate compound-complex structures with semicolons and conjunctive adverbs.",
+        "rationale_vi": "Duy trì cấu trúc câu ghép - phức chính xác."
+      }
+    ],
+    "evidence": [
+      {
+        "id": "ev-tr-nfd-1",
+        "kind": "text",
+        "criterion": "TR",
+        "quote": "modernizing societies such as Việt Nam, investing in sustainable urban transit",
+        "start": 69,
+        "end": 149,
+        "comment": "Clear thesis example anchoring regional context; NFD combining marks preserved verbatim."
+      },
+      {
+        "id": "ev-lr-nfd-emoji-2",
+        "kind": "text",
+        "criterion": "LR",
+        "quote": "cultivating kỹ năng tư duy phản biện in schools helps citizens evaluate municipal infrastructure budgets objectively 📊.",
+        "start": 226,
+        "end": 351,
+        "comment": "Bilingual NFD lexical phrase followed by non-BMP emoji; code-point offset stays exact."
+      },
+      {
+        "id": "ev-cc-crlf-3",
+        "kind": "text",
+        "criterion": "CC",
+        "quote": "particulate pollution.\r\nFurthermore, cultivating",
+        "start": 189,
+        "end": 237,
+        "comment": "Cohesive transition spanning a raw CRLF (\\r\\n = 2 Unicode code points) paragraph break."
+      },
+      {
+        "id": "ev-gra-repeat-4",
+        "kind": "text",
+        "criterion": "GRA",
+        "quote": "sustainable urban transit",
+        "start": 415,
+        "end": 440,
+        "comment": "Second occurrence of repeated noun phrase after emoji, NFD marks, and CRLF breaks."
+      }
+    ],
+    "limitations": [
+      {
+        "code": "single_task_scope_only",
+        "message": "overall_estimate applies strictly to this single Writing Task 2 response, never a 4-skill IELTS Overall score.",
+        "message_vi": "overall_estimate chỉ áp dụng cho bài Writing Task 2 này, không phải điểm IELTS 4 kỹ năng."
+      },
+      {
+        "code": "synthetic_unicode_crlf_fixture",
+        "message": "synthetic_input; not an accuracy measurement. Verified with 0-based Unicode code-point offsets on raw unmodified text.",
+        "message_vi": "Dữ liệu giả lập kiểm thử offset Unicode code point 0-based trên chuỗi gốc không chỉnh sửa."
+      }
+    ],
+    "versions": {
+      "rubric": "ielts-writing-t2-v1",
+      "protocol": "sw-blind-rubric-v1",
+      "model": "deterministic-synthetic-stub-v1",
+      "calibration": null
+    }
+  },
+  "offset_diagnostics": [
+    {
+      "evidence_id": "ev-tr-nfd-1",
+      "code_point_start": 69,
+      "code_point_end": 149,
+      "utf16_code_unit_start": 71,
+      "utf16_code_unit_end": 151,
+      "utf8_byte_start": 75,
+      "utf8_byte_end": 157
+    },
+    {
+      "evidence_id": "ev-lr-nfd-emoji-2",
+      "code_point_start": 226,
+      "code_point_end": 351,
+      "utf16_code_unit_start": 228,
+      "utf16_code_unit_end": 354,
+      "utf8_byte_start": 234,
+      "utf8_byte_end": 368
+    },
+    {
+      "evidence_id": "ev-cc-crlf-3",
+      "code_point_start": 189,
+      "code_point_end": 237,
+      "utf16_code_unit_start": 191,
+      "utf16_code_unit_end": 239,
+      "utf8_byte_start": 197,
+      "utf8_byte_end": 245
+    },
+    {
+      "evidence_id": "ev-gra-repeat-4",
+      "code_point_start": 415,
+      "code_point_end": 440,
+      "utf16_code_unit_start": 418,
+      "utf16_code_unit_end": 443,
+      "utf8_byte_start": 432,
+      "utf8_byte_end": 457
+    }
+  ]
+}

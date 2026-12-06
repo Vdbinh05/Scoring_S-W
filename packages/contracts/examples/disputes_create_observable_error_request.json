@@ -1,0 +1,8 @@
+{
+  "criterion": "LR",
+  "reason": "quote_offset_mismatch",
+  "description": "synthetic_input; not an accuracy measurement. Reporting an observable deterministic issue if a quote or offset fails to match the exact raw essay slice.",
+  "evidence_id": "ev-lr-1",
+  "reference_kind": "observable_error",
+  "reported_band": null
+}

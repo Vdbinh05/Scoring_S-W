@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "service_unavailable",
+    "message": "Scoring queue or backing store is temporarily unavailable.",
+    "retryable": true,
+    "request_id": "req_01939b15000070008000000000000503"
+  }
+}

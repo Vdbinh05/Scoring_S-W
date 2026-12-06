@@ -1,0 +1,24 @@
+* text=auto eol=lf
+
+# Preserve exact byte sequences (including CRLF \r\n) in CRLF test fixtures
+*crlf* -text
+*.crlf.* -text
+
+# Windows scripts
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary media & archives
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.webm binary
+*.m4a binary
+*.pdf binary
+*.zip binary
+*.gz binary

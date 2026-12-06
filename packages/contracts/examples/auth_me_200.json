@@ -1,0 +1,10 @@
+{
+  "user": {
+    "user_id": "01939b10-4a00-7000-8000-000000000001",
+    "email": "learner.demo@example.invalid",
+    "display_name": "Demo Learner",
+    "locale": "vi"
+  },
+  "csrf_token": "csrf_9f8e7d6c5b4a392817263544536271809a8b7c6d",
+  "expires_at": "2026-12-08T02:30:00Z"
+}

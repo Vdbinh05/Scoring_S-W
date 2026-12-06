@@ -1,0 +1,12 @@
+{
+  "skill": "writing",
+  "task": "task2",
+  "mode": "daily",
+  "prompt": "[synthetic_input; not an accuracy measurement] Some municipalities prioritize expanding public transit networks over widening urban highways. To what extent do you agree or disagree?",
+  "answer": "Note: synthetic_input; not an accuracy measurement.\n\nRapidly growing cities face severe congestion, and policymakers often debate whether to fund rail and bus corridors or add extra lanes to metropolitan motorways. I strongly agree that public transit expansion delivers more durable economic and environmental benefits than highway widening.\n\nFirst, high-capacity transit moves commuters far more efficiently within scarce urban land. When authorities widen arterial roads, induced demand quickly fills the additional lanes with private cars, reproducing bottlenecks within a few years. By contrast, dedicated metro and bus rapid transit lines provide predictable travel times and lower per-passenger emissions.\n\nSecond, accessible transit connects outer districts to employment hubs without forcing households to finance personal vehicles. Although suburban highways remain necessary for freight logistics, balanced municipal budgets should prioritize electrified mass transit to sustain long-term urban mobility.",
+  "consent": {
+    "cloud_text": false
+  },
+  "provider_id": "deterministic-synthetic-stub",
+  "locale": "vi"
+}
