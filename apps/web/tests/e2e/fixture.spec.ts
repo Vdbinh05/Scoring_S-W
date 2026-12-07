@@ -571,11 +571,36 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
     await expect(page.getByTestId('submit-essay-button')).toBeDisabled();
     await page.getByTestId('fixture-scenario-select').selectOption('standard');
 
-    // FE-QA-008: /mock Speaking preflight -> /speaking?mode=mock with Mock radio checked and zero hints
+    // BE-001 & FE-QA-008: Without BYOK, Speaking capability is experimental (modes=['daily']), so /mock preflight MUST block launch
     await page.goto('/mock');
     await page.getByTestId('mock-skill-speaking').check();
     await page.getByTestId('mock-time-checkbox').check();
     await page.getByTestId('mock-consent-checkbox').check();
+    await expect(
+      page.getByTestId('mock-preflight-blocked-banner'),
+    ).toBeVisible();
+    await expect(page.getByTestId('launch-mock-button')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await page.getByTestId('launch-mock-button').click({ force: true });
+    await expect(page).toHaveURL(/\/mock$/);
+
+    // Connect personal BYOK so speaking.assessment becomes ready with modes=['daily','mock'], then launch Speaking Mock
+    await page.goto('/settings');
+    await page
+      .getByTestId('byok-key-input')
+      .fill('SyntheticByokReadyForMock12345678');
+    await page.getByTestId('byok-save-button').click();
+
+    await page.goto('/mock');
+    await page.getByTestId('mock-skill-speaking').check();
+    await page.getByTestId('mock-time-checkbox').check();
+    await page.getByTestId('mock-consent-checkbox').check();
+    await expect(page.getByTestId('launch-mock-button')).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
     await page.getByTestId('launch-mock-button').click();
 
     await expect(page).toHaveURL(/\/speaking\?mode=mock/);

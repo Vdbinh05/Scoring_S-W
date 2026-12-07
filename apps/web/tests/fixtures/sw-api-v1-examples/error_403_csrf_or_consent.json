@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "csrf_invalid",
+    "message": "Missing or invalid X-CSRF-Token header for state-changing request.",
+    "retryable": false,
+    "request_id": "req_01939b15000070008000000000000403"
+  }
+}

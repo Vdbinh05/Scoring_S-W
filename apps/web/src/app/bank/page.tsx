@@ -319,7 +319,7 @@ export default function QuestionBankVocabPage() {
                       <strong>{item.topicTag}</strong>
                     </small>
                   </div>
-                  <p>
+                  <p lang="en">
                     <strong>EN Prompt:</strong> {item.promptEn}
                   </p>
                   <p>
@@ -559,10 +559,12 @@ export default function QuestionBankVocabPage() {
                 const delMicro = `${baseId}-del-v-${v.id}`;
                 return (
                   <tr key={v.id}>
-                    <th scope="row" data-label="Term (EN)">
+                    <th scope="row" data-label="Term (EN)" lang="en">
                       {v.term}
                     </th>
-                    <td data-label="Collocation (EN)">{v.collocationEn}</td>
+                    <td data-label="Collocation (EN)" lang="en">
+                      {v.collocationEn}
+                    </td>
                     <td data-label="Giải nghĩa (VI)">{v.meaningVi}</td>
                     <td data-label="Action">
                       <div className="stack-sm">

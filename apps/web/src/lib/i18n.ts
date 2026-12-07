@@ -146,6 +146,11 @@ export function localizeApiErrorMessage(
   error: { category: string; code: string; message: string },
   locale: UiLocale,
 ): string {
+  if (error.code === 'payload_too_large') {
+    return locale === 'vi'
+      ? 'Dung lượng bài nộp vượt quá giới hạn tối đa 128 KB của máy chủ (payload_too_large). Vui lòng rút gọn văn bản; bản nháp của bạn vẫn được giữ nguyên trên thiết bị.'
+      : 'Submission exceeds the server 128 KB maximum body limit (payload_too_large). Please shorten your text; your local draft remains safely preserved on this device.';
+  }
   if (error.category === 'network_unreachable') {
     return locale === 'vi'
       ? 'Không thể kết nối tới máy chủ chấm điểm. Bản nháp của bạn vẫn được lưu an toàn trên thiết bị.'

@@ -187,25 +187,25 @@ export function DisputeDialog({
     setSubmitError(null);
 
     const userId = session?.user.user_id ?? 'guest_local';
+    const wirePayload = {
+      criterion: target.criterion,
+      reason: reason.trim(),
+      description: description.trim(),
+      evidence_id: target.defaultEvidenceId ?? null,
+      reference_kind: referenceKind,
+      ...(check.parsedBand !== undefined
+        ? { reported_band: check.parsedBand }
+        : {}),
+    };
     const idempKey = idempotency.getOrMintDisputeKey({
       userId,
       assessmentId: target.assessmentId,
-      criterion: target.criterion,
-      referenceKind,
-      reason: reason.trim(),
-      description: description.trim(),
+      payload: wirePayload,
     });
 
     const res = await apiClient.createDispute(
       target.assessmentId,
-      {
-        criterion: target.criterion,
-        reason: reason.trim(),
-        description: description.trim(),
-        evidence_id: target.defaultEvidenceId ?? null,
-        reference_kind: referenceKind,
-        ...(check.parsedBand !== undefined ? { reported_band: check.parsedBand } : {}),
-      },
+      wirePayload,
       idempKey,
     );
 

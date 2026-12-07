@@ -93,6 +93,127 @@ export function sliceByCodePoints(
   return cps.slice(startCp, endCp).join('');
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+export function buildDomToRawOffsetTable(rawText: string): {
+  domText: string;
+  domToRaw: Uint32Array;
+} {
+  const domOffsets: number[] = [];
+  let domText = '';
+  let r = 0;
+  while (r < rawText.length) {
+    const ch = rawText[r];
+    if (ch === '\r' && rawText[r + 1] === '\n') {
+      domOffsets.push(r);
+      domText += '\n';
+      r += 2;
+    } else if (ch === '\r') {
+      domOffsets.push(r);
+      domText += '\n';
+      r += 1;
+    } else {
+      domOffsets.push(r);
+      domText += ch;
+      r += 1;
+    }
+  }
+  domOffsets.push(rawText.length);
+  return {
+    domText,
+    domToRaw: Uint32Array.from(domOffsets),
+  };
+}
+
+/**
+ * Reconciles a browser <textarea>.value edit (which normalizes all CRLF -> LF per HTML spec)
+ * against the prior raw string so untouched CRLF sequences, Vietnamese NFD combining marks,
+ * and non-BMP astral surrogate pairs remain byte-for-byte intact.
+ */
+export function reconcileTextareaEditPreservingCrlf(
+  prevRaw: string,
+  nextDomValue: string,
+): string {
+  if (nextDomValue.length === 0) return '';
+  if (prevRaw.length === 0) return nextDomValue;
+
+  const { domText: prevDom, domToRaw } = buildDomToRawOffsetTable(prevRaw);
+  if (nextDomValue === prevDom) {
+    return prevRaw;
+  }
+
+  const maxPrefix = Math.min(prevDom.length, nextDomValue.length);
+  let prefixDom = 0;
+  while (
+    prefixDom < maxPrefix &&
+    prevDom.charCodeAt(prefixDom) === nextDomValue.charCodeAt(prefixDom)
+  ) {
+    prefixDom += 1;
+  }
+  if (prefixDom > 0 && isHighSurrogate(prevDom.charCodeAt(prefixDom - 1))) {
+    prefixDom -= 1;
+  }
+
+  const maxSuffix = Math.min(
+    prevDom.length - prefixDom,
+    nextDomValue.length - prefixDom,
+  );
+  let suffixDom = 0;
+  while (
+    suffixDom < maxSuffix &&
+    prevDom.charCodeAt(prevDom.length - 1 - suffixDom) ===
+      nextDomValue.charCodeAt(nextDomValue.length - 1 - suffixDom)
+  ) {
+    suffixDom += 1;
+  }
+  if (
+    suffixDom > 0 &&
+    isLowSurrogate(prevDom.charCodeAt(prevDom.length - suffixDom))
+  ) {
+    suffixDom -= 1;
+  }
+
+  const rawStart = domToRaw[prefixDom];
+  const rawEnd = domToRaw[prevDom.length - suffixDom];
+  let inserted = nextDomValue.slice(prefixDom, nextDomValue.length - suffixDom);
+
+  const isPureCrlfDoc =
+    prevRaw.includes('\r\n') && !prevRaw.replace(/\r\n/g, '').includes('\n');
+  if (isPureCrlfDoc && inserted.includes('\n') && !inserted.includes('\r\n')) {
+    inserted = inserted.replace(/\n/g, '\r\n');
+  }
+
+  return prevRaw.slice(0, rawStart) + inserted + prevRaw.slice(rawEnd);
+}
+
+/**
+ * Splices raw clipboard text (preserving exact \r\n CRLF) into prevRaw at the browser
+ * <textarea>'s normalized selection range [domSelectionStart, domSelectionEnd].
+ */
+export function spliceRawPastePreservingCrlf(
+  prevRaw: string,
+  domSelectionStart: number,
+  domSelectionEnd: number,
+  pastedRaw: string,
+): string {
+  if (prevRaw.length === 0) return pastedRaw;
+  const { domText: prevDom, domToRaw } = buildDomToRawOffsetTable(prevRaw);
+  const clampedStart = Math.max(0, Math.min(prevDom.length, domSelectionStart));
+  const clampedEnd = Math.max(
+    clampedStart,
+    Math.min(prevDom.length, domSelectionEnd),
+  );
+  const rawStart = domToRaw[clampedStart];
+  const rawEnd = domToRaw[clampedEnd];
+  return prevRaw.slice(0, rawStart) + pastedRaw + prevRaw.slice(rawEnd);
+}
+
 export function verifySingleEvidenceSpan(
   originalText: string,
   span: RawTextEvidenceSpan,

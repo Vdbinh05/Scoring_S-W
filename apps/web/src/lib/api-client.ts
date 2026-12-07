@@ -55,7 +55,13 @@ export interface ResolvedAdapterBoundary {
 }
 
 export function resolveAdapterBoundary(env: AdapterEnvConfig): ResolvedAdapterBoundary {
-  const rawBase = (env.publicApiBaseUrl ?? '').trim().replace(/\/+$/, '');
+  const trimmedBase = (env.publicApiBaseUrl ?? '').trim();
+  // Support relative same-origin API base ("", "/", or unset) without forcing http://127.0.0.1:8000
+  // into browser bundles, while preserving explicit loopback/origin URLs (e.g. http://127.0.0.1:8000).
+  const rawBase =
+    trimmedBase === '' || /^\/+$/.test(trimmedBase)
+      ? ''
+      : trimmedBase.replace(/\/+$/, '');
   const requestedFixture = (env.publicApiMode ?? '').trim().toLowerCase() === 'fixture';
   const isProd = env.nodeEnv === 'production';
   const explicitFixtureE2e =
@@ -71,17 +77,23 @@ export function resolveAdapterBoundary(env: AdapterEnvConfig): ResolvedAdapterBo
     }
     return {
       mode: 'live',
-      baseUrl: rawBase || 'http://127.0.0.1:8000',
+      baseUrl: rawBase,
       fixtureBlockedByProdGuard: true,
     };
   }
 
   return {
     mode: 'live',
-    baseUrl: rawBase || 'http://127.0.0.1:8000',
+    baseUrl: rawBase,
     fixtureBlockedByProdGuard: false,
   };
 }
+
+export type AdminAccessProbeResult =
+  | { status: 'authorized' }
+  | { status: 'forbidden'; error: ClassifiedApiError }
+  | { status: 'unauthenticated'; error: ClassifiedApiError }
+  | { status: 'unverified_gate'; error: ClassifiedApiError };
 
 export type ApiResult<T> =
   | { ok: true; status: number; data: T }
@@ -103,9 +115,31 @@ export type FetchLike = (
   text(): Promise<string>;
 }>;
 
+export interface UnauthorizedEventMeta {
+  readonly requestEpoch: number;
+  readonly currentEpoch: number;
+  readonly path: string;
+}
+
+export function shouldAcceptUnauthorizedForEpoch(params: {
+  requestEpoch: number;
+  providerSessionEpoch: number;
+  clientAuthEpoch: number;
+  hasActiveSession: boolean;
+}): boolean {
+  return (
+    params.hasActiveSession &&
+    params.requestEpoch === params.providerSessionEpoch &&
+    params.requestEpoch === params.clientAuthEpoch
+  );
+}
+
 export interface SwApiV1Client {
   readonly mode: ApiAdapterMode;
   readonly baseUrl: string;
+  getAuthEpoch(): number;
+  advanceAuthEpoch(nextCsrfToken?: string | null): number;
+  clearCsrfToken(): void;
   getCsrfToken(signal?: AbortSignal): Promise<ApiResult<CsrfResponse>>;
   getCurrentSession(signal?: AbortSignal): Promise<ApiResult<AuthSessionResponse>>;
   login(req: LoginRequest, signal?: AbortSignal): Promise<ApiResult<AuthSessionResponse>>;
@@ -132,28 +166,42 @@ export interface SwApiV1Client {
     idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<ApiResult<CreateDisputeResponse>>;
+  probeAdminAccess(signal?: AbortSignal): Promise<AdminAccessProbeResult>;
 }
 
 export function createLiveSwApiClient(options: {
   baseUrl: string;
   fetchFn: FetchLike;
   now?: () => number;
+  onUnauthorized?: (
+    error: ClassifiedApiError,
+    meta: UnauthorizedEventMeta,
+  ) => void;
 }): SwApiV1Client {
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
   const now = options.now ?? (() => Date.now());
   let activeCsrfToken: string | null = null;
+  let authEpoch = 0;
 
-  async function ensureCsrf(signal?: AbortSignal): Promise<string | null> {
-    if (activeCsrfToken) return activeCsrfToken;
+  async function ensureCsrf(
+    signal: AbortSignal | undefined,
+    expectedEpoch: number,
+  ): Promise<string | null> {
+    if (activeCsrfToken && authEpoch === expectedEpoch) {
+      return activeCsrfToken;
+    }
     const res = await requestJson({
       path: '/api/v1/auth/csrf',
       method: 'GET',
       signal,
+      capturedEpoch: expectedEpoch,
       validate: validateCsrfResponse,
     });
     if (res.ok) {
-      activeCsrfToken = res.data.csrf_token;
-      return activeCsrfToken;
+      if (authEpoch === expectedEpoch) {
+        activeCsrfToken = res.data.csrf_token;
+      }
+      return res.data.csrf_token;
     }
     return null;
   }
@@ -164,9 +212,12 @@ export function createLiveSwApiClient(options: {
     body?: unknown;
     idempotencyKey?: string;
     requireCsrf?: boolean;
+    explicitCsrfToken?: string | null;
+    capturedEpoch?: number;
     signal?: AbortSignal;
     validate: (raw: unknown) => { ok: true; data: T } | { ok: false; error: string };
   }): Promise<ApiResult<T>> {
+    const requestEpoch = params.capturedEpoch ?? authEpoch;
     const headers: Record<string, string> = {
       Accept: 'application/json',
     };
@@ -176,8 +227,10 @@ export function createLiveSwApiClient(options: {
     if (params.idempotencyKey) {
       headers['Idempotency-Key'] = params.idempotencyKey;
     }
-    if (params.requireCsrf) {
-      const token = await ensureCsrf(params.signal);
+    if (params.explicitCsrfToken) {
+      headers['X-CSRF-Token'] = params.explicitCsrfToken;
+    } else if (params.requireCsrf) {
+      const token = await ensureCsrf(params.signal, requestEpoch);
       if (token) {
         headers['X-CSRF-Token'] = token;
       }
@@ -210,16 +263,60 @@ export function createLiveSwApiClient(options: {
       };
     }
 
-    const rawText = await resp.text();
-    if (!resp.ok) {
+    let rawText: string;
+    try {
+      rawText = await resp.text();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Interrupted while reading API response body';
       return {
         ok: false,
-        error: classifyHttpError({
-          httpStatus: resp.status,
-          rawText,
-          retryAfterHeader: resp.headers.get('retry-after'),
-          nowMs: now(),
-        }),
+        error: {
+          category: 'network_unreachable',
+          httpStatus: resp.status ?? null,
+          code: 'response_body_read_failed',
+          message: msg,
+          retryable: true,
+          requestId: null,
+          retryAfterSeconds: null,
+          details: [],
+        },
+      };
+    }
+
+    if (!resp.ok) {
+      const classified = classifyHttpError({
+        httpStatus: resp.status,
+        rawText,
+        retryAfterHeader: resp.headers.get('retry-after'),
+        nowMs: now(),
+      });
+      const isCurrentEpoch = requestEpoch === authEpoch;
+      if (
+        isCurrentEpoch &&
+        (resp.status === 401 ||
+          (resp.status === 403 &&
+            classified.code.toLowerCase().includes('csrf')))
+      ) {
+        activeCsrfToken = null;
+      }
+      if (
+        isCurrentEpoch &&
+        resp.status === 401 &&
+        params.path !== '/api/v1/auth/login' &&
+        params.path !== '/api/v1/auth/logout'
+      ) {
+        options.onUnauthorized?.(classified, {
+          requestEpoch,
+          currentEpoch: authEpoch,
+          path: params.path,
+        });
+      }
+      return {
+        ok: false,
+        error: classified,
       };
     }
 
@@ -269,47 +366,80 @@ export function createLiveSwApiClient(options: {
   return {
     mode: 'live',
     baseUrl,
+    getAuthEpoch() {
+      return authEpoch;
+    },
+    advanceAuthEpoch(nextCsrfToken = null) {
+      authEpoch += 1;
+      activeCsrfToken = nextCsrfToken;
+      return authEpoch;
+    },
+    clearCsrfToken() {
+      activeCsrfToken = null;
+    },
     async getCsrfToken(signal) {
+      const reqEpoch = authEpoch;
       const res = await requestJson({
         path: '/api/v1/auth/csrf',
         method: 'GET',
         signal,
+        capturedEpoch: reqEpoch,
         validate: validateCsrfResponse,
       });
-      if (res.ok) activeCsrfToken = res.data.csrf_token;
+      if (res.ok && authEpoch === reqEpoch) {
+        activeCsrfToken = res.data.csrf_token;
+      }
       return res;
     },
     async getCurrentSession(signal) {
+      const reqEpoch = authEpoch;
       const res = await requestJson({
         path: '/api/v1/auth/me',
         method: 'GET',
         signal,
+        capturedEpoch: reqEpoch,
         validate: validateAuthSessionResponse,
       });
-      if (res.ok) activeCsrfToken = res.data.csrf_token;
+      if (res.ok && authEpoch === reqEpoch) {
+        activeCsrfToken = res.data.csrf_token;
+      }
       return res;
     },
     async login(req, signal) {
+      const reqEpoch = authEpoch;
       const res = await requestJson({
         path: '/api/v1/auth/login',
         method: 'POST',
         body: req,
         requireCsrf: true,
+        capturedEpoch: reqEpoch,
         signal,
         validate: validateAuthSessionResponse,
       });
-      if (res.ok) activeCsrfToken = res.data.csrf_token;
+      if (res.ok) {
+        authEpoch += 1;
+        activeCsrfToken = res.data.csrf_token;
+      }
       return res;
     },
     async logout(signal) {
+      const cachedCsrf = activeCsrfToken;
+      const logoutEpoch = ++authEpoch;
+      activeCsrfToken = null;
       const res = await requestJson({
         path: '/api/v1/auth/logout',
         method: 'POST',
-        requireCsrf: true,
+        explicitCsrfToken: cachedCsrf,
+        requireCsrf: cachedCsrf === null,
+        capturedEpoch: logoutEpoch,
         signal,
         validate: validateLogoutResponse,
       });
-      if (res.ok) activeCsrfToken = null;
+      // Always invalidate cached CSRF token on logout attempt (success or failure)
+      // without wiping a newer login session's CSRF token if epoch moved ahead.
+      if (authEpoch === logoutEpoch) {
+        activeCsrfToken = null;
+      }
       return res;
     },
     getCapabilities(signal) {
@@ -385,6 +515,27 @@ export function createLiveSwApiClient(options: {
         signal,
         validate: validateCreateDisputeResponse,
       });
+    },
+    async probeAdminAccess(signal) {
+      const res = await requestJson({
+        path: '/api/v1/admin/providers',
+        method: 'GET',
+        signal,
+        validate: (raw) =>
+          typeof raw === 'object' && raw !== null
+            ? { ok: true as const, data: raw }
+            : { ok: false as const, error: 'Invalid admin probe response' },
+      });
+      if (res.ok) {
+        return { status: 'authorized' };
+      }
+      if (res.error.category === 'unauthorized' || res.error.httpStatus === 401) {
+        return { status: 'unauthenticated', error: res.error };
+      }
+      if (res.error.category === 'forbidden' || res.error.httpStatus === 403) {
+        return { status: 'forbidden', error: res.error };
+      }
+      return { status: 'unverified_gate', error: res.error };
     },
   };
 }

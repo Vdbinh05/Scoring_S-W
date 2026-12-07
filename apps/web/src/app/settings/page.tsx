@@ -12,6 +12,10 @@ export default function AiConnectionsSettingsPage() {
     locale,
     adapterMode,
     session,
+    sessionLoading,
+    activeStorageScope,
+    defaultCloudConsent,
+    setDefaultCloudConsent,
     capabilities,
     fixtureEngine,
     refreshCapabilities,
@@ -33,7 +37,6 @@ export default function AiConnectionsSettingsPage() {
   const [fallbackProviderChoice, setFallbackProviderChoice] = useState<
     'partial_transcript' | 'gemini_audio_consent'
   >('partial_transcript');
-  const [globalCloudConsent, setGlobalCloudConsent] = useState<boolean>(true);
 
   const exportDialogRef = useRef<HTMLDialogElement | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -146,11 +149,16 @@ export default function AiConnectionsSettingsPage() {
 
   const handleConfirmedDelete = () => {
     deleteDialogRef.current?.close();
-    draftStore.wipeOnLogout(session?.user.user_id);
+    if (sessionLoading) return;
+    draftStore.wipeScope(activeStorageScope, {
+      isHydrating: false,
+      includeConsent: true,
+    });
+    setDefaultCloudConsent(false);
     const msg =
       locale === 'vi'
-        ? 'Đã xóa sạch toàn bộ bản nháp, sổ từ vựng và lịch sử cục bộ trên trình duyệt này. Lưu ý trung thực: Xóa tài khoản vĩnh viễn trên DB máy chủ hiện ở trạng thái capability_unavailable trên sw-api-v1 (không báo xóa DB giả).'
-        : 'Wiped all local browser drafts, vocabulary notes, and history for this session. Honest status: Server database account erasure is currently capability_unavailable on sw-api-v1 (no fake server deletion claimed).';
+        ? 'Đã xóa sạch bản nháp, sự đồng ý mặc định, sổ từ vựng và lịch sử cục bộ của đúng phạm vi phiên hiện tại trên trình duyệt này (giữ nguyên dữ liệu của tài khoản khác). Lưu ý trung thực: Xóa tài khoản vĩnh viễn trên DB máy chủ hiện ở trạng thái capability_unavailable trên sw-api-v1.'
+        : 'Wiped local browser drafts, consent preference, vocabulary notes, and history strictly for the current session scope on this device (other accounts untouched). Honest status: Server database account erasure is currently capability_unavailable on sw-api-v1.';
     setPrivacyActionResult(msg);
     announceAssertive(msg);
   };
@@ -508,20 +516,22 @@ export default function AiConnectionsSettingsPage() {
             <input
               id={`${baseId}-global-consent`}
               type="checkbox"
-              checked={globalCloudConsent}
-              onChange={(e) => setGlobalCloudConsent(e.target.checked)}
+              disabled={sessionLoading}
+              checked={sessionLoading ? false : defaultCloudConsent}
+              onChange={(e) => setDefaultCloudConsent(e.target.checked)}
               aria-describedby={`${baseId}-gc-micro`}
+              data-testid="settings-cloud-consent-checkbox"
             />
             <span>
               {locale === 'vi'
-                ? 'Cho phép mặc định tích sẵn ô gửi văn bản/âm thanh tới provider chấm điểm (vẫn kiểm tra lại trên từng lần nộp)'
-                : 'Default-enable cloud processing consent on submission desks (still verified per submission)'}
+                ? 'Cho phép mặc định tích sẵn ô gửi văn bản/âm thanh tới provider chấm điểm (mặc định TẮT fail-closed; kiểm tra lại trên từng lần nộp)'
+                : 'Default-enable cloud processing consent on submission desks (fail-closed OFF by default; verified per submission)'}
             </span>
           </label>
           <span id={`${baseId}-gc-micro`} className="microtext">
             {locale === 'vi'
-              ? 'Không gửi dữ liệu người học cho bên thứ ba ngoài luồng chấm điểm đã chọn.'
-              : 'Learner submissions are never shared with third-party trackers or ad networks.'}
+              ? 'Lưu cục bộ riêng theo từng tài khoản trên trình duyệt này; hợp đồng sw-api-v1 kiểm tra trường consent.cloud_text trực tiếp trên từng yêu cầu nộp bài (chưa có API lưu consent toàn cục phía máy chủ).'
+              : 'Stored locally per user scope in this browser; sw-api-v1 enforces consent.cloud_text on each individual submission request (no server-persisted global consent endpoint exists).'}
           </span>
         </div>
 
@@ -530,6 +540,7 @@ export default function AiConnectionsSettingsPage() {
             <button
               type="button"
               className="btn"
+              disabled={sessionLoading}
               onClick={() => exportDialogRef.current?.showModal()}
               aria-describedby={`${baseId}-exp-micro`}
               data-testid="open-export-dialog-button"
@@ -549,6 +560,7 @@ export default function AiConnectionsSettingsPage() {
             <button
               type="button"
               className="btn"
+              disabled={sessionLoading}
               onClick={() => deleteDialogRef.current?.showModal()}
               aria-describedby={`${baseId}-del-micro`}
               data-testid="open-delete-dialog-button"
@@ -559,8 +571,8 @@ export default function AiConnectionsSettingsPage() {
             </button>
             <span id={`${baseId}-del-micro`} className="microtext">
               {locale === 'vi'
-                ? 'Có bước xác nhận an toàn; phân biệt xóa bộ nhớ trình duyệt với xóa DB máy chủ.'
-                : 'Requires confirmation; distinguishes browser wipe from server DB erasure.'}
+                ? 'Chỉ mở khi phiên đã xác thực xong; chỉ xóa phạm vi tài khoản hiện tại, không đụng tới tài khoản khác.'
+                : 'Disabled during session hydration; wipes only the active scope without touching other users.'}
             </span>
           </div>
         </div>
@@ -672,6 +684,7 @@ export default function AiConnectionsSettingsPage() {
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={sessionLoading}
                 onClick={handleConfirmedDelete}
                 aria-describedby={`${baseId}-del-confirm-m`}
                 data-testid="confirm-delete-button"

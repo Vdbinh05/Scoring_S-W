@@ -34,6 +34,7 @@ export default function SkillMockPage() {
   );
   const activeCap = selectedSkill === 'writing' ? writingT2Cap : speakingCap;
   const mockReady = isFeatureMockReady(activeCap);
+  const canLaunchMock = mockReady && timeReadyChecked && consentChecked;
 
   const userId = session?.user.user_id ?? 'anonymous';
   const quota = fixtureEngine?.getQuota(userId) ?? null;
@@ -259,6 +260,24 @@ export default function SkillMockPage() {
           </span>
         </div>
 
+        {!mockReady && (
+          <div
+            className="callout-box"
+            role="status"
+            data-testid="mock-preflight-blocked-banner"
+          >
+            <strong>
+              {locale === 'vi'
+                ? `Thi thử ${selectedSkill === 'writing' ? 'Writing' : 'Speaking'} hiện đang đóng (${activeCap?.status ?? 'unavailable'}): `
+                : `${selectedSkill === 'writing' ? 'Writing' : 'Speaking'} Mock is currently closed (${activeCap?.status ?? 'unavailable'}): `}
+            </strong>
+            {activeCap?.reason ??
+              (locale === 'vi'
+                ? 'Nút vào bàn thi Mock chỉ mở khi /api/v1/capabilities xác nhận status = ready và modes có bao gồm mock.'
+                : 'Mock launch remains disabled until /api/v1/capabilities reports status = ready with mock included in modes.')}
+          </div>
+        )}
+
         <div className="row-wrap">
           <div className="stack-sm">
             <Link
@@ -268,9 +287,9 @@ export default function SkillMockPage() {
                   : '/speaking?mode=mock'
               }
               className="btn btn-primary"
-              aria-disabled={!timeReadyChecked || !consentChecked}
+              aria-disabled={!canLaunchMock}
               onClick={(e) => {
-                if (!timeReadyChecked || !consentChecked) {
+                if (!canLaunchMock) {
                   e.preventDefault();
                 }
               }}
@@ -288,8 +307,8 @@ export default function SkillMockPage() {
             <span id={`${baseId}-go-micro`} className="microtext">
               {!mockReady
                 ? locale === 'vi'
-                  ? 'Lưu ý: Hiện capability chưa ở mức ready cho Mock nên bài nộp sẽ được lưu an toàn ở trạng thái saved/deferred.'
-                  : 'Note: Capability is not currently ready for live Mock; submissions will be safely stored as deferred.'
+                  ? 'Đang khóa theo hợp đồng sw-api-v1 vì capability chưa đạt trạng thái ready cho chế độ Mock.'
+                  : 'Locked per sw-api-v1 because capability is not ready for Mock mode.'
                 : locale === 'vi'
                   ? 'Tích đủ hai ô xác nhận phía trên để bắt đầu phiên làm bài không gợi ý.'
                   : 'Check both confirmation boxes above to enter the hint-free workspace.'}

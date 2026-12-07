@@ -346,9 +346,21 @@ export function findFeatureCapability(
 }
 
 export function isFeatureMockReady(feature: FeatureCapability | undefined): boolean {
-  // sw-api-v1 rule: never treat 'experimental' as Mock-ready
+  // sw-api-v1 rule: never treat 'experimental' or missing capability as Mock-ready
   if (!feature || feature.status !== 'ready') return false;
   return feature.modes.includes('mock');
+}
+
+export function isFeatureModeLiveReady(
+  feature: FeatureCapability | undefined,
+  mode: PracticeMode,
+): boolean {
+  if (!feature) return false;
+  if (mode === 'mock') {
+    return isFeatureMockReady(feature);
+  }
+  if (feature.status === 'unavailable') return false;
+  return feature.modes.length === 0 || feature.modes.includes(mode);
 }
 
 export function resolveSubmissionProviderId(params: {
@@ -386,9 +398,56 @@ export function resolveSubmissionProviderId(params: {
   return localStub ? localStub.provider_id : undefined;
 }
 
+export const PARKED_CONFIG_HOLD_REASON_CODES = new Set<string>([
+  'mock_calibration_unavailable',
+  'missing_credentials',
+  'dual_examiner_family_unavailable',
+  'provider_missing_credentials',
+]);
+
+export type JobPollDirective =
+  | { kind: 'poll_active'; delayMs: number }
+  | { kind: 'backoff_rate_limited'; delayMs: number }
+  | { kind: 'parked_config_hold'; delayMs: null }
+  | { kind: 'fetch_result'; delayMs: null }
+  | { kind: 'terminal_stop'; delayMs: null };
+
 export function shouldAutoPollJob(state: JobState): boolean {
   // sw-api-v1 rule: 'deferred' must NOT auto-poll infinitely
   return state === 'queued' || state === 'processing';
+}
+
+export function classifyJobPollDirective(
+  job: JobStatusResponse,
+  minPollMs = 1500,
+): JobPollDirective {
+  if (job.state === 'queued' || job.state === 'processing') {
+    const hintMs =
+      typeof job.retry_after_seconds === 'number' && job.retry_after_seconds > 0
+        ? job.retry_after_seconds * 1000
+        : 0;
+    return {
+      kind: 'poll_active',
+      delayMs: Math.max(minPollMs, hintMs),
+    };
+  }
+  if (job.state === 'succeeded') {
+    return { kind: 'fetch_result', delayMs: null };
+  }
+  if (job.state === 'deferred') {
+    if (
+      job.reason_code === 'provider_rate_limited' &&
+      typeof job.retry_after_seconds === 'number' &&
+      job.retry_after_seconds > 0
+    ) {
+      return {
+        kind: 'backoff_rate_limited',
+        delayMs: job.retry_after_seconds * 1000,
+      };
+    }
+    return { kind: 'parked_config_hold', delayMs: null };
+  }
+  return { kind: 'terminal_stop', delayMs: null };
 }
 
 export function validateCsrfResponse(raw: unknown): ValidationResult<CsrfResponse> {
@@ -1003,7 +1062,7 @@ export function classifyHttpError(params: {
         message,
         retryable: env?.error.retryable ?? true,
         requestId,
-        retryAfterSeconds,
+        retryAfterSeconds: effectiveRetryAfter,
         details,
       };
     }
@@ -1014,7 +1073,7 @@ export function classifyHttpError(params: {
       message,
       retryable: env?.error.retryable ?? false,
       requestId,
-      retryAfterSeconds,
+      retryAfterSeconds: effectiveRetryAfter,
       details,
     };
   }
@@ -1054,7 +1113,7 @@ export function classifyHttpError(params: {
       message,
       retryable: env?.error.retryable ?? true,
       requestId,
-      retryAfterSeconds,
+      retryAfterSeconds: effectiveRetryAfter,
       details,
     };
   }
@@ -1066,7 +1125,7 @@ export function classifyHttpError(params: {
       message,
       retryable: false,
       requestId,
-      retryAfterSeconds,
+      retryAfterSeconds: effectiveRetryAfter,
       details,
     };
   }
@@ -1077,7 +1136,7 @@ export function classifyHttpError(params: {
     message,
     retryable: env?.error.retryable ?? httpStatus >= 500,
     requestId,
-    retryAfterSeconds,
+    retryAfterSeconds: effectiveRetryAfter,
     details,
   };
 }

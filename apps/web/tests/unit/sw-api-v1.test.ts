@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { loadCanonicalContractExample } from '@/contracts/load-contract-example';
 import { CONSUMED_CONTRACT_META } from '@/contracts/openapi-types.generated';
 import {
   createLiveSwApiClient,
@@ -49,16 +48,9 @@ import {
 import { sanitizeTsvCell, serializeSafeTsv } from '@/lib/tsv-export';
 import { segmentSubmissionWithEvidence } from '@/lib/unicode-evidence';
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
-const BE_SHA = CONSUMED_CONTRACT_META.consumed_be_sha;
-
 function readBeExampleJson(fileName: string): unknown {
-  const buf = execFileSync(
-    'git',
-    ['show', `${BE_SHA}:packages/contracts/examples/${fileName}`],
-    { cwd: REPO_ROOT, maxBuffer: 2 * 1024 * 1024 },
-  );
-  return JSON.parse(buf.toString('utf8'));
+  expect(CONSUMED_CONTRACT_META.contract_id).toBe('sw-api-v1');
+  return loadCanonicalContractExample(fileName);
 }
 
 describe('Canonical BE sw-api-v1 contract examples & invariants', () => {

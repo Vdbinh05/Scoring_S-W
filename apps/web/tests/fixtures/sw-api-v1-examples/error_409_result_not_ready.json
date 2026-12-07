@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "result_not_ready",
+    "message": "Assessment is still queued or processing; poll GET /api/v1/jobs/{job_id} until state reaches succeeded.",
+    "retryable": true,
+    "request_id": "req_01939b15000070008000000000004092"
+  }
+}

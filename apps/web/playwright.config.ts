@@ -1,7 +1,42 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const fixturePort = Number(process.env.PW_FIXTURE_PORT || 3120);
-const liveSmokePort = Number(process.env.PW_LIVE_PORT || 3121);
+const stubPort = Number(
+  process.env.PW_STUB_PORT || process.env.PW_LIVE_PORT || 3121,
+);
+
+const argvJoined = process.argv.join(' ');
+const onlyFixtureProject =
+  argvJoined.includes('fixture_e2e') &&
+  !argvJoined.includes('http_stub_offline_e2e');
+const onlyStubProject =
+  argvJoined.includes('http_stub_offline_e2e') &&
+  !argvJoined.includes('fixture_e2e');
+
+const fixtureServer = {
+  command: `"${process.execPath}" ./node_modules/next/dist/bin/next dev -H 127.0.0.1 -p ${fixturePort}`,
+  url: `http://127.0.0.1:${fixturePort}`,
+  reuseExistingServer: true,
+  timeout: 90_000,
+  env: {
+    NEXT_DIST_DIR: '.next-pw-fixture',
+    NEXT_PUBLIC_API_MODE: 'fixture',
+  },
+};
+
+const stubServer = {
+  command: `"${process.execPath}" ./node_modules/next/dist/bin/next dev -H 127.0.0.1 -p ${stubPort}`,
+  url: `http://127.0.0.1:${stubPort}`,
+  reuseExistingServer: true,
+  timeout: 90_000,
+  env: {
+    NEXT_DIST_DIR: '.next-pw-http-stub',
+    NEXT_PUBLIC_API_BASE_URL:
+      process.env.PW_STUB_API_URL ||
+      process.env.PW_LIVE_API_URL ||
+      'http://127.0.0.1:59997',
+  },
+};
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -31,35 +66,17 @@ export default defineConfig({
       },
     },
     {
-      name: 'live_backend_e2e',
-      testMatch: /live-smoke\.spec\.ts/,
+      name: 'http_stub_offline_e2e',
+      testMatch: /http-stub-offline\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
-        baseURL: `http://127.0.0.1:${liveSmokePort}`,
+        baseURL: `http://127.0.0.1:${stubPort}`,
       },
     },
   ],
-  webServer: [
-    {
-      command: `"${process.execPath}" ./node_modules/next/dist/bin/next dev -p ${fixturePort}`,
-      url: `http://127.0.0.1:${fixturePort}`,
-      reuseExistingServer: true,
-      timeout: 90_000,
-      env: {
-        NEXT_DIST_DIR: '.next-pw-fixture',
-        NEXT_PUBLIC_API_MODE: 'fixture',
-      },
-    },
-    {
-      command: `"${process.execPath}" ./node_modules/next/dist/bin/next dev -p ${liveSmokePort}`,
-      url: `http://127.0.0.1:${liveSmokePort}`,
-      reuseExistingServer: true,
-      timeout: 90_000,
-      env: {
-        NEXT_DIST_DIR: '.next-pw-live',
-        NEXT_PUBLIC_API_BASE_URL:
-          process.env.PW_LIVE_API_URL || 'http://127.0.0.1:59997',
-      },
-    },
-  ],
+  webServer: onlyFixtureProject
+    ? [fixtureServer]
+    : onlyStubProject
+      ? [stubServer]
+      : [fixtureServer, stubServer],
 });

@@ -3,7 +3,14 @@
  * and single-flight Idempotency-Key coordinator.
  */
 
-import type { PracticeMode } from '@/lib/contracts';
+import {
+  type CreateAssessmentRequest,
+  type CreateDisputeRequest,
+  type CreateSubmissionRequest,
+  type PracticeMode,
+  sanitizeSubmissionWirePayload,
+  validateCreateDisputeRequest,
+} from '@/lib/contracts';
 
 export type DraftSaveStatus =
   | 'unsaved'
@@ -12,6 +19,28 @@ export type DraftSaveStatus =
   | 'submitted';
 
 export type DraftSkillKind = 'writing' | 'speaking';
+
+export type ExplicitStorageScope =
+  | { readonly kind: 'guest' }
+  | { readonly kind: 'user'; readonly userId: string };
+
+export const GUEST_STORAGE_ACTOR_ID = 'guest_device_only' as const;
+
+export function resolveExplicitScopeActorId(scope: ExplicitStorageScope): string {
+  if (!scope || (scope.kind !== 'guest' && scope.kind !== 'user')) {
+    throw new Error('Explicit storage scope (guest or user:<id>) is required');
+  }
+  if (scope.kind === 'guest') {
+    return GUEST_STORAGE_ACTOR_ID;
+  }
+  const trimmed = typeof scope.userId === 'string' ? scope.userId.trim() : '';
+  if (trimmed.length === 0 || trimmed === GUEST_STORAGE_ACTOR_ID) {
+    throw new Error(
+      'Authenticated user storage scope requires a non-empty userId distinct from guest',
+    );
+  }
+  return trimmed;
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -101,6 +130,7 @@ const IDEMP_KEY_PREFIX = 'ielts_ai_lab:v1:idemp:';
 const USER_PREF_PREFIX = 'ielts_ai_lab:v1:userpref:';
 const HISTORY_PREFIX = 'ielts_ai_lab:v1:history:';
 const VOCAB_PREFIX = 'ielts_ai_lab:v1:vocab:';
+const CONSENT_PREFIX = 'ielts_ai_lab:v1:consent:';
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
 
 const FORBIDDEN_SECRET_PATTERNS = [
@@ -112,28 +142,28 @@ const FORBIDDEN_SECRET_PATTERNS = [
   /secret/i,
 ];
 
-export function computeIntentFingerprint(parts: {
-  userId: string;
-  skill: DraftSkillKind;
-  task: string;
-  mode: PracticeMode;
-  prompt: string;
-  answer: string;
-  providerId?: string | null;
-}): string {
-  const payload = JSON.stringify([
-    parts.userId,
-    parts.skill,
-    parts.task,
-    parts.mode,
-    parts.prompt,
-    parts.answer,
-    parts.providerId ?? '',
-  ]);
-  let h1 = 0xdeadbeef ^ payload.length;
-  let h2 = 0x41c6ce57 ^ payload.length;
-  for (let i = 0; i < payload.length; i++) {
-    const ch = payload.charCodeAt(i);
+export function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(',')}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const sortedKeys = Object.keys(record)
+    .filter((k) => record[k] !== undefined)
+    .sort();
+  const pairs = sortedKeys.map(
+    (k) => `${JSON.stringify(k)}:${canonicalJsonStringify(record[k])}`,
+  );
+  return `{${pairs.join(',')}}`;
+}
+
+export function hashCanonicalPayload(serialized: string): string {
+  let h1 = 0xdeadbeef ^ serialized.length;
+  let h2 = 0x41c6ce57 ^ serialized.length;
+  for (let i = 0; i < serialized.length; i++) {
+    const ch = serialized.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
   }
@@ -147,6 +177,33 @@ export function computeIntentFingerprint(parts: {
     (h2 >>> 0).toString(16).padStart(8, '0') +
     (h1 >>> 0).toString(16).padStart(8, '0')
   );
+}
+
+export function computeIntentFingerprint(parts: {
+  userId: string;
+  skill: DraftSkillKind;
+  task: string;
+  mode: PracticeMode;
+  prompt: string;
+  answer: string;
+  providerId?: string | null;
+  cloudTextConsent?: boolean;
+  locale?: string | null;
+}): string {
+  const payload = canonicalJsonStringify({
+    userId: parts.userId,
+    skill: parts.skill,
+    task: parts.task,
+    mode: parts.mode,
+    prompt: parts.prompt,
+    answer: parts.answer,
+    providerId: parts.providerId ?? null,
+    ...(parts.cloudTextConsent !== undefined
+      ? { cloudTextConsent: Boolean(parts.cloudTextConsent) }
+      : {}),
+    ...(parts.locale !== undefined ? { locale: parts.locale } : {}),
+  });
+  return hashCanonicalPayload(payload);
 }
 
 export function countWritingWords(text: string): number {
@@ -242,6 +299,9 @@ export class IsolatedDraftStore {
     const nowMs = this.now();
     const existing = this.loadDraft(scope);
 
+    const isExplicitEmptyClear =
+      input.answerText.length === 0 && input.status === 'unsaved';
+
     const record: PersistedDraftRecord = {
       version: 1,
       userId: scope.userId,
@@ -261,12 +321,21 @@ export class IsolatedDraftStore {
       submissionId:
         input.submissionId !== undefined
           ? input.submissionId
-          : (existing?.submissionId ?? null),
+          : isExplicitEmptyClear
+            ? null
+            : (existing?.submissionId ?? null),
       assessmentId:
         input.assessmentId !== undefined
           ? input.assessmentId
-          : (existing?.assessmentId ?? null),
-      jobId: input.jobId !== undefined ? input.jobId : (existing?.jobId ?? null),
+          : isExplicitEmptyClear
+            ? null
+            : (existing?.assessmentId ?? null),
+      jobId:
+        input.jobId !== undefined
+          ? input.jobId
+          : isExplicitEmptyClear
+            ? null
+            : (existing?.jobId ?? null),
     };
 
     this.storage.setItem(key, JSON.stringify(record));
@@ -312,7 +381,13 @@ export class IsolatedDraftStore {
       if (!raw) continue;
       try {
         const parsed = JSON.parse(raw) as PersistedDraftRecord;
-        if (parsed && parsed.userId === userId && nowMs < parsed.expiresAtMs) {
+        if (
+          parsed &&
+          parsed.userId === userId &&
+          nowMs < parsed.expiresAtMs &&
+          typeof parsed.answerText === 'string' &&
+          parsed.answerText.length > 0
+        ) {
           records.push(parsed);
         }
       } catch {
@@ -448,29 +523,113 @@ export class IsolatedDraftStore {
     }
   }
 
-  wipeOnLogout(userId?: string): number {
-    const keysToDelete: string[] = [];
-    const prefixes = userId
-      ? [
-          `${DRAFT_KEY_PREFIX}${encodeURIComponent(userId)}:`,
-          `${IDEMP_KEY_PREFIX}${encodeURIComponent(userId)}:`,
-          `${IDEMP_KEY_PREFIX}dispute:${encodeURIComponent(userId)}:`,
-          `${USER_PREF_PREFIX}${encodeURIComponent(userId)}`,
-          `${HISTORY_PREFIX}${encodeURIComponent(userId)}`,
-          `${VOCAB_PREFIX}${encodeURIComponent(userId)}`,
-        ]
-      : [
-          DRAFT_KEY_PREFIX,
-          IDEMP_KEY_PREFIX,
-          USER_PREF_PREFIX,
-          HISTORY_PREFIX,
-          VOCAB_PREFIX,
-        ];
+  private buildConsentStorageKey(scope: ExplicitStorageScope): {
+    storageKey: string;
+    scopeTag: string;
+  } {
+    const actorId = resolveExplicitScopeActorId(scope);
+    if (scope.kind === 'guest') {
+      return {
+        storageKey: `${CONSENT_PREFIX}${GUEST_STORAGE_ACTOR_ID}`,
+        scopeTag: 'guest',
+      };
+    }
+    return {
+      storageKey: `${CONSENT_PREFIX}user:${encodeURIComponent(actorId)}`,
+      scopeTag: `user:${actorId}`,
+    };
+  }
 
+  saveCloudConsentPreference(
+    scope: ExplicitStorageScope,
+    allowed: boolean,
+    options?: { isHydrating?: boolean },
+  ): void {
+    if (options?.isHydrating) {
+      throw new Error(
+        'Cannot persist cloud consent preference while authentication session is hydrating',
+      );
+    }
+    const { storageKey, scopeTag } = this.buildConsentStorageKey(scope);
+    this.storage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 1,
+        scopeTag,
+        allowed: Boolean(allowed),
+        updatedAtMs: this.now(),
+      }),
+    );
+  }
+
+  /**
+   * Fail-closed per-user consent reader (FE-001):
+   * Always returns false while hydrating, when unset, or when corrupted.
+   */
+  loadCloudConsentPreference(
+    scope: ExplicitStorageScope,
+    options?: { isHydrating?: boolean },
+  ): boolean {
+    if (options?.isHydrating) {
+      return false;
+    }
+    const { storageKey, scopeTag } = this.buildConsentStorageKey(scope);
+    const raw = this.storage.getItem(storageKey);
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as {
+        version?: number;
+        scopeTag?: string;
+        allowed?: unknown;
+      };
+      if (
+        !parsed ||
+        parsed.version !== 1 ||
+        parsed.scopeTag !== scopeTag ||
+        typeof parsed.allowed !== 'boolean'
+      ) {
+        return false;
+      }
+      return parsed.allowed;
+    } catch {
+      return false;
+    }
+  }
+
+  wipeScope(
+    scope: ExplicitStorageScope,
+    options?: { isHydrating?: boolean; includeConsent?: boolean },
+  ): number {
+    if (options?.isHydrating) {
+      throw new Error(
+        'Local storage wipe is disabled while authentication session is hydrating',
+      );
+    }
+    const actorId = resolveExplicitScopeActorId(scope);
+    const enc = encodeURIComponent(actorId);
+    const colonPrefixes = [
+      `${DRAFT_KEY_PREFIX}${enc}:`,
+      `${IDEMP_KEY_PREFIX}${enc}:`,
+      `${IDEMP_KEY_PREFIX}dispute:${enc}:`,
+    ];
+    const exactKeys = new Set<string>([
+      `${USER_PREF_PREFIX}${enc}`,
+      `${HISTORY_PREFIX}${enc}`,
+      `${VOCAB_PREFIX}${enc}`,
+    ]);
+    if (options?.includeConsent) {
+      exactKeys.add(
+        scope.kind === 'guest'
+          ? `${CONSENT_PREFIX}${GUEST_STORAGE_ACTOR_ID}`
+          : `${CONSENT_PREFIX}user:${enc}`,
+      );
+    }
+
+    const keysToDelete: string[] = [];
     for (let i = 0; i < this.storage.length; i++) {
       const k = this.storage.key(i);
       if (!k) continue;
-      if (prefixes.some((p) => k.startsWith(p))) {
+      if (exactKeys.has(k) || colonPrefixes.some((p) => k.startsWith(p))) {
         keysToDelete.push(k);
       }
     }
@@ -478,6 +637,109 @@ export class IsolatedDraftStore {
       this.storage.removeItem(k);
     }
     return keysToDelete.length;
+  }
+
+  wipeOnLogout(scopeOrUserId: ExplicitStorageScope | string): number {
+    if (typeof scopeOrUserId === 'string') {
+      const trimmed = scopeOrUserId.trim();
+      if (trimmed.length === 0) {
+        throw new Error(
+          'Explicit storage scope is required for wipeOnLogout; unscoped wipe is forbidden',
+        );
+      }
+      const resolvedScope: ExplicitStorageScope =
+        trimmed === GUEST_STORAGE_ACTOR_ID
+          ? { kind: 'guest' }
+          : { kind: 'user', userId: trimmed };
+      return this.wipeScope(resolvedScope, { includeConsent: false });
+    }
+    return this.wipeScope(scopeOrUserId, { includeConsent: false });
+  }
+}
+
+export class ScopedDraftAutosaveScheduler {
+  private readonly store: IsolatedDraftStore;
+  private readonly debounceMs: number;
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  private generation = 0;
+
+  constructor(options: { store: IsolatedDraftStore; debounceMs?: number }) {
+    this.store = options.store;
+    this.debounceMs = Math.max(0, options.debounceMs ?? 250);
+  }
+
+  cancelAll(): void {
+    this.generation += 1;
+    if (this.pendingTimer !== null) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+  }
+
+  scheduleSave(
+    scope: DraftScope,
+    input: Parameters<IsolatedDraftStore['saveDraft']>[1],
+  ): void {
+    this.cancelAll();
+    const gen = this.generation;
+    const frozenScope: DraftScope = { ...scope };
+    const frozenInput = { ...input };
+    this.pendingTimer = setTimeout(() => {
+      if (gen !== this.generation) return;
+      this.pendingTimer = null;
+      this.store.saveDraft(frozenScope, frozenInput);
+    }, this.debounceMs);
+  }
+
+  saveImmediate(
+    scope: DraftScope,
+    input: Parameters<IsolatedDraftStore['saveDraft']>[1],
+  ): PersistedDraftRecord {
+    this.cancelAll();
+    return this.store.saveDraft(scope, input);
+  }
+}
+
+export interface DraftFileReadToken {
+  readonly generation: number;
+  readonly scope: DraftScope;
+}
+
+export class DraftFileReadCoordinator {
+  private generation = 0;
+  private mounted = true;
+
+  mount(): void {
+    this.mounted = true;
+  }
+
+  unmount(): void {
+    this.mounted = false;
+    this.generation += 1;
+  }
+
+  invalidate(): number {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  beginRead(scope: DraftScope): DraftFileReadToken {
+    this.generation += 1;
+    return {
+      generation: this.generation,
+      scope: { ...scope },
+    };
+  }
+
+  isCurrent(token: DraftFileReadToken, activeScope: DraftScope): boolean {
+    return (
+      this.mounted &&
+      token.generation === this.generation &&
+      token.scope.userId === activeScope.userId &&
+      token.scope.skill === activeScope.skill &&
+      token.scope.task === activeScope.task &&
+      token.scope.promptId === activeScope.promptId
+    );
   }
 }
 
@@ -500,6 +762,75 @@ export class IdempotencyCoordinator {
     this.makeUuid = options.makeUuid ?? (() => crypto.randomUUID());
   }
 
+  getOrMintSubmissionIntent(
+    scope: DraftScope,
+    wireRequest: CreateSubmissionRequest,
+  ): IdempotencyIntentRecord {
+    const storageKey = buildIdempStorageKey(scope);
+    const nowMs = this.now();
+    const sanitized = sanitizeSubmissionWirePayload(wireRequest);
+    const intentHash = hashCanonicalPayload(
+      canonicalJsonStringify({
+        userId: scope.userId,
+        route: 'POST:/api/v1/submissions',
+        wire: sanitized,
+      }),
+    );
+
+    const raw = this.storage.getItem(storageKey);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as IdempotencyIntentRecord;
+        if (
+          parsed &&
+          parsed.userId === scope.userId &&
+          parsed.promptId === scope.promptId &&
+          parsed.intentHash === intentHash &&
+          nowMs < parsed.expiresAtMs
+        ) {
+          return parsed;
+        }
+      } catch {
+        // mint fresh below
+      }
+    }
+
+    const fresh: IdempotencyIntentRecord = {
+      userId: scope.userId,
+      promptId: scope.promptId,
+      intentHash,
+      submissionKey: `sub-${this.makeUuid()}`,
+      assessmentKey: `ass-${this.makeUuid()}`,
+      submissionId: null,
+      assessmentId: null,
+      jobId: null,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs + this.ttlMs,
+    };
+    this.storage.setItem(storageKey, JSON.stringify(fresh));
+    return fresh;
+  }
+
+  getOrMintAssessmentKey(
+    userId: string,
+    wireRequest: CreateAssessmentRequest,
+  ): string {
+    assertSafeUserId(userId);
+    const hash = hashCanonicalPayload(
+      canonicalJsonStringify({
+        userId,
+        route: 'POST:/api/v1/assessments',
+        wire: { submission_id: wireRequest.submission_id },
+      }),
+    );
+    const storageKey = `${IDEMP_KEY_PREFIX}${encodeURIComponent(userId)}:assessment:${hash}`;
+    const existing = this.storage.getItem(storageKey);
+    if (existing) return existing;
+    const key = `ass-${this.makeUuid()}`;
+    this.storage.setItem(storageKey, key);
+    return key;
+  }
+
   getOrMintIntent(
     scope: DraftScope,
     payload: {
@@ -507,6 +838,8 @@ export class IdempotencyCoordinator {
       prompt: string;
       answer: string;
       providerId?: string | null;
+      cloudTextConsent?: boolean;
+      locale?: 'vi' | 'en' | null;
     },
   ): IdempotencyIntentRecord {
     const storageKey = buildIdempStorageKey(scope);
@@ -519,6 +852,8 @@ export class IdempotencyCoordinator {
       prompt: payload.prompt,
       answer: payload.answer,
       providerId: payload.providerId,
+      cloudTextConsent: payload.cloudTextConsent,
+      locale: payload.locale,
     });
 
     const raw = this.storage.getItem(storageKey);
@@ -560,13 +895,23 @@ export class IdempotencyCoordinator {
     this.storage.removeItem(storageKey);
   }
 
-  recordSubmissionAccepted(scope: DraftScope, submissionId: string): void {
+  recordSubmissionAccepted(
+    scope: DraftScope,
+    submissionId: string,
+    expectedIntentHash?: string,
+  ): void {
     const storageKey = buildIdempStorageKey(scope);
     const raw = this.storage.getItem(storageKey);
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw) as IdempotencyIntentRecord;
       if (parsed.userId !== scope.userId) return;
+      if (
+        expectedIntentHash !== undefined &&
+        parsed.intentHash !== expectedIntentHash
+      ) {
+        return;
+      }
       parsed.submissionId = submissionId;
       this.storage.setItem(storageKey, JSON.stringify(parsed));
     } catch {
@@ -577,6 +922,7 @@ export class IdempotencyCoordinator {
   recordAssessmentAccepted(
     scope: DraftScope,
     ids: { assessmentId: string; jobId: string },
+    expectedIntentHash?: string,
   ): void {
     const storageKey = buildIdempStorageKey(scope);
     const raw = this.storage.getItem(storageKey);
@@ -584,6 +930,12 @@ export class IdempotencyCoordinator {
     try {
       const parsed = JSON.parse(raw) as IdempotencyIntentRecord;
       if (parsed.userId !== scope.userId) return;
+      if (
+        expectedIntentHash !== undefined &&
+        parsed.intentHash !== expectedIntentHash
+      ) {
+        return;
+      }
       parsed.assessmentId = ids.assessmentId;
       parsed.jobId = ids.jobId;
       this.storage.setItem(storageKey, JSON.stringify(parsed));
@@ -592,23 +944,60 @@ export class IdempotencyCoordinator {
     }
   }
 
-  getOrMintDisputeKey(params: {
-    userId: string;
-    assessmentId: string;
-    criterion?: string | null;
-    referenceKind: string;
-    reason: string;
-    description: string;
-  }): string {
+  getOrMintDisputeKey(
+    params:
+      | {
+          userId: string;
+          assessmentId: string;
+          payload: CreateDisputeRequest;
+        }
+      | {
+          userId: string;
+          assessmentId: string;
+          criterion?: string | null;
+          referenceKind: string;
+          reason: string;
+          description: string;
+          evidenceId?: string | null;
+          reportedBand?: number | null;
+        },
+  ): string {
     assertSafeUserId(params.userId);
-    const hash = computeIntentFingerprint({
-      userId: params.userId,
-      skill: 'writing',
-      task: params.assessmentId,
-      mode: 'daily',
-      prompt: `${params.criterion ?? 'all'}:${params.referenceKind}:${params.reason}`,
-      answer: params.description,
-    });
+    let canonicalWire: Record<string, unknown>;
+    if ('payload' in params) {
+      const checked = validateCreateDisputeRequest(params.payload);
+      const clean = checked.ok ? checked.data : params.payload;
+      canonicalWire = {
+        assessment_id: params.assessmentId,
+        criterion: clean.criterion ?? null,
+        reason: clean.reason,
+        description: clean.description,
+        evidence_id: clean.evidence_id ?? null,
+        reference_kind: clean.reference_kind,
+        ...(clean.reported_band !== undefined
+          ? { reported_band: clean.reported_band }
+          : {}),
+      };
+    } else {
+      canonicalWire = {
+        assessment_id: params.assessmentId,
+        criterion: params.criterion ?? null,
+        reason: params.reason.trim(),
+        description: params.description.trim(),
+        evidence_id: params.evidenceId ?? null,
+        reference_kind: params.referenceKind,
+        ...(params.reportedBand !== undefined
+          ? { reported_band: params.reportedBand }
+          : {}),
+      };
+    }
+    const hash = hashCanonicalPayload(
+      canonicalJsonStringify({
+        userId: params.userId,
+        route: `POST:/api/v1/assessments/${params.assessmentId}/disputes`,
+        wire: canonicalWire,
+      }),
+    );
     const storageKey = `${IDEMP_KEY_PREFIX}dispute:${encodeURIComponent(params.userId)}:${encodeURIComponent(params.assessmentId)}:${hash}`;
     const existing = this.storage.getItem(storageKey);
     if (existing) return existing;
@@ -617,8 +1006,21 @@ export class IdempotencyCoordinator {
     return key;
   }
 
-  async runSingleFlight<T>(scope: DraftScope, fn: () => Promise<T>): Promise<T> {
-    const lockKey = buildIdempStorageKey(scope);
+  private buildFlightLockKey(scope: DraftScope, intentKey?: string): string {
+    const baseKey = buildIdempStorageKey(scope);
+    return intentKey ? `${baseKey}:${intentKey}` : baseKey;
+  }
+
+  isInFlight(scope: DraftScope, intentKey?: string): boolean {
+    return this.inFlightByScope.has(this.buildFlightLockKey(scope, intentKey));
+  }
+
+  async runSingleFlight<T>(
+    scope: DraftScope,
+    fn: () => Promise<T>,
+    intentKey?: string,
+  ): Promise<T> {
+    const lockKey = this.buildFlightLockKey(scope, intentKey);
     const active = this.inFlightByScope.get(lockKey);
     if (active) {
       return active as Promise<T>;

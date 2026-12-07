@@ -108,8 +108,8 @@ export default function OverviewPage() {
     setLoggingIn(false);
 
     if (res.ok) {
-      // Wipe guest drafts before activating authenticated user context
-      draftStore.wipeOnLogout('guest_device_only');
+      // Wipe guest drafts exclusively before activating authenticated user context
+      draftStore.wipeScope({ kind: 'guest' }, { includeConsent: false });
       handleLoginSuccess(res.data);
     } else {
       setLoginApiErr(`${res.error.message} (${res.error.code})`);
@@ -137,7 +137,8 @@ export default function OverviewPage() {
     acct: (typeof SYNTHETIC_FIXTURE_ACCOUNTS)[number],
   ) => {
     if (session) {
-      await handleLogout();
+      const loggedOut = await handleLogout();
+      if (!loggedOut) return;
     }
     setEmail(acct.email);
     setPassword(acct.password);

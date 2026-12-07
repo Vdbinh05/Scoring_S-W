@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ThemeChoice, useLab } from '@/components/LabProvider';
 import { type FixtureScenario } from '@/lib/fixture-engine';
-import { UI_COPY, type UiLocale } from '@/lib/i18n';
+import { localizeApiErrorMessage, UI_COPY, type UiLocale } from '@/lib/i18n';
+import { resolveActiveNavHref } from '@/lib/nav-utils';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -19,6 +20,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     refreshCapabilities,
     session,
     sessionRole,
+    logoutPending,
+    logoutError,
+    sessionLocked,
+    dismissLogoutError,
     handleLogout,
     fixtureScenario,
     setFixtureScenario,
@@ -38,6 +43,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const mobileLangSelectId = `${baseId}-m-lang`;
   const mobileThemeSelectId = `${baseId}-m-theme`;
   const logoutMicroId = `${baseId}-logout-micro`;
+  const retryLogoutMicroId = `${baseId}-retry-logout-micro`;
+  const unlockLogoutMicroId = `${baseId}-unlock-logout-micro`;
   const retryCapMicroId = `${baseId}-retry-cap-micro`;
   const fixtureSelectId = `${baseId}-fixture-select`;
   const fixtureMicroId = `${baseId}-fixture-micro`;
@@ -53,6 +60,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: '/bank', label: copy.nav.bank },
     { href: '/admin', label: copy.nav.admin },
   ];
+
+  const activeNavHref = resolveActiveNavHref(
+    pathname,
+    navItems.map((item) => item.href),
+  );
 
   const openMobileDrawer = () => {
     const dlg = mobileDrawerRef.current;
@@ -114,10 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <nav aria-label={copy.navLabel} aria-describedby={navMicroId}>
           <ul className="nav-list" role="list">
             {navItems.map((item) => {
-              const isCurrent =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const isCurrent = activeNavHref === item.href;
               return (
                 <li key={item.href}>
                   <Link
@@ -188,21 +197,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </small>
               <strong>{session.user.display_name}</strong>
               <small>
-                {session.user.email} ({sessionRole})
+                {session.user.email}
+                {sessionRole !== 'unverified' ? ` (${sessionRole})` : ''}
               </small>
               <button
                 type="button"
                 className="btn"
+                disabled={logoutPending}
                 onClick={() => void handleLogout()}
                 aria-describedby={logoutMicroId}
                 data-testid="logout-button"
               >
-                {locale === 'vi' ? 'Đăng xuất' : 'Sign out'}
+                {logoutPending
+                  ? locale === 'vi'
+                    ? 'Đang đăng xuất...'
+                    : 'Signing out...'
+                  : locale === 'vi'
+                    ? 'Đăng xuất'
+                    : 'Sign out'}
               </button>
               <span id={logoutMicroId} className="microtext">
                 {locale === 'vi'
-                  ? 'Đăng xuất sẽ xóa toàn bộ bản nháp cục bộ của tài khoản này trên thiết bị.'
-                  : 'Signing out wipes all local drafts for this account on this device.'}
+                  ? 'Chỉ xóa bản nháp cục bộ sau khi máy chủ xác nhận đã thu hồi phiên đăng nhập.'
+                  : 'Wipes local drafts for this account only after the server confirms session revocation.'}
               </span>
             </div>
           ) : (
@@ -233,10 +250,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <nav aria-label={`${copy.navLabel} Mobile`}>
             <ul className="nav-list" role="list">
               {navItems.map((item) => {
-                const isCurrent =
-                  item.href === '/'
-                    ? pathname === '/'
-                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const isCurrent = activeNavHref === item.href;
                 return (
                   <li key={item.href}>
                     <Link
@@ -306,6 +320,69 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main id="main-content" tabIndex={-1} className="main-workspace">
         <div className="stack-lg">
+          {logoutError && (
+            <section
+              className="callout-box stack-md"
+              role="alert"
+              aria-labelledby={`${baseId}-logout-err-heading`}
+              data-testid="logout-error-banner"
+            >
+              <h2 id={`${baseId}-logout-err-heading`}>
+                {locale === 'vi'
+                  ? 'Chưa xác nhận được đăng xuất trên máy chủ (Cookie HttpOnly có thể vẫn còn hiệu lực)'
+                  : 'Server Sign-Out Unconfirmed (HttpOnly Session Cookie May Still Be Active)'}
+              </h2>
+              <p>
+                {localizeApiErrorMessage(logoutError, locale)} [{logoutError.code}]
+              </p>
+              <p>
+                {locale === 'vi'
+                  ? 'Để bảo vệ dữ liệu trên máy dùng chung, giao diện làm việc đã được khóa ngay lập tức và bản nháp cục bộ chưa đồng bộ của bạn vẫn được giữ an toàn.'
+                  : 'To protect privacy on shared devices, the active workspace is locked immediately while preserving your unconfirmed local drafts.'}
+              </p>
+              <div className="row-wrap">
+                <div className="stack-sm">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={logoutPending}
+                    onClick={() => void handleLogout()}
+                    aria-describedby={retryLogoutMicroId}
+                    data-testid="retry-logout-button"
+                  >
+                    {locale === 'vi'
+                      ? 'Thử đăng xuất lại trên máy chủ'
+                      : 'Retry server sign-out'}
+                  </button>
+                  <span id={retryLogoutMicroId} className="microtext">
+                    {locale === 'vi'
+                      ? 'Lấy mã CSRF mới và gửi lại yêu cầu thu hồi phiên lên máy chủ.'
+                      : 'Fetches a fresh CSRF token and retries revoking the server session.'}
+                  </span>
+                </div>
+                <div className="stack-sm">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={logoutPending}
+                    onClick={dismissLogoutError}
+                    aria-describedby={unlockLogoutMicroId}
+                    data-testid="resume-locked-session-button"
+                  >
+                    {locale === 'vi'
+                      ? 'Quay lại phiên hiện tại để lưu thủ công'
+                      : 'Return to current session'}
+                  </button>
+                  <span id={unlockLogoutMicroId} className="microtext">
+                    {locale === 'vi'
+                      ? 'Mở khóa lại màn hình của chính tài khoản đang đăng nhập (chưa đăng xuất).'
+                      : 'Unlocks the current account workspace knowing sign-out has not completed.'}
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
+
           {adapterMode === 'live' && capabilitiesError && (
             <section
               className="callout-box stack-sm"
@@ -400,7 +477,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </section>
           )}
 
-          {children}
+          {sessionLocked ? (
+            <section
+              className="surface-box stack-sm"
+              data-testid="session-locked-panel"
+            >
+              <h1>
+                {locale === 'vi'
+                  ? 'Phiên làm việc đã khóa để bảo vệ quyền riêng tư'
+                  : 'Workspace Locked for Session Privacy'}
+              </h1>
+              <p>
+                {logoutPending
+                  ? locale === 'vi'
+                    ? 'Đang chờ máy chủ xác nhận thu hồi phiên đăng nhập...'
+                    : 'Waiting for server confirmation of session sign-out...'
+                  : locale === 'vi'
+                    ? 'Nội dung bài làm tạm ẩn cho tới khi đăng xuất hoàn tất hoặc bạn chủ động mở khóa lại phiên hiện tại.'
+                    : 'Sensitive study content remains hidden until server sign-out succeeds or you explicitly return to the current session.'}
+              </p>
+            </section>
+          ) : (
+            children
+          )}
         </div>
       </main>
     </div>

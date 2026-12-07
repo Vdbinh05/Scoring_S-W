@@ -1,7 +1,6 @@
 'use client';
 
 import React, {
-  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -18,14 +17,11 @@ import {
 } from '@/lib/contracts';
 import { formatMinutesSeconds } from '@/lib/draft-idempotency';
 import { SYNTHETIC_QUESTION_BANK } from '@/lib/i18n';
-
-type RecorderLifecycle =
-  | 'idle'
-  | 'starting'
-  | 'recording'
-  | 'stopping'
-  | 'recorded'
-  | 'error';
+import {
+  type FakeRecorderHandle,
+  SpeakingCaptureController,
+  type SpeakingCaptureSnapshot,
+} from '@/lib/speaking-capture-controller';
 
 function pickSupportedRecorderMime(): string {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
@@ -86,6 +82,10 @@ export default function SpeakingDeskPage() {
     adapterMode,
     fixtureEngine,
     session,
+    sessionLoading,
+    defaultCloudConsent,
+    setDefaultCloudConsent,
+    subscribeSessionReset,
     capabilities,
     draftStore,
     announcePolite,
@@ -96,14 +96,16 @@ export default function SpeakingDeskPage() {
 
   const [mode, setMode] = useState<'daily' | 'mock'>('daily');
   const [part, setPart] = useState<'part1' | 'part2' | 'part3'>('part2');
-  const [recorderState, setRecorderState] = useState<RecorderLifecycle>('idle');
-  const [activeTrackCount, setActiveTrackCount] = useState<number>(0);
+  const [captureSnapshot, setCaptureSnapshot] =
+    useState<SpeakingCaptureSnapshot>({
+      recorderState: 'idle',
+      activeTrackCount: 0,
+      audioBlob: null,
+      audioUrl: null,
+      audioSourceKind: null,
+      errorName: null,
+    });
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [audioSourceKind, setAudioSourceKind] = useState<
-    'mic' | 'upload' | null
-  >(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
 
   // Part 2 dedicated 60s preparation timer
@@ -113,15 +115,80 @@ export default function SpeakingDeskPage() {
 
   const [transcript, setTranscript] = useState<string>('');
   const [transcriptErr, setTranscriptErr] = useState<string | null>(null);
-  const [cloudAudioConsent, setCloudAudioConsent] = useState<boolean>(true);
   const [assessment, setAssessment] = useState<AssessmentResponse | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const streamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const recordStartMsRef = useRef<number>(0);
-  const audioUrlRef = useRef<string | null>(null);
+  const uploadTokenRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
+  const controllerRef = useRef<SpeakingCaptureController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new SpeakingCaptureController({
+      requestAudioStream: async () => {
+        if (
+          typeof navigator === 'undefined' ||
+          !navigator.mediaDevices ||
+          typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+          typeof MediaRecorder === 'undefined'
+        ) {
+          const err = new Error('Direct microphone capture unsupported');
+          err.name = 'NotSupportedError';
+          throw err;
+        }
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      },
+      createRecorder: (stream) => {
+        const mimeType = pickSupportedRecorderMime();
+        const rec = mimeType
+          ? new MediaRecorder(stream as unknown as MediaStream, { mimeType })
+          : new MediaRecorder(stream as unknown as MediaStream);
+        return rec as unknown as FakeRecorderHandle;
+      },
+      onStateChange: (snap) => {
+        setCaptureSnapshot((prev) => {
+          if (
+            prev.recorderState !== 'recording' &&
+            snap.recorderState === 'recording'
+          ) {
+            recordStartMsRef.current = Date.now();
+            setRecordingSeconds(0);
+          }
+          if (
+            prev.recorderState !== 'recorded' &&
+            snap.recorderState === 'recorded' &&
+            snap.audioSourceKind === 'mic'
+          ) {
+            announcePolite(
+              localeRef.current === 'vi'
+                ? 'Đã dừng thu âm và giải phóng micro. Bạn có thể nghe lại trước khi gửi.'
+                : 'Recording stopped and microphone released. Review playback before submitting.',
+            );
+          }
+          if (snap.errorName === 'EmptyRecordingError') {
+            const msg =
+              localeRef.current === 'vi'
+                ? 'Bản ghi âm không có dữ liệu âm thanh (0 byte). Hãy kiểm tra lại micro hoặc tải tệp thay thế.'
+                : 'Recorded audio contained 0 bytes. Check microphone input or upload an audio file instead.';
+            setMediaError(msg);
+            announceAssertive(msg);
+          }
+          return snap;
+        });
+      },
+    });
+  }
+
+  const {
+    recorderState,
+    activeTrackCount,
+    audioBlob,
+    audioUrl,
+    audioSourceKind,
+  } = captureSnapshot;
+  const cloudAudioConsent = sessionLoading ? false : defaultCloudConsent;
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -141,43 +208,32 @@ export default function SpeakingDeskPage() {
     [part],
   );
 
-  const stopAllMediaTracks = useCallback(() => {
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      try {
-        recorderRef.current.stop();
-      } catch {
-        // ignore
-      }
-    }
-    recorderRef.current = null;
-
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        try {
-          track.stop();
-        } catch {
-          // ignore
-        }
-      }
-      streamRef.current = null;
-    }
-    setActiveTrackCount(0);
-  }, []);
-
+  // FE-004: Immediately release mic tracks, revoke ObjectURLs, and invalidate pending getUserMedia / uploads
+  // on route exit, unmount, pagehide, and logout / session reset!
   useEffect(() => {
+    mountedRef.current = true;
+    controllerRef.current?.mount();
     const onPageHide = () => {
-      stopAllMediaTracks();
+      uploadTokenRef.current += 1;
+      controllerRef.current?.teardown();
     };
+    const unsubSessionReset = subscribeSessionReset(() => {
+      uploadTokenRef.current += 1;
+      controllerRef.current?.teardown();
+      setRecordingSeconds(0);
+      setMediaError(null);
+      setStatusMessage(null);
+      setAssessment(null);
+    });
     window.addEventListener('pagehide', onPageHide);
     return () => {
+      mountedRef.current = false;
+      uploadTokenRef.current += 1;
       window.removeEventListener('pagehide', onPageHide);
-      stopAllMediaTracks();
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-        audioUrlRef.current = null;
-      }
+      unsubSessionReset();
+      controllerRef.current?.teardown({ unmounting: true });
     };
-  }, [stopAllMediaTracks]);
+  }, [subscribeSessionReset]);
 
   useEffect(() => {
     if (recorderState !== 'recording') return;
@@ -219,127 +275,56 @@ export default function SpeakingDeskPage() {
   );
   const azureReady = azureProvider?.status === 'ready';
 
-  const replaceAudioUrl = (
-    nextBlob: Blob | null,
-    source: 'mic' | 'upload' | null,
-  ) => {
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-    }
-    setAudioBlob(nextBlob);
-    setAudioSourceKind(source);
-    if (nextBlob) {
-      const nextUrl = URL.createObjectURL(nextBlob);
-      audioUrlRef.current = nextUrl;
-      setAudioUrl(nextUrl);
-    } else {
-      setAudioUrl(null);
-    }
-  };
-
   const handleStartRecording = async () => {
     if (recorderState === 'starting' || recorderState === 'recording') return;
+    uploadTokenRef.current += 1;
     setMediaError(null);
     setStatusMessage(null);
 
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      const msg =
-        locale === 'vi'
-          ? 'Trình duyệt hiện tại không hỗ trợ thu âm trực tiếp (MediaDevices/MediaRecorder). Bạn có thể tải tệp âm thanh thay thế hoặc luyện nội dung qua bản chép lời bên dưới.'
-          : 'Direct microphone recording is unavailable in this browser context. Please use the audio file upload fallback or transcript practice below.';
-      setRecorderState('error');
-      setMediaError(msg);
-      announceAssertive(msg);
-      return;
-    }
+    const res = await controllerRef.current?.start();
+    if (!mountedRef.current || !res) return;
 
-    setRecorderState('starting');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      setActiveTrackCount(
-        stream.getTracks().filter((t) => t.readyState === 'live').length,
-      );
-
-      const mimeType = pickSupportedRecorderMime();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-
-      chunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const finalType = recorder.mimeType || mimeType || 'audio/webm';
-        const merged = new Blob(chunksRef.current, { type: finalType });
-        stopAllMediaTracks();
-        if (merged.size === 0) {
-          setRecorderState('error');
-          setMediaError(
-            locale === 'vi'
-              ? 'Bản ghi âm không có dữ liệu âm thanh (0 byte). Hãy kiểm tra lại micro hoặc tải tệp thay thế.'
-              : 'Recorded audio contained 0 bytes. Check microphone input or upload an audio file instead.',
-          );
-          return;
-        }
-        replaceAudioUrl(merged, 'mic');
-        setRecorderState('recorded');
-        announcePolite(
-          locale === 'vi'
-            ? 'Đã dừng thu âm và giải phóng micro. Bạn có thể nghe lại trước khi gửi.'
-            : 'Recording stopped and microphone released. Review playback before submitting.',
-        );
-      };
-
-      recorderRef.current = recorder;
-      recordStartMsRef.current = Date.now();
-      setRecordingSeconds(0);
-      recorder.start(250);
-      setRecorderState('recording');
+    if (res.ok) {
       announcePolite(
         locale === 'vi'
           ? 'Đang thu âm qua micro.'
           : 'Microphone recording started.',
       );
-    } catch (err) {
-      stopAllMediaTracks();
-      setRecorderState('error');
-      const reason = err instanceof Error ? err.name : 'MicrophoneError';
+      return;
+    }
+
+    if (res.reason === 'media_error') {
+      const reason = res.errorName ?? 'MicrophoneError';
       const msg =
-        locale === 'vi'
-          ? `Không thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm hợp lệ (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện từ vựng/ngữ pháp qua bản chép lời.`
-          : `Could not access microphone (${reason}). You can upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) or practice lexical/grammatical criteria via transcript.`;
+        reason === 'NotSupportedError'
+          ? locale === 'vi'
+            ? 'Trình duyệt hiện tại không hỗ trợ thu âm trực tiếp (MediaDevices/MediaRecorder). Bạn có thể tải tệp âm thanh thay thế hoặc luyện nội dung qua bản chép lời bên dưới.'
+            : 'Direct microphone recording is unavailable in this browser context. Please use the audio file upload fallback or transcript practice below.'
+          : locale === 'vi'
+            ? `Không thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm hợp lệ (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện từ vựng/ngữ pháp qua bản chép lời.`
+            : `Could not access microphone (${reason}). You can upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) or practice lexical/grammatical criteria via transcript.`;
       setMediaError(msg);
       announceAssertive(msg);
     }
   };
 
+  const handleCancelStartingRecording = () => {
+    controllerRef.current?.cancelStartingOrRecording();
+    announcePolite(
+      locale === 'vi'
+        ? 'Đã hủy yêu cầu mở micro.'
+        : 'Cancelled pending microphone request.',
+    );
+  };
+
   const handleStopRecording = () => {
-    if (recorderState !== 'recording' || !recorderRef.current) return;
-    setRecorderState('stopping');
-    try {
-      recorderRef.current.stop();
-    } catch {
-      stopAllMediaTracks();
-      setRecorderState('idle');
-    }
+    controllerRef.current?.stop();
   };
 
   const handleDeleteRecording = () => {
-    stopAllMediaTracks();
-    replaceAudioUrl(null, null);
+    uploadTokenRef.current += 1;
+    controllerRef.current?.clearRecording();
     setRecordingSeconds(0);
-    setRecorderState('idle');
     setAssessment(null);
     announcePolite(
       locale === 'vi'
@@ -355,10 +340,13 @@ export default function SpeakingDeskPage() {
     setMediaError(null);
     if (!file) return;
 
+    const myUploadToken = ++uploadTokenRef.current;
+
     const headerBytes =
       file.size > 0
         ? new Uint8Array(await file.slice(0, 16).arrayBuffer())
         : new Uint8Array(0);
+    if (!mountedRef.current || myUploadToken !== uploadTokenRef.current) return;
 
     const check = validateAudioUploadMetadataAndHeader({
       fileName: file.name,
@@ -368,8 +356,7 @@ export default function SpeakingDeskPage() {
     });
 
     if (!check.ok) {
-      replaceAudioUrl(null, null);
-      setRecorderState('error');
+      controllerRef.current?.replaceWithUploadedBlob(null, true);
       const msg =
         check.reasonCode === 'empty_file'
           ? locale === 'vi'
@@ -388,9 +375,10 @@ export default function SpeakingDeskPage() {
     }
 
     const decodable = await probeBrowserAudioDecode(file);
+    if (!mountedRef.current || myUploadToken !== uploadTokenRef.current) return;
+
     if (!decodable) {
-      replaceAudioUrl(null, null);
-      setRecorderState('error');
+      controllerRef.current?.replaceWithUploadedBlob(null, true);
       const msg =
         locale === 'vi'
           ? `Trình phát trình duyệt không giải mã được luồng âm thanh trong '${file.name}'. Vui lòng chọn tệp âm thanh không bị hỏng.`
@@ -400,10 +388,8 @@ export default function SpeakingDeskPage() {
       return;
     }
 
-    stopAllMediaTracks();
-    replaceAudioUrl(file, 'upload');
+    controllerRef.current?.replaceWithUploadedBlob(file);
     setRecordingSeconds(Math.max(2, Math.round(file.size / 16000)));
-    setRecorderState('recorded');
     announcePolite(
       locale === 'vi'
         ? `Đã xác thực và nạp tệp âm thanh ${file.name}. Tệp chưa tự động gửi đi.`
@@ -627,7 +613,7 @@ export default function SpeakingDeskPage() {
         <h2 id={`${baseId}-cue-h`}>
           {locale === 'vi' ? activePrompt.titleVi : activePrompt.titleEn}
         </h2>
-        <p>{activePrompt.promptEn}</p>
+        <p lang="en">{activePrompt.promptEn}</p>
         {mode !== 'mock' && (
           <small data-testid="speaking-guidance-hint">
             {locale === 'vi'
@@ -781,6 +767,27 @@ export default function SpeakingDeskPage() {
             </div>
           )}
 
+          {recorderState === 'starting' && (
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn"
+                onClick={handleCancelStartingRecording}
+                aria-describedby={`${baseId}-cancel-rec-micro`}
+                data-testid="cancel-starting-recording-button"
+              >
+                {locale === 'vi'
+                  ? 'Hủy yêu cầu mở Micro'
+                  : 'Cancel microphone request'}
+              </button>
+              <span id={`${baseId}-cancel-rec-micro`} className="microtext">
+                {locale === 'vi'
+                  ? 'Nếu trình duyệt cấp luồng micro muộn sau khi hủy, mọi track sẽ bị ngắt ngay.'
+                  : 'Stops any late MediaStream tracks immediately if granted after cancellation.'}
+              </span>
+            </div>
+          )}
+
           {audioBlob && (
             <div className="stack-sm">
               <button
@@ -903,8 +910,9 @@ export default function SpeakingDeskPage() {
             <input
               id={`${baseId}-spk-consent`}
               type="checkbox"
+              disabled={sessionLoading}
               checked={cloudAudioConsent}
-              onChange={(e) => setCloudAudioConsent(e.target.checked)}
+              onChange={(e) => setDefaultCloudConsent(e.target.checked)}
               aria-describedby={`${baseId}-spk-consent-micro`}
               data-testid="speaking-consent-checkbox"
             />

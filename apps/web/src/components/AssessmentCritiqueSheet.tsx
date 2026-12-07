@@ -280,6 +280,7 @@ export function AssessmentCritiqueSheet({
 
           <div
             className="verbatim-sheet"
+            lang="en"
             data-testid="verbatim-submission-sheet"
           >
             {segmented.segments.length === 0
@@ -379,13 +380,15 @@ export function AssessmentCritiqueSheet({
                   </strong>
                 </div>
 
-                <p>
+                <p
+                  lang={locale === 'vi' && crit.rationale_vi ? undefined : 'en'}
+                >
                   {locale === 'vi' && crit.rationale_vi
                     ? crit.rationale_vi
                     : crit.rationale}
                 </p>
                 {locale === 'vi' && crit.rationale_vi && (
-                  <small>EN: {crit.rationale}</small>
+                  <small lang="en">EN: {crit.rationale}</small>
                 )}
 
                 {validCritQuotes.map((vq) => {
@@ -393,7 +396,7 @@ export function AssessmentCritiqueSheet({
                   const isActive = focusedEvidenceId === vq.id;
                   return (
                     <div key={vq.id} className="stack-sm">
-                      <blockquote>
+                      <blockquote lang="en">
                         &quot;{vq.quote}&quot;{' '}
                         <small>
                           (code points [{vq.start}, {vq.end}))

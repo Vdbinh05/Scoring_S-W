@@ -4,14 +4,14 @@
   "private": true,
   "description": "IELTS AI Lab bilingual Speaking & Writing frontend (sw-api-v1)",
   "scripts": {
-    "dev": "node ./node_modules/next/dist/bin/next dev",
+    "dev": "node ./node_modules/next/dist/bin/next dev -H 127.0.0.1",
     "build": "node ./node_modules/next/dist/bin/next build",
-    "start": "node ./node_modules/next/dist/bin/next start",
+    "start": "node ./node_modules/next/dist/bin/next start -H 127.0.0.1",
     "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
     "lint": "node ./scripts/lint-check.mjs",
     "test": "node ./node_modules/vitest/vitest.mjs run",
     "test:e2e": "node ./node_modules/@playwright/test/cli.js test --project=fixture_e2e",
-    "test:e2e:live": "node ./node_modules/@playwright/test/cli.js test --project=live_backend_e2e",
+    "test:e2e:stub": "node ./node_modules/@playwright/test/cli.js test --project=http_stub_offline_e2e",
     "sync:contract": "node ./scripts/sync-be-contract.mjs"
   },
   "dependencies": {

@@ -11,17 +11,26 @@ import React, {
 import { AssessmentCritiqueSheet } from '@/components/AssessmentCritiqueSheet';
 import { useLab } from '@/components/LabProvider';
 import {
+  AssessmentPollController,
+  type BoundAssessmentContext,
+} from '@/lib/assessment-poll-controller';
+import {
   type AssessmentResponse,
   type ClassifiedApiError,
+  type CreateSubmissionRequest,
   type JobStatusResponse,
   type PracticeMode,
   findFeatureCapability,
   isFeatureMockReady,
+  isFeatureModeLiveReady,
   resolveSubmissionProviderId,
-  shouldAutoPollJob,
 } from '@/lib/contracts';
 import {
+  DraftFileReadCoordinator,
   type DraftSaveStatus,
+  type DraftScope,
+  GUEST_STORAGE_ACTOR_ID,
+  ScopedDraftAutosaveScheduler,
   computeStableElapsedSeconds,
   countWritingWords,
   formatMinutesSeconds,
@@ -31,6 +40,10 @@ import {
   SYNTHETIC_QUESTION_BANK,
   UI_COPY,
 } from '@/lib/i18n';
+import {
+  reconcileTextareaEditPreservingCrlf,
+  spliceRawPastePreservingCrlf,
+} from '@/lib/unicode-evidence';
 
 interface ChartInspectionResult {
   fileName: string;
@@ -168,6 +181,60 @@ async function inspectUploadedChartImage(
   });
 }
 
+function applyMissingChartLimitation(
+  materialized: AssessmentResponse,
+  missingVisualChartEvidence: boolean | undefined,
+): AssessmentResponse {
+  if (!missingVisualChartEvidence) {
+    return materialized;
+  }
+  const hasMissingVisualLimitation = materialized.limitations.some(
+    (l) => l.code === 'missing_visual_chart_evidence',
+  );
+  const extraLimitation = {
+    code: 'missing_visual_chart_evidence',
+    message:
+      'Missing or unreadable Academic Task 1 chart image: Task Achievement (TA) cannot verify data accuracy against visual source figures.',
+    message_vi:
+      'Thiếu bằng chứng hình ảnh biểu đồ rõ nét cho Academic Task 1: nhận xét Task Achievement (TA) bị giới hạn do chưa đối chiếu được số liệu hình ảnh gốc.',
+  };
+  return {
+    ...materialized,
+    quality: 'incomplete',
+    criteria: materialized.criteria.map((c) =>
+      c.code === 'TA'
+        ? {
+            ...c,
+            rationale: `${c.rationale} [Limitation: Missing readable chart image; visual figure accuracy unverified.]`,
+            rationale_vi: `${
+              c.rationale_vi ?? c.rationale
+            } [Giới hạn: Thiếu ảnh biểu đồ rõ nét nên chưa đối chiếu được số liệu gốc.]`,
+          }
+        : c,
+    ),
+    limitations: hasMissingVisualLimitation
+      ? materialized.limitations
+      : [extraLimitation, ...materialized.limitations],
+  };
+}
+
+interface ActiveAttemptState {
+  readonly context: BoundAssessmentContext;
+  readonly job: JobStatusResponse | null;
+  readonly assessment: AssessmentResponse | null;
+  readonly parkedHold: boolean;
+}
+
+interface InFlightSubmissionState {
+  readonly gen: number;
+  readonly scopeKey: string;
+  readonly mode: PracticeMode;
+  readonly promptText: string;
+  readonly answerText: string;
+  readonly cloudConsent: boolean;
+  readonly locale: 'vi' | 'en';
+}
+
 export function WritingDesk({
   fixedTask,
   initialMode,
@@ -182,7 +249,12 @@ export function WritingDesk({
     fixtureEngine,
     setFixtureScenario,
     session,
+    sessionLoading,
+    defaultCloudConsent,
+    setDefaultCloudConsent,
+    subscribeSessionReset,
     capabilities,
+    capabilitiesError,
     draftStore,
     idempotency,
     announcePolite,
@@ -210,18 +282,17 @@ export function WritingDesk({
     [fixedTask, moduleKind, taskKind],
   );
 
-  const [selectedPromptId, setSelectedPromptId] = useState<string>(
+  const [rawSelectedPromptId, setSelectedPromptId] = useState<string>(
     matchingPrompts[0]?.id ?? 'wt2-urban-transit-01',
   );
 
-  useEffect(() => {
-    if (
-      matchingPrompts.length > 0 &&
-      !matchingPrompts.some((p) => p.id === selectedPromptId)
-    ) {
-      setSelectedPromptId(matchingPrompts[0].id);
-    }
-  }, [matchingPrompts, selectedPromptId]);
+  const selectedPromptId = useMemo(
+    () =>
+      matchingPrompts.some((p) => p.id === rawSelectedPromptId)
+        ? rawSelectedPromptId
+        : (matchingPrompts[0]?.id ?? rawSelectedPromptId),
+    [matchingPrompts, rawSelectedPromptId],
+  );
 
   const activeBankItem = useMemo(
     () =>
@@ -230,8 +301,8 @@ export function WritingDesk({
     [selectedPromptId],
   );
 
-  const activeUserId = session?.user.user_id ?? 'guest_device_only';
-  const draftScope = useMemo(
+  const activeUserId = session?.user.user_id ?? GUEST_STORAGE_ACTOR_ID;
+  const draftScope = useMemo<DraftScope>(
     () => ({
       userId: activeUserId,
       skill: 'writing' as const,
@@ -241,8 +312,25 @@ export function WritingDesk({
     [activeUserId, selectedPromptId, taskKind],
   );
 
+  const autosaveScheduler = useMemo(
+    () => new ScopedDraftAutosaveScheduler({ store: draftStore }),
+    [draftStore],
+  );
+  const fileReadCoordinator = useMemo(
+    () => new DraftFileReadCoordinator(),
+    [],
+  );
+
   const [promptText, setPromptText] = useState<string>(activeBankItem.promptEn);
   const [answerText, setAnswerText] = useState<string>('');
+  const latestPromptRef = useRef<string>(activeBankItem.promptEn);
+  latestPromptRef.current = promptText;
+  const latestAnswerRef = useRef<string>('');
+  latestAnswerRef.current = answerText;
+  const modeRef = useRef<PracticeMode>(mode);
+  modeRef.current = mode;
+  const pendingRawFileLoadRef = useRef<Promise<string | null> | null>(null);
+  const rawTxtInputRef = useRef<HTMLInputElement | null>(null);
   const [submittedAnswerSnapshot, setSubmittedAnswerSnapshot] =
     useState<string>('');
   const [draftStatus, setDraftStatus] = useState<DraftSaveStatus>('unsaved');
@@ -252,30 +340,199 @@ export function WritingDesk({
   const [timerRunning, setTimerRunning] = useState<boolean>(true);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
-  const [cloudConsent, setCloudConsent] = useState<boolean>(true);
   const [chartInfo, setChartInfo] = useState<ChartInspectionResult | null>(null);
 
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<ClassifiedApiError | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-
-  const [activeJob, setActiveJob] = useState<JobStatusResponse | null>(null);
-  const [assessment, setAssessment] = useState<AssessmentResponse | null>(null);
-
-  const answerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const missingChartAtSubmitRef = useRef<boolean>(false);
-  const prevScopeRef = useRef<{ userId: string; task: string; promptId: string } | null>(
+  const [inFlightSubmission, setInFlightSubmission] =
+    useState<InFlightSubmissionState | null>(null);
+  const [activeAttempt, setActiveAttempt] = useState<ActiveAttemptState | null>(
     null,
   );
-  const latestDraftValuesRef = useRef<{
+
+  const invalidatePendingFileRead = useCallback(() => {
+    fileReadCoordinator.invalidate();
+    pendingRawFileLoadRef.current = null;
+  }, [fileReadCoordinator]);
+
+  const answerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const preHydrationEditRef = useRef<{
+    task: 'task1' | 'task2';
+    promptId: string;
     promptText: string;
     answerText: string;
     mode: PracticeMode;
-  }>({ promptText, answerText, mode });
-  latestDraftValuesRef.current = { promptText, answerText, mode };
+  } | null>(null);
+  const hasCompletedInitialHydrationRef = useRef<boolean>(false);
+  const lastHydratedScopeKeyRef = useRef<string>('');
+  const pendingAuthExpiryErrorRef = useRef<ClassifiedApiError | null>(null);
+  const submitGenerationRef = useRef<number>(0);
+  const activeSubmitGenRef = useRef<number>(0);
+  const sessionResetEpochRef = useRef<number>(0);
+  const sessionLoadingRef = useRef<boolean>(sessionLoading);
+  sessionLoadingRef.current = sessionLoading;
+  const activeScopeRef = useRef<DraftScope>(draftScope);
+  activeScopeRef.current = draftScope;
+  const activeUserIdRef = useRef<string>(activeUserId);
+  activeUserIdRef.current = activeUserId;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
 
-  // Hydrate user+prompt isolated draft whenever user or prompt changes,
-  // honoring ?mode=mock|daily|advanced and ?fixture_scenario=... query params!
+  const matchesCurrentDeskContext = useCallback(
+    (ctx: BoundAssessmentContext): boolean => {
+      const cur = activeScopeRef.current;
+      return (
+        ctx.sessionUserId === activeUserIdRef.current &&
+        ctx.task === cur.task &&
+        ctx.promptId === cur.promptId
+      );
+    },
+    [],
+  );
+
+  const pollControllerRef = useRef<AssessmentPollController | null>(null);
+  if (!pollControllerRef.current) {
+    pollControllerRef.current = new AssessmentPollController({
+      minPollIntervalMs: adapterMode === 'fixture' ? 120 : 1200,
+      getCurrentSessionUserId: () => activeUserIdRef.current,
+      onJobUpdate: (ctx, job, meta) => {
+        if (!matchesCurrentDeskContext(ctx)) return;
+        setActiveAttempt((prev) => ({
+          context: ctx,
+          job,
+          assessment:
+            prev && prev.context.generation === ctx.generation
+              ? prev.assessment
+              : null,
+          parkedHold: meta.parkedHold,
+        }));
+        if (job.state === 'deferred') {
+          announceAssertive(UI_COPY[localeRef.current].job.deferred);
+        }
+      },
+      onResultReady: (ctx, rawAssessment) => {
+        const materialized = applyMissingChartLimitation(
+          rawAssessment,
+          ctx.missingVisualChartEvidence,
+        );
+        // Append history strictly to the bound sessionUserId (never guest, never mismatched user)
+        if (
+          ctx.sessionUserId !== GUEST_STORAGE_ACTOR_ID &&
+          ctx.sessionUserId === activeUserIdRef.current
+        ) {
+          const bankItem =
+            SYNTHETIC_QUESTION_BANK.find((p) => p.id === ctx.promptId) ??
+            SYNTHETIC_QUESTION_BANK[0];
+          draftStore.appendUserHistory(ctx.sessionUserId, {
+            assessmentId: materialized.assessment_id,
+            submissionId: materialized.submission_id,
+            jobId: ctx.jobId,
+            skill: 'writing',
+            task: ctx.task,
+            mode: ctx.mode,
+            protocol: materialized.versions.protocol ?? `writing-${ctx.mode}`,
+            promptTitle:
+              localeRef.current === 'vi'
+                ? bankItem.titleVi
+                : bankItem.titleEn,
+            rawPrompt: ctx.rawPrompt,
+            rawAnswer: ctx.rawAnswer,
+            overallEstimate: materialized.overall_estimate,
+            quality: materialized.quality,
+            createdAtIso: new Date().toISOString(),
+          });
+        }
+        if (!matchesCurrentDeskContext(ctx)) return;
+        setActiveAttempt((prev) => ({
+          context: ctx,
+          job:
+            prev && prev.context.generation === ctx.generation
+              ? prev.job
+              : {
+                  job_id: ctx.jobId,
+                  assessment_id: ctx.assessmentId,
+                  state: 'succeeded',
+                  reason_code: null,
+                },
+          assessment: materialized,
+          parkedHold: false,
+        }));
+        announcePolite(UI_COPY[localeRef.current].job.succeeded);
+      },
+      onError: (ctx, error) => {
+        if (!matchesCurrentDeskContext(ctx)) return;
+        setSubmitError(error);
+        draftStore.markUnsyncedOnRetryableFailure({
+          userId: ctx.sessionUserId,
+          skill: 'writing',
+          task: ctx.task,
+          promptId: ctx.promptId,
+        });
+        setDraftStatus('unsynced');
+        announceAssertive(localizeApiErrorMessage(error, localeRef.current));
+      },
+      onAuthInvalidated: (ctx, error) => {
+        if (!matchesCurrentDeskContext(ctx)) return;
+        setActiveAttempt(null);
+        setSubmitError(error);
+        announceAssertive(localizeApiErrorMessage(error, localeRef.current));
+      },
+    });
+  }
+
+  // Cancel active polls, timers, file reads, and in-flight submit promises on logout/session reset and unmount
+  useEffect(() => {
+    fileReadCoordinator.mount();
+    const unsub = subscribeSessionReset((event) => {
+      sessionResetEpochRef.current += 1;
+      invalidatePendingFileRead();
+      lastHydratedScopeKeyRef.current = '';
+      preHydrationEditRef.current = null;
+      submitGenerationRef.current += 1;
+      activeSubmitGenRef.current = 0;
+      setInFlightSubmission(null);
+      pollControllerRef.current?.cancelActive();
+      autosaveScheduler.cancelAll();
+      setActiveAttempt(null);
+      setAnswerError(null);
+
+      if (event.kind === 'unauthorized') {
+        if (activeScopeRef.current.userId !== GUEST_STORAGE_ACTOR_ID) {
+          draftStore.markUnsyncedOnRetryableFailure(activeScopeRef.current);
+        }
+        pendingAuthExpiryErrorRef.current = event.error;
+        setSubmitError(event.error);
+        announceAssertive(
+          localizeApiErrorMessage(event.error, localeRef.current),
+        );
+      } else {
+        pendingAuthExpiryErrorRef.current = null;
+        setSubmitError(null);
+      }
+    });
+    return () => {
+      unsub();
+      fileReadCoordinator.unmount();
+      pendingRawFileLoadRef.current = null;
+      sessionResetEpochRef.current += 1;
+      pendingAuthExpiryErrorRef.current = null;
+      preHydrationEditRef.current = null;
+      submitGenerationRef.current += 1;
+      activeSubmitGenRef.current = 0;
+      pollControllerRef.current?.cancelActive();
+      autosaveScheduler.cancelAll();
+    };
+  }, [
+    announceAssertive,
+    autosaveScheduler,
+    draftStore,
+    fileReadCoordinator,
+    invalidatePendingFileRead,
+    subscribeSessionReset,
+  ]);
+
+  // Hydrate user+prompt isolated draft once initial auth hydration settles or whenever user/task/prompt scope changes,
+  // without wiping active results on a same-user background refreshSession()!
   useEffect(() => {
     let urlModeOverride: PracticeMode | null = null;
     if (typeof window !== 'undefined') {
@@ -285,51 +542,91 @@ export function WritingDesk({
         urlModeOverride = qMode;
       }
       const qScenario = qs.get('fixture_scenario');
-      if (adapterMode === 'fixture' && qScenario) {
+      if (
+        adapterMode === 'fixture' &&
+        qScenario &&
+        fixtureEngine?.getScenario() !== qScenario
+      ) {
         setFixtureScenario(qScenario as Parameters<typeof setFixtureScenario>[0]);
       }
     }
 
-    const prev = prevScopeRef.current;
-    prevScopeRef.current = draftScope;
+    if (sessionLoading && !hasCompletedInitialHydrationRef.current) {
+      if (urlModeOverride) {
+        setMode(urlModeOverride);
+      }
+      const pending = preHydrationEditRef.current;
+      if (
+        !pending ||
+        pending.task !== draftScope.task ||
+        pending.promptId !== draftScope.promptId
+      ) {
+        setPromptText(activeBankItem.promptEn);
+        setAnswerText('');
+        setDraftStatus('unsaved');
+      }
+      return;
+    }
+
+    if (sessionLoading && hasCompletedInitialHydrationRef.current) {
+      // Background re-check (e.g. fixture scenario switch): wait for session check to settle before deciding if scope changed
+      return;
+    }
+
+    hasCompletedInitialHydrationRef.current = true;
+    const scopeKey = `${draftScope.userId}::${draftScope.task}::${draftScope.promptId}`;
+    if (lastHydratedScopeKeyRef.current === scopeKey) {
+      return;
+    }
+    lastHydratedScopeKeyRef.current = scopeKey;
+    invalidatePendingFileRead();
+
+    const preservedAuthExpiryError = pendingAuthExpiryErrorRef.current;
+    pendingAuthExpiryErrorRef.current = null;
+
+    submitGenerationRef.current += 1;
+    activeSubmitGenRef.current = 0;
+    setInFlightSubmission(null);
+    pollControllerRef.current?.cancelActive();
+    autosaveScheduler.cancelAll();
+    setActiveAttempt(null);
+    setAnswerError(null);
+    setSubmitError(preservedAuthExpiryError);
+    setChartInfo(null);
+    setSubmittedAnswerSnapshot('');
+
+    const pendingPreHydration = preHydrationEditRef.current;
+    preHydrationEditRef.current = null;
+    if (
+      pendingPreHydration &&
+      pendingPreHydration.task === draftScope.task &&
+      pendingPreHydration.promptId === draftScope.promptId
+    ) {
+      const effectiveMode = urlModeOverride ?? pendingPreHydration.mode;
+      const nextStatus: DraftSaveStatus =
+        pendingPreHydration.answerText.length === 0 ? 'unsaved' : 'saved_local';
+      setPromptText(pendingPreHydration.promptText);
+      setAnswerText(pendingPreHydration.answerText);
+      setMode(effectiveMode);
+      setDraftStatus(nextStatus);
+      autosaveScheduler.saveImmediate(draftScope, {
+        mode: effectiveMode,
+        module: moduleKind,
+        promptText: pendingPreHydration.promptText,
+        answerText: pendingPreHydration.answerText,
+        status: nextStatus,
+      });
+      return;
+    }
 
     const saved = draftStore.loadDraft(draftScope);
     if (saved) {
       setPromptText(saved.promptText);
       setAnswerText(saved.answerText);
       setMode(urlModeOverride ?? saved.mode);
-      setDraftStatus(saved.status);
+      setDraftStatus(saved.answerText.length === 0 ? 'unsaved' : saved.status);
       setStartedAtMs(saved.startedAtMs);
       setElapsedBeforePauseMs(saved.elapsedBeforePauseMs);
-      setAnswerError(null);
-      setSubmitError(null);
-      setActiveJob(null);
-      setAssessment(null);
-      setChartInfo(null);
-      return;
-    }
-
-    const isInitialBootstrapPromotion =
-      prev !== null &&
-      prev.userId === 'guest_device_only' &&
-      draftScope.userId !== 'guest_device_only' &&
-      prev.task === draftScope.task &&
-      prev.promptId === draftScope.promptId &&
-      latestDraftValuesRef.current.answerText.length > 0;
-
-    if (isInitialBootstrapPromotion) {
-      const migrated = latestDraftValuesRef.current;
-      const effectiveMode = urlModeOverride ?? migrated.mode;
-      draftStore.wipeOnLogout('guest_device_only');
-      draftStore.saveDraft(draftScope, {
-        mode: effectiveMode,
-        module: moduleKind,
-        promptText: migrated.promptText,
-        answerText: migrated.answerText,
-        status: 'saved_local',
-      });
-      setMode(effectiveMode);
-      setDraftStatus('saved_local');
       return;
     }
 
@@ -341,17 +638,16 @@ export function WritingDesk({
     setDraftStatus('unsaved');
     setStartedAtMs(Date.now());
     setElapsedBeforePauseMs(0);
-    setAnswerError(null);
-    setSubmitError(null);
-    setActiveJob(null);
-    setAssessment(null);
-    setChartInfo(null);
   }, [
     activeBankItem.promptEn,
     adapterMode,
+    autosaveScheduler,
     draftScope,
     draftStore,
+    fixtureEngine,
+    invalidatePendingFileRead,
     moduleKind,
+    sessionLoading,
     setFixtureScenario,
   ]);
 
@@ -372,12 +668,56 @@ export function WritingDesk({
   );
   const wordCount = useMemo(() => countWritingWords(answerText), [answerText]);
 
+  const cancelInFlightAttempt = useCallback(
+    (options?: { clearAllResults?: boolean }) => {
+      submitGenerationRef.current += 1;
+      activeSubmitGenRef.current = 0;
+      setInFlightSubmission(null);
+      pollControllerRef.current?.cancelActive();
+      if (options?.clearAllResults) {
+        setActiveAttempt(null);
+        setSubmitError(null);
+      } else {
+        setActiveAttempt((prev) =>
+          prev && prev.assessment === null ? null : prev,
+        );
+      }
+    },
+    [],
+  );
+
   const persistLocalEdit = useCallback(
     (nextPrompt: string, nextAnswer: string, nextMode: PracticeMode) => {
-      if (nextAnswer.length === 0) {
-        setDraftStatus('unsaved');
+      if (sessionLoading && !hasCompletedInitialHydrationRef.current) {
+        // Hold pre-hydration edits in memory without polluting guest localStorage before /auth/me settles
+        preHydrationEditRef.current = {
+          task: taskKind,
+          promptId: selectedPromptId,
+          promptText: nextPrompt,
+          answerText: nextAnswer,
+          mode: nextMode,
+        };
+        setDraftStatus(nextAnswer.length === 0 ? 'unsaved' : 'saved_local');
         return;
       }
+      if (nextAnswer.length === 0) {
+        // L-01 & FE-005: Cancel any in-flight poll/attempt & persist empty cleared draft immediately!
+        cancelInFlightAttempt({ clearAllResults: true });
+        setDraftStatus('unsaved');
+        setSubmittedAnswerSnapshot('');
+        autosaveScheduler.saveImmediate(draftScope, {
+          mode: nextMode,
+          module: moduleKind,
+          promptText: nextPrompt,
+          answerText: '',
+          status: 'unsaved',
+          startedAtMs,
+          elapsedBeforePauseMs,
+        });
+        return;
+      }
+      // L-01: Any edit while a prior submission/poll is still in-flight cancels that unmaterialized poll
+      cancelInFlightAttempt({ clearAllResults: false });
       const existing = draftStore.loadDraft(draftScope);
       const hasPriorSubmission =
         draftStatus === 'submitted' ||
@@ -388,7 +728,7 @@ export function WritingDesk({
           ? 'unsynced'
           : 'saved_local';
       setDraftStatus(nextStatus);
-      draftStore.saveDraft(draftScope, {
+      autosaveScheduler.saveImmediate(draftScope, {
         mode: nextMode,
         module: moduleKind,
         promptText: nextPrompt,
@@ -399,129 +739,20 @@ export function WritingDesk({
       });
     },
     [
+      autosaveScheduler,
+      cancelInFlightAttempt,
       draftScope,
       draftStatus,
       draftStore,
       elapsedBeforePauseMs,
       moduleKind,
+      selectedPromptId,
+      sessionLoading,
       startedAtMs,
       submittedAnswerSnapshot,
-    ],
-  );
-
-  // Job auto-polling: runs ONLY for 'queued' or 'processing'; halts immediately on 'deferred'!
-  const pollJobOnce = useCallback(
-    async (jobId: string, submittedRawText: string) => {
-      const jobRes = await apiClient.getJobStatus(jobId);
-      if (!jobRes.ok) {
-        setSubmitError(jobRes.error);
-        draftStore.markUnsyncedOnRetryableFailure(draftScope);
-        setDraftStatus('unsynced');
-        announceAssertive(localizeApiErrorMessage(jobRes.error, locale));
-        return;
-      }
-
-      setActiveJob(jobRes.data);
-
-      if (jobRes.data.state === 'deferred') {
-        announceAssertive(copy.job.deferred);
-        return;
-      }
-
-      if (jobRes.data.state === 'succeeded') {
-        const assRes = await apiClient.getAssessmentResult(
-          jobRes.data.assessment_id,
-        );
-        if (assRes.ok) {
-          let materialized = assRes.data;
-          if (missingChartAtSubmitRef.current) {
-            const hasMissingVisualLimitation = materialized.limitations.some(
-              (l) => l.code === 'missing_visual_chart_evidence',
-            );
-            const extraLimitation = {
-              code: 'missing_visual_chart_evidence',
-              message:
-                'Missing or unreadable Academic Task 1 chart image: Task Achievement (TA) cannot verify data accuracy against visual source figures.',
-              message_vi:
-                'Thiếu bằng chứng hình ảnh biểu đồ rõ nét cho Academic Task 1: nhận xét Task Achievement (TA) bị giới hạn do chưa đối chiếu được số liệu hình ảnh gốc.',
-            };
-            materialized = {
-              ...materialized,
-              quality: 'incomplete',
-              criteria: materialized.criteria.map((c) =>
-                c.code === 'TA'
-                  ? {
-                      ...c,
-                      rationale: `${c.rationale} [Limitation: Missing readable chart image; visual figure accuracy unverified.]`,
-                      rationale_vi: `${
-                        c.rationale_vi ?? c.rationale
-                      } [Giới hạn: Thiếu ảnh biểu đồ rõ nét nên chưa đối chiếu được số liệu gốc.]`,
-                    }
-                  : c,
-              ),
-              limitations: hasMissingVisualLimitation
-                ? materialized.limitations
-                : [extraLimitation, ...materialized.limitations],
-            };
-          }
-          setAssessment(materialized);
-          setSubmittedAnswerSnapshot(submittedRawText);
-          if (session) {
-            draftStore.appendUserHistory(session.user.user_id, {
-              assessmentId: materialized.assessment_id,
-              submissionId: materialized.submission_id,
-              jobId: jobRes.data.job_id,
-              skill: 'writing',
-              task: taskKind,
-              mode,
-              protocol: materialized.versions.protocol ?? `writing-${mode}`,
-              promptTitle:
-                locale === 'vi'
-                  ? activeBankItem.titleVi
-                  : activeBankItem.titleEn,
-              rawPrompt: promptText,
-              rawAnswer: submittedRawText,
-              overallEstimate: materialized.overall_estimate,
-              quality: materialized.quality,
-              createdAtIso: new Date().toISOString(),
-            });
-          }
-          announcePolite(copy.job.succeeded);
-        } else if (assRes.error.category !== 'result_not_ready') {
-          setSubmitError(assRes.error);
-        }
-      }
-    },
-    [
-      activeBankItem.titleEn,
-      activeBankItem.titleVi,
-      announceAssertive,
-      announcePolite,
-      apiClient,
-      copy.job.deferred,
-      copy.job.succeeded,
-      draftScope,
-      draftStore,
-      locale,
-      mode,
-      promptText,
-      session,
       taskKind,
     ],
   );
-
-  useEffect(() => {
-    if (!activeJob || !shouldAutoPollJob(activeJob.state)) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      void pollJobOnce(
-        activeJob.job_id,
-        submittedAnswerSnapshot || answerText,
-      );
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [activeJob, answerText, pollJobOnce, submittedAnswerSnapshot]);
 
   const featureId =
     taskKind === 'task1' ? 'writing.task1.scoring' : 'writing.task2.scoring';
@@ -532,7 +763,41 @@ export function WritingDesk({
     taskKind,
   );
   const mockReady = isFeatureMockReady(taskFeature);
-  const isMockBlockedByCapability = capabilities !== null && !mockReady;
+  const isMockBlockedByCapability = !mockReady;
+  const showMockBlockedAlert =
+    (capabilities !== null && !mockReady) || (mode === 'mock' && !mockReady);
+
+  const isTaskCapabilityUnavailable =
+    adapterMode === 'live' &&
+    mode !== 'mock' &&
+    capabilities !== null &&
+    !isFeatureModeLiveReady(taskFeature, mode);
+  const isTaskInitialGatePending =
+    adapterMode === 'live' &&
+    mode !== 'mock' &&
+    taskKind === 'task1' &&
+    capabilities === null &&
+    capabilitiesError === null;
+
+  const cloudConsent = sessionLoading ? false : defaultCloudConsent;
+  const currentScopeKey = `${draftScope.userId}::${draftScope.task}::${draftScope.promptId}`;
+  const isCurrentDraftSubmitting =
+    inFlightSubmission !== null &&
+    inFlightSubmission.scopeKey === currentScopeKey &&
+    inFlightSubmission.mode === mode &&
+    inFlightSubmission.promptText === promptText &&
+    inFlightSubmission.answerText === answerText &&
+    inFlightSubmission.cloudConsent === cloudConsent &&
+    inFlightSubmission.locale === locale;
+
+  // Render-time guard: never allow even 1 frame of Essay A / User A result to show in Essay B / User B!
+  const boundAttempt =
+    activeAttempt &&
+    activeAttempt.context.sessionUserId === activeUserId &&
+    activeAttempt.context.task === taskKind &&
+    activeAttempt.context.promptId === selectedPromptId
+      ? activeAttempt
+      : null;
 
   const handlePauseResumeTimer = () => {
     const now = Date.now();
@@ -549,18 +814,46 @@ export function WritingDesk({
   const handleLoadRawTxtFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const rawBuffer = await file.arrayBuffer();
-    const exactText = new TextDecoder('utf-8').decode(rawBuffer);
-    setAnswerText(exactText);
-    persistLocalEdit(promptText, exactText, mode);
-    announcePolite(
-      locale === 'vi'
-        ? 'Đã nạp nguyên văn tệp văn bản (giữ nguyên ký tự Unicode và CRLF).'
-        : 'Loaded verbatim text file preserving exact Unicode and CRLF sequences.',
-    );
+    const token = fileReadCoordinator.beginRead(draftScope);
+    cancelInFlightAttempt({ clearAllResults: true });
+
+    const loadPromise = (async (): Promise<string | null> => {
+      let rawBuffer: ArrayBuffer;
+      try {
+        rawBuffer = await file.arrayBuffer();
+      } catch {
+        return null;
+      }
+      if (!fileReadCoordinator.isCurrent(token, activeScopeRef.current)) {
+        return null;
+      }
+      fileReadCoordinator.invalidate();
+      cancelInFlightAttempt({ clearAllResults: true });
+      const exactText = new TextDecoder('utf-8').decode(rawBuffer);
+      latestAnswerRef.current = exactText;
+      setAnswerText(exactText);
+      persistLocalEdit(latestPromptRef.current, exactText, modeRef.current);
+      announcePolite(
+        localeRef.current === 'vi'
+          ? 'Đã nạp nguyên văn tệp văn bản (giữ nguyên ký tự Unicode và CRLF).'
+          : 'Loaded verbatim text file preserving exact Unicode and CRLF sequences.',
+      );
+      return exactText;
+    })();
+
+    pendingRawFileLoadRef.current = loadPromise;
+    try {
+      await loadPromise;
+    } finally {
+      if (pendingRawFileLoadRef.current === loadPromise) {
+        pendingRawFileLoadRef.current = null;
+      }
+    }
   };
 
   const handleLoadSyntheticUnicodeFixture = () => {
+    invalidatePendingFileRead();
+    cancelInFlightAttempt({ clearAllResults: true });
     const rawPrompt =
       '[synthetic_input; not an accuracy measurement]\r\nMany planners argue that sustainable urban transit and bilingual civic education are vital for modern cities. Discuss this view and give your opinion.';
     const rawEssay =
@@ -592,7 +885,36 @@ export function WritingDesk({
       return;
     }
 
-    if (answerText.trim().length === 0) {
+    if (isTaskCapabilityUnavailable || isTaskInitialGatePending) {
+      const blockedMsg =
+        locale === 'vi'
+          ? `Tính năng chấm trực tuyến cho ${taskKind.toUpperCase()} hiện ở trạng thái '${taskFeature?.status ?? 'unavailable'}': ${taskFeature?.reason ?? ''}`
+          : `Live scoring for ${taskKind.toUpperCase()} is currently '${taskFeature?.status ?? 'unavailable'}': ${taskFeature?.reason ?? ''}`;
+      setSubmitError({
+        category: 'capability_blocked',
+        httpStatus: null,
+        code: 'feature_unavailable',
+        message: blockedMsg,
+        retryable: false,
+        requestId: null,
+        retryAfterSeconds: null,
+        details: [],
+      });
+      announceAssertive(blockedMsg);
+      return;
+    }
+
+    let resolvedAnswer = answerText;
+    if (pendingRawFileLoadRef.current) {
+      const pendingLoaded = await pendingRawFileLoadRef.current;
+      if (pendingLoaded !== null) {
+        resolvedAnswer = pendingLoaded;
+      }
+    } else if (resolvedAnswer.length === 0 && latestAnswerRef.current.length > 0) {
+      resolvedAnswer = latestAnswerRef.current;
+    }
+
+    if (resolvedAnswer.trim().length === 0) {
       const msg =
         locale === 'vi'
           ? 'Vui lòng nhập nội dung bài viết trước khi nộp.'
@@ -605,149 +927,212 @@ export function WritingDesk({
 
     setAnswerError(null);
     setSubmitError(null);
-    missingChartAtSubmitRef.current =
-      taskKind === 'task1' &&
+
+    const submitScope: DraftScope = { ...draftScope };
+    const submitTask = taskKind;
+    const submitMode = mode;
+    const rawSubmittedPrompt = latestPromptRef.current;
+    const rawSubmittedAnswer = resolvedAnswer;
+    const effectiveConsent = sessionLoading ? false : defaultCloudConsent;
+    const missingChartEvidence =
+      submitTask === 'task1' &&
       moduleKind === 'academic' &&
       (!chartInfo || !chartInfo.readable);
 
-    await idempotency.runSingleFlight(draftScope, async () => {
-      setIsSubmitting(true);
-      try {
-        const rawSubmittedAnswer = answerText;
-        setSubmittedAnswerSnapshot(rawSubmittedAnswer);
-        const resolvedProviderId = resolveSubmissionProviderId({
-          adapterMode,
-          cloudConsent,
-          capabilities,
-        });
-        const providerForIntent =
-          resolvedProviderId ?? (cloudConsent ? 'auto_cloud' : 'auto_local');
-
-        let intent = idempotency.getOrMintIntent(draftScope, {
-          mode,
-          prompt: promptText,
-          answer: rawSubmittedAnswer,
-          providerId: providerForIntent,
-        });
-        const hadCachedSubId = Boolean(intent.submissionId);
-
-        let submissionId = intent.submissionId;
-        if (!submissionId) {
-          const subRes = await apiClient.createSubmission(
-            {
-              skill: 'writing',
-              task: taskKind,
-              mode,
-              prompt: promptText,
-              answer: rawSubmittedAnswer,
-              consent: { cloud_text: cloudConsent },
-              provider_id: resolvedProviderId,
-              locale,
-            },
-            intent.submissionKey,
-          );
-
-          if (!subRes.ok) {
-            setSubmitError(subRes.error);
-            draftStore.markUnsyncedOnRetryableFailure(draftScope);
-            setDraftStatus('unsynced');
-            announceAssertive(localizeApiErrorMessage(subRes.error, locale));
-            return;
-          }
-
-          submissionId = subRes.data.submission_id;
-          idempotency.recordSubmissionAccepted(draftScope, submissionId);
-        }
-
-        let assRes = await apiClient.createAssessment(
-          { submission_id: submissionId },
-          intent.assessmentKey,
-        );
-
-        // FE-QA-002: If cached submissionId became stale (404 not_found after reload / server reset),
-        // invalidate stale intent once and cleanly re-create submission + assessment.
-        if (!assRes.ok && assRes.error.category === 'not_found' && hadCachedSubId) {
-          idempotency.invalidateIntent(draftScope);
-          intent = idempotency.getOrMintIntent(draftScope, {
-            mode,
-            prompt: promptText,
-            answer: rawSubmittedAnswer,
-            providerId: providerForIntent,
-          });
-          const freshSubRes = await apiClient.createSubmission(
-            {
-              skill: 'writing',
-              task: taskKind,
-              mode,
-              prompt: promptText,
-              answer: rawSubmittedAnswer,
-              consent: { cloud_text: cloudConsent },
-              provider_id: resolvedProviderId,
-              locale,
-            },
-            intent.submissionKey,
-          );
-          if (!freshSubRes.ok) {
-            setSubmitError(freshSubRes.error);
-            draftStore.markUnsyncedOnRetryableFailure(draftScope);
-            setDraftStatus('unsynced');
-            announceAssertive(localizeApiErrorMessage(freshSubRes.error, locale));
-            return;
-          }
-          submissionId = freshSubRes.data.submission_id;
-          idempotency.recordSubmissionAccepted(draftScope, submissionId);
-          assRes = await apiClient.createAssessment(
-            { submission_id: submissionId },
-            intent.assessmentKey,
-          );
-        }
-
-        if (!assRes.ok) {
-          setSubmitError(assRes.error);
-          draftStore.markUnsyncedOnRetryableFailure(draftScope);
-          setDraftStatus('unsynced');
-          announceAssertive(localizeApiErrorMessage(assRes.error, locale));
-          return;
-        }
-
-        idempotency.recordAssessmentAccepted(draftScope, {
-          assessmentId: assRes.data.assessment_id,
-          jobId: assRes.data.job_id,
-        });
-        draftStore.markSubmitted(draftScope, {
-          submissionId,
-          assessmentId: assRes.data.assessment_id,
-          jobId: assRes.data.job_id,
-        });
-        setDraftStatus('submitted');
-        setAssessment(null);
-
-        // Immediately inspect initial job status
-        await pollJobOnce(assRes.data.job_id, rawSubmittedAnswer);
-      } finally {
-        setIsSubmitting(false);
-      }
+    const resolvedProviderId = resolveSubmissionProviderId({
+      adapterMode,
+      cloudConsent: effectiveConsent,
+      capabilities,
     });
-  };
 
-  const handleDeliberateDeferredRetry = async () => {
-    if (!activeJob) return;
-    if (fixtureEngine) {
-      const retryRes = fixtureEngine.retryDeferredJob(activeJob.job_id);
-      if (retryRes.ok) {
-        setActiveJob(retryRes.data);
-        if (retryRes.data.state === 'succeeded') {
-          await pollJobOnce(
-            retryRes.data.job_id,
-            submittedAnswerSnapshot || answerText,
-          );
-        }
-      } else {
-        setSubmitError(retryRes.error);
-      }
+    const wireSubmissionReq: CreateSubmissionRequest = {
+      skill: 'writing',
+      task: submitTask,
+      mode: submitMode,
+      prompt: rawSubmittedPrompt,
+      answer: rawSubmittedAnswer,
+      consent: { cloud_text: effectiveConsent },
+      provider_id: resolvedProviderId,
+      locale,
+    };
+
+    let intent = idempotency.getOrMintSubmissionIntent(
+      submitScope,
+      wireSubmissionReq,
+    );
+    const activeIntentHash = intent.intentHash;
+    if (idempotency.isInFlight(submitScope, activeIntentHash)) {
       return;
     }
-    await pollJobOnce(activeJob.job_id, submittedAnswerSnapshot || answerText);
+
+    const mySubmitGen = ++submitGenerationRef.current;
+    activeSubmitGenRef.current = mySubmitGen;
+    pollControllerRef.current?.cancelActive();
+    setActiveAttempt(null);
+
+    const isStillActiveSubmitContext = () =>
+      mySubmitGen === submitGenerationRef.current &&
+      activeUserIdRef.current === submitScope.userId &&
+      activeScopeRef.current.task === submitScope.task &&
+      activeScopeRef.current.promptId === submitScope.promptId;
+
+    setInFlightSubmission({
+      gen: mySubmitGen,
+      scopeKey: `${submitScope.userId}::${submitScope.task}::${submitScope.promptId}`,
+      mode: submitMode,
+      promptText: rawSubmittedPrompt,
+      answerText: rawSubmittedAnswer,
+      cloudConsent: effectiveConsent,
+      locale,
+    });
+
+    await idempotency.runSingleFlight(
+      submitScope,
+      async () => {
+        if (!isStillActiveSubmitContext()) return;
+        try {
+          setSubmittedAnswerSnapshot(rawSubmittedAnswer);
+          const hadCachedSubId = Boolean(intent.submissionId);
+
+          let submissionId = intent.submissionId;
+          if (!submissionId) {
+            const subRes = await apiClient.createSubmission(
+              wireSubmissionReq,
+              intent.submissionKey,
+            );
+            if (!isStillActiveSubmitContext()) return;
+
+            if (!subRes.ok) {
+              setSubmitError(subRes.error);
+              draftStore.markUnsyncedOnRetryableFailure(submitScope);
+              setDraftStatus('unsynced');
+              announceAssertive(localizeApiErrorMessage(subRes.error, locale));
+              return;
+            }
+
+            submissionId = subRes.data.submission_id;
+            idempotency.recordSubmissionAccepted(
+              submitScope,
+              submissionId,
+              activeIntentHash,
+            );
+          }
+
+          let assessmentKey = idempotency.getOrMintAssessmentKey(
+            submitScope.userId,
+            { submission_id: submissionId },
+          );
+          let assRes = await apiClient.createAssessment(
+            { submission_id: submissionId },
+            assessmentKey,
+          );
+          if (!isStillActiveSubmitContext()) return;
+
+          // FE-QA-002: If cached submissionId became stale (404 not_found after reload / server reset),
+          // invalidate stale intent once and cleanly re-create submission + assessment.
+          if (
+            !assRes.ok &&
+            assRes.error.category === 'not_found' &&
+            hadCachedSubId
+          ) {
+            idempotency.invalidateIntent(submitScope);
+            intent = idempotency.getOrMintSubmissionIntent(
+              submitScope,
+              wireSubmissionReq,
+            );
+            const freshSubRes = await apiClient.createSubmission(
+              wireSubmissionReq,
+              intent.submissionKey,
+            );
+            if (!isStillActiveSubmitContext()) return;
+
+            if (!freshSubRes.ok) {
+              setSubmitError(freshSubRes.error);
+              draftStore.markUnsyncedOnRetryableFailure(submitScope);
+              setDraftStatus('unsynced');
+              announceAssertive(
+                localizeApiErrorMessage(freshSubRes.error, locale),
+              );
+              return;
+            }
+            submissionId = freshSubRes.data.submission_id;
+            idempotency.recordSubmissionAccepted(
+              submitScope,
+              submissionId,
+              activeIntentHash,
+            );
+            assessmentKey = idempotency.getOrMintAssessmentKey(
+              submitScope.userId,
+              { submission_id: submissionId },
+            );
+            assRes = await apiClient.createAssessment(
+              { submission_id: submissionId },
+              assessmentKey,
+            );
+            if (!isStillActiveSubmitContext()) return;
+          }
+
+          if (!assRes.ok) {
+            setSubmitError(assRes.error);
+            draftStore.markUnsyncedOnRetryableFailure(submitScope);
+            setDraftStatus('unsynced');
+            announceAssertive(localizeApiErrorMessage(assRes.error, locale));
+            return;
+          }
+
+          idempotency.recordAssessmentAccepted(
+            submitScope,
+            {
+              assessmentId: assRes.data.assessment_id,
+              jobId: assRes.data.job_id,
+            },
+            activeIntentHash,
+          );
+          draftStore.markSubmitted(submitScope, {
+            submissionId,
+            assessmentId: assRes.data.assessment_id,
+            jobId: assRes.data.job_id,
+          });
+          setDraftStatus('submitted');
+
+          pollControllerRef.current?.start({
+            client: apiClient,
+            context: {
+              sessionUserId: submitScope.userId,
+              submissionId,
+              jobId: assRes.data.job_id,
+              assessmentId: assRes.data.assessment_id,
+              task: submitTask,
+              mode: submitMode,
+              promptId: submitScope.promptId,
+              rawPrompt: rawSubmittedPrompt,
+              rawAnswer: rawSubmittedAnswer,
+              missingVisualChartEvidence: missingChartEvidence,
+            },
+          });
+        } finally {
+          if (activeSubmitGenRef.current === mySubmitGen) {
+            activeSubmitGenRef.current = 0;
+          }
+          setInFlightSubmission((prev) =>
+            prev?.gen === mySubmitGen ? null : prev,
+          );
+        }
+      },
+      activeIntentHash,
+    );
+  };
+
+  const handleDeliberateDeferredRetry = () => {
+    if (!boundAttempt || !boundAttempt.job) return;
+    if (fixtureEngine) {
+      const retryRes = fixtureEngine.retryDeferredJob(boundAttempt.job.job_id);
+      if (!retryRes.ok) {
+        setSubmitError(retryRes.error);
+        return;
+      }
+    }
+    pollControllerRef.current?.triggerManualCheck();
   };
 
   const showTask1MissingChartNotice =
@@ -779,7 +1164,10 @@ export function WritingDesk({
                     name="writing_module"
                     value="academic"
                     checked={moduleKind === 'academic'}
-                    onChange={() => setModuleKind('academic')}
+                    onChange={() => {
+                      invalidatePendingFileRead();
+                      setModuleKind('academic');
+                    }}
                     aria-describedby={`${baseId}-module-micro`}
                   />
                   <span>Academic</span>
@@ -790,7 +1178,10 @@ export function WritingDesk({
                     name="writing_module"
                     value="general"
                     checked={moduleKind === 'general'}
-                    onChange={() => setModuleKind('general')}
+                    onChange={() => {
+                      invalidatePendingFileRead();
+                      setModuleKind('general');
+                    }}
                     aria-describedby={`${baseId}-module-micro`}
                   />
                   <span>General Training</span>
@@ -817,7 +1208,10 @@ export function WritingDesk({
                     name="writing_task"
                     value="task1"
                     checked={taskKind === 'task1'}
-                    onChange={() => setTaskKind('task1')}
+                    onChange={() => {
+                      invalidatePendingFileRead();
+                      setTaskKind('task1');
+                    }}
                     aria-describedby={`${baseId}-task-micro`}
                     data-testid="radio-task1"
                   />
@@ -829,7 +1223,10 @@ export function WritingDesk({
                     name="writing_task"
                     value="task2"
                     checked={taskKind === 'task2'}
-                    onChange={() => setTaskKind('task2')}
+                    onChange={() => {
+                      invalidatePendingFileRead();
+                      setTaskKind('task2');
+                    }}
                     aria-describedby={`${baseId}-task-micro`}
                     data-testid="radio-task2"
                   />
@@ -858,6 +1255,7 @@ export function WritingDesk({
                 value="daily"
                 checked={mode === 'daily'}
                 onChange={() => {
+                  invalidatePendingFileRead();
                   setMode('daily');
                   persistLocalEdit(promptText, answerText, 'daily');
                 }}
@@ -873,6 +1271,7 @@ export function WritingDesk({
                 value="advanced"
                 checked={mode === 'advanced'}
                 onChange={() => {
+                  invalidatePendingFileRead();
                   setMode('advanced');
                   persistLocalEdit(promptText, answerText, 'advanced');
                 }}
@@ -890,6 +1289,7 @@ export function WritingDesk({
                 disabled={isMockBlockedByCapability}
                 onChange={() => {
                   if (isMockBlockedByCapability) return;
+                  invalidatePendingFileRead();
                   setMode('mock');
                   persistLocalEdit(promptText, answerText, 'mock');
                 }}
@@ -904,7 +1304,7 @@ export function WritingDesk({
           </span>
         </fieldset>
 
-        {isMockBlockedByCapability && (
+        {showMockBlockedAlert && (
           <div
             className="callout-box"
             role="alert"
@@ -912,13 +1312,31 @@ export function WritingDesk({
           >
             <strong>
               {locale === 'vi'
-                ? `Chế độ Mock chưa sẵn sàng (${taskFeature?.status ?? 'unavailable'}): `
-                : `Mock mode not ready (${taskFeature?.status ?? 'unavailable'}): `}
+                ? `Chế độ Mock chưa sẵn sàng (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `
+                : `Mock mode not ready (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `}
             </strong>
             {taskFeature?.reason ??
               (locale === 'vi'
                 ? 'Theo hợp đồng sw-api-v1, tính năng ở trạng thái experimental hoặc unavailable không được mở chấm Mock.'
                 : 'Per sw-api-v1, experimental or unavailable capabilities cannot run as Mock-ready.')}
+          </div>
+        )}
+
+        {isTaskCapabilityUnavailable && (
+          <div
+            className="callout-box"
+            role="status"
+            data-testid="task-capability-blocked-alert"
+          >
+            <strong>
+              {locale === 'vi'
+                ? `Chấm trực tuyến ${taskKind.toUpperCase()} đang tạm khóa (${taskFeature?.status ?? 'unavailable'}): `
+                : `Live scoring for ${taskKind.toUpperCase()} is currently gated (${taskFeature?.status ?? 'unavailable'}): `}
+            </strong>
+            {taskFeature?.reason ??
+              (locale === 'vi'
+                ? 'Bạn vẫn có thể luyện viết, đếm từ, bấm giờ và lưu bản nháp cục bộ trên thiết bị.'
+                : 'You can continue local writing practice, word counting, timing, and local draft saving.')}
           </div>
         )}
 
@@ -930,7 +1348,10 @@ export function WritingDesk({
             id={`${baseId}-prompt-select`}
             name="prompt_id"
             value={selectedPromptId}
-            onChange={(e) => setSelectedPromptId(e.target.value)}
+            onChange={(e) => {
+              invalidatePendingFileRead();
+              setSelectedPromptId(e.target.value);
+            }}
             aria-describedby={`${baseId}-prompt-select-micro`}
             data-testid="prompt-select"
           >
@@ -952,13 +1373,19 @@ export function WritingDesk({
           <textarea
             id={`${baseId}-prompt-text`}
             name="prompt_text"
+            lang="en"
             rows={4}
             value={promptText}
             aria-invalid="false"
             aria-describedby={`${baseId}-prompt-text-micro`}
             onChange={(e) => {
-              setPromptText(e.target.value);
-              persistLocalEdit(e.target.value, answerText, mode);
+              invalidatePendingFileRead();
+              const reconciledPrompt = reconcileTextareaEditPreservingCrlf(
+                promptText,
+                e.target.value,
+              );
+              setPromptText(reconciledPrompt);
+              persistLocalEdit(reconciledPrompt, answerText, mode);
             }}
             data-testid="prompt-textarea"
           />
@@ -1097,21 +1524,37 @@ export function WritingDesk({
                 : `${baseId}-editor-micro`
             }
             onChange={(e) => {
-              const val = e.target.value;
-              setAnswerText(val);
-              if (answerError && val.trim().length > 0) {
+              invalidatePendingFileRead();
+              const reconciled = reconcileTextareaEditPreservingCrlf(
+                answerText,
+                e.target.value,
+              );
+              setAnswerText(reconciled);
+              if (answerError && reconciled.trim().length > 0) {
                 setAnswerError(null);
               }
-              persistLocalEdit(promptText, val, mode);
+              persistLocalEdit(promptText, reconciled, mode);
             }}
             onPaste={(e) => {
-              // Preserve exact \r\n CRLF if pasting into an empty editor so CRLF test vectors stay verbatim in state
+              // Preserve exact \r\n CRLF across both empty and mid-text pastes so 0-based code-point offsets stay exact
               const rawClip = e.clipboardData?.getData('text/plain');
-              if (rawClip && rawClip.includes('\r\n') && answerText.length === 0) {
+              if (rawClip && rawClip.includes('\r\n')) {
                 e.preventDefault();
-                setAnswerText(rawClip);
-                if (answerError) setAnswerError(null);
-                persistLocalEdit(promptText, rawClip, mode);
+                invalidatePendingFileRead();
+                const el = e.currentTarget;
+                const selStart = el.selectionStart ?? answerText.length;
+                const selEnd = el.selectionEnd ?? selStart;
+                const nextRaw = spliceRawPastePreservingCrlf(
+                  answerText,
+                  selStart,
+                  selEnd,
+                  rawClip,
+                );
+                setAnswerText(nextRaw);
+                if (answerError && nextRaw.trim().length > 0) {
+                  setAnswerError(null);
+                }
+                persistLocalEdit(promptText, nextRaw, mode);
               }
             }}
             data-testid="essay-editor-textarea"
@@ -1138,6 +1581,7 @@ export function WritingDesk({
                 : 'Or load raw .txt file (preserves exact CRLF and combining marks)'}
             </label>
             <input
+              ref={rawTxtInputRef}
               id={`${baseId}-raw-txt-file`}
               type="file"
               accept=".txt,text/plain"
@@ -1180,8 +1624,9 @@ export function WritingDesk({
               id={`${baseId}-cloud-consent`}
               name="cloud_text_consent"
               type="checkbox"
+              disabled={sessionLoading}
               checked={cloudConsent}
-              onChange={(e) => setCloudConsent(e.target.checked)}
+              onChange={(e) => setDefaultCloudConsent(e.target.checked)}
               aria-describedby={`${baseId}-consent-micro`}
               data-testid="cloud-consent-checkbox"
             />
@@ -1227,13 +1672,33 @@ export function WritingDesk({
               type="submit"
               className="btn btn-primary"
               disabled={
-                isSubmitting || (mode === 'mock' && isMockBlockedByCapability)
+                sessionLoading ||
+                isCurrentDraftSubmitting ||
+                (mode === 'mock' && isMockBlockedByCapability) ||
+                isTaskCapabilityUnavailable ||
+                isTaskInitialGatePending
               }
-              aria-describedby={`${baseId}-submit-micro`}
+              aria-describedby={
+                isCurrentDraftSubmitting
+                  ? `${baseId}-submit-busy ${baseId}-submit-micro`
+                  : `${baseId}-submit-micro`
+              }
               data-testid="submit-essay-button"
             >
-              {isSubmitting ? wCopy.submittingBtn : wCopy.submitBtn}
+              {isCurrentDraftSubmitting ? wCopy.submittingBtn : wCopy.submitBtn}
             </button>
+            {isCurrentDraftSubmitting && (
+              <span
+                id={`${baseId}-submit-busy`}
+                role="status"
+                className="microtext"
+                data-testid="submit-busy-reason"
+              >
+                {locale === 'vi'
+                  ? 'Nút nộp bài tạm khóa trong khi đang gửi phiên bản này lên máy chủ để tránh tạo bản nộp trùng. Bạn vẫn có thể chỉnh sửa văn bản nếu muốn nộp phiên bản mới.'
+                  : 'Submit is locked while this version is being sent to prevent duplicate submissions. You can continue editing the text if you wish to submit a revised version.'}
+              </span>
+            )}
             <span id={`${baseId}-submit-micro`} className="microtext">
               {wCopy.submitMicro}
             </span>
@@ -1244,15 +1709,14 @@ export function WritingDesk({
               type="button"
               className="btn"
               onClick={() => {
+                invalidatePendingFileRead();
+                if (rawTxtInputRef.current) {
+                  rawTxtInputRef.current.value = '';
+                }
+                cancelInFlightAttempt({ clearAllResults: true });
+                latestAnswerRef.current = '';
                 setAnswerText('');
-                setDraftStatus('unsaved');
-                draftStore.saveDraft(draftScope, {
-                  mode,
-                  module: moduleKind,
-                  promptText,
-                  answerText: '',
-                  status: 'unsaved',
-                });
+                persistLocalEdit(promptText, '', mode);
               }}
               aria-describedby={`${baseId}-clear-micro`}
               data-testid="clear-draft-button"
@@ -1267,7 +1731,7 @@ export function WritingDesk({
       </form>
 
       {/* Job Status Tracker */}
-      {activeJob && (
+      {boundAttempt?.job && (
         <section
           className="surface-box stack-md"
           aria-labelledby={`${baseId}-job-heading`}
@@ -1275,20 +1739,30 @@ export function WritingDesk({
         >
           <h2 id={`${baseId}-job-heading`}>{copy.job.heading}</h2>
           <p role="status" data-testid="job-state-label">
-            <strong>{copy.job[activeJob.state]}</strong>
-            {activeJob.reason_code ? ` (reason: ${activeJob.reason_code})` : ''}
+            <strong>{copy.job[boundAttempt.job.state]}</strong>
+            {boundAttempt.job.reason_code
+              ? ` (reason: ${boundAttempt.job.reason_code})`
+              : ''}
           </p>
           <small>
-            Job ID: <code>{activeJob.job_id}</code> | Assessment ID:{' '}
-            <code>{activeJob.assessment_id}</code>
+            Job ID: <code>{boundAttempt.job.job_id}</code> | Assessment ID:{' '}
+            <code>{boundAttempt.job.assessment_id}</code>
           </small>
 
-          {activeJob.state === 'deferred' && (
+          {boundAttempt.parkedHold && (
+            <small data-testid="job-parked-config-hold-note">
+              {locale === 'vi'
+                ? 'Đã dừng tự động hỏi lặp (parked hold): máy chủ chưa đủ khóa model hoặc artifact hiệu chuẩn cho giao thức này (không tự suy đoán giờ mở lại).'
+                : 'Active polling is parked: backend credentials or calibration artifacts are currently unavailable for this protocol (no reset timestamp is fabricated).'}
+            </small>
+          )}
+
+          {boundAttempt.job.state === 'deferred' && (
             <div className="stack-sm">
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => void handleDeliberateDeferredRetry()}
+                onClick={handleDeliberateDeferredRetry}
                 aria-describedby={`${baseId}-job-micro`}
                 data-testid="retry-deferred-job-button"
               >
@@ -1300,17 +1774,13 @@ export function WritingDesk({
             </div>
           )}
 
-          {(activeJob.state === 'queued' || activeJob.state === 'processing') && (
+          {(boundAttempt.job.state === 'queued' ||
+            boundAttempt.job.state === 'processing') && (
             <div className="stack-sm">
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  void pollJobOnce(
-                    activeJob.job_id,
-                    submittedAnswerSnapshot || answerText,
-                  )
-                }
+                onClick={() => pollControllerRef.current?.triggerManualCheck()}
                 aria-describedby={`${baseId}-job-poll-micro`}
                 data-testid="manual-poll-job-button"
               >
@@ -1325,10 +1795,10 @@ export function WritingDesk({
       )}
 
       {/* Materialized Assessment Critique Sheet */}
-      {assessment && (
+      {boundAttempt?.assessment && (
         <AssessmentCritiqueSheet
-          originalText={submittedAnswerSnapshot || answerText}
-          assessment={assessment}
+          originalText={boundAttempt.context.rawAnswer}
+          assessment={boundAttempt.assessment}
         />
       )}
     </div>

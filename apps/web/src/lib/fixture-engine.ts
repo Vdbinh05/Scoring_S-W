@@ -28,9 +28,18 @@ import {
   type JobStatusResponse,
   type LoginRequest,
   type LogoutResponse,
+  sanitizeSubmissionWirePayload,
+  validateCreateDisputeRequest,
 } from '@/lib/contracts';
-import { type ApiResult, type SwApiV1Client } from '@/lib/api-client';
-import { countWritingWords } from '@/lib/draft-idempotency';
+import {
+  type AdminAccessProbeResult,
+  type ApiResult,
+  type SwApiV1Client,
+} from '@/lib/api-client';
+import {
+  canonicalJsonStringify,
+  countWritingWords,
+} from '@/lib/draft-idempotency';
 
 export type FixtureScenario =
   | 'standard'
@@ -244,8 +253,10 @@ const FIXTURE_CONN_MASK_PREFIX = 'ielts_ai_lab:dev_fixture_conn_mask:';
 export class StatefulFixtureEngine {
   private scenario: FixtureScenario = 'standard';
   private seq = 1000;
+  private extraAccounts: FixtureUserAccount[] = [];
   private activeUser: FixtureUserAccount | null = SYNTHETIC_FIXTURE_ACCOUNTS[0];
   private csrfToken = 'csrf_fixture_9f8e7d6c5b4a39281726354453627180';
+  private authEpoch = 0;
   private backingStore: {
     getItem(k: string): string | null;
     setItem(k: string, v: string): void;
@@ -261,7 +272,10 @@ export class StatefulFixtureEngine {
   private jobs = new Map<string, StoredJob>();
   private assessments = new Map<string, AssessmentResponse>();
   private disputes = new Map<string, StoredDispute>();
-  private disputeIdemp = new Map<string, StoredDispute>();
+  private disputeIdemp = new Map<
+    string,
+    { stored: StoredDispute; payloadSignature: string }
+  >();
   private byokByUser = new Map<string, UserByokRecord>();
   private quotaByUser = new Map<string, QuotaLedgerSnapshot>();
 
@@ -276,7 +290,7 @@ export class StatefulFixtureEngine {
       if (savedEmail === '__logged_out__') {
         this.activeUser = null;
       } else if (savedEmail) {
-        const match = SYNTHETIC_FIXTURE_ACCOUNTS.find(
+        const match = this.getAllAccounts().find(
           (u) => u.email.toLowerCase() === savedEmail.toLowerCase(),
         );
         if (match) this.activeUser = match;
@@ -304,6 +318,21 @@ export class StatefulFixtureEngine {
     return this.scenario;
   }
 
+  private getAllAccounts(): FixtureUserAccount[] {
+    return [...SYNTHETIC_FIXTURE_ACCOUNTS, ...this.extraAccounts];
+  }
+
+  registerEphemeralTestAccount(account: FixtureUserAccount): void {
+    this.extraAccounts = [
+      ...this.extraAccounts.filter(
+        (a) =>
+          a.user_id !== account.user_id &&
+          a.email.toLowerCase() !== account.email.toLowerCase(),
+      ),
+      account,
+    ];
+  }
+
   getActiveRole(): 'learner' | 'admin' | null {
     return this.activeUser?.role ?? null;
   }
@@ -314,7 +343,7 @@ export class StatefulFixtureEngine {
       return null;
     }
     const found =
-      SYNTHETIC_FIXTURE_ACCOUNTS.find(
+      this.getAllAccounts().find(
         (u) => u.email.toLowerCase() === email.trim().toLowerCase(),
       ) ?? null;
     this.activeUser = found;
@@ -558,6 +587,15 @@ export class StatefulFixtureEngine {
     return {
       mode: 'fixture',
       baseUrl: 'fixture://sw-api-v1',
+      getAuthEpoch: () => this.authEpoch,
+      advanceAuthEpoch: (nextCsrfToken = null) => {
+        this.authEpoch += 1;
+        this.csrfToken = nextCsrfToken ?? `csrf_fixture_reset_${++this.seq}`;
+        return this.authEpoch;
+      },
+      clearCsrfToken: () => {
+        this.csrfToken = `csrf_fixture_reset_${++this.seq}`;
+      },
 
       getCsrfToken: async (): Promise<ApiResult<CsrfResponse>> => {
         const fault = checkGlobalFault<CsrfResponse>(false);
@@ -593,7 +631,7 @@ export class StatefulFixtureEngine {
         const fault = checkGlobalFault<AuthSessionResponse>(false);
         if (fault) return fault;
 
-        const matched = SYNTHETIC_FIXTURE_ACCOUNTS.find(
+        const matched = this.getAllAccounts().find(
           (acc) =>
             acc.email.toLowerCase() === req.email.trim().toLowerCase() &&
             acc.password === req.password &&
@@ -619,6 +657,7 @@ export class StatefulFixtureEngine {
         if (this.scenario === 'unauthorized_401') {
           this.setScenario('standard');
         }
+        this.authEpoch += 1;
         this.csrfToken = `csrf_fixture_${matched.user_id.slice(-8)}_${++this.seq}`;
         return {
           ok: true,
@@ -637,6 +676,7 @@ export class StatefulFixtureEngine {
       },
 
       logout: async (): Promise<ApiResult<LogoutResponse>> => {
+        this.authEpoch += 1;
         this.activeUser = null;
         this.persistSessionEmail(null);
         return {
@@ -782,15 +822,10 @@ export class StatefulFixtureEngine {
           };
         }
 
-        const payloadSignature = JSON.stringify([
+        const payloadSignature = canonicalJsonStringify({
           userId,
-          req.skill,
-          req.task,
-          req.mode,
-          req.prompt,
-          req.answer,
-          req.provider_id ?? null,
-        ]);
+          wire: sanitizeSubmissionWirePayload(req),
+        });
         const scopedKey = `${userId}:${idempotencyKey}`;
         const existing = this.subIdemp.get(scopedKey);
         if (existing) {
@@ -1065,16 +1100,40 @@ export class StatefulFixtureEngine {
           };
         }
 
+        const validatedReq = validateCreateDisputeRequest(req);
+        const cleanReq = validatedReq.ok ? validatedReq.data : req;
+        const disputePayloadSignature = canonicalJsonStringify({
+          userId,
+          assessment_id: assessmentId,
+          wire: cleanReq,
+        });
+
         const idempLookupKey = `${userId}:${assessmentId}:${idempotencyKey}`;
         const replay = this.disputeIdemp.get(idempLookupKey);
         if (replay) {
+          if (replay.payloadSignature !== disputePayloadSignature) {
+            return {
+              ok: false,
+              error: {
+                category: 'conflict',
+                httpStatus: 409,
+                code: 'idempotency_conflict',
+                message:
+                  'Idempotency-Key reused with modified dispute request payload.',
+                retryable: false,
+                requestId: `req_409_${++this.seq}`,
+                retryAfterSeconds: null,
+                details: [],
+              },
+            };
+          }
           return {
             ok: true,
             status: 201,
             data: {
-              dispute_id: replay.disputeId,
-              status: replay.status,
-              classification: replay.classification,
+              dispute_id: replay.stored.disputeId,
+              status: replay.stored.status,
+              classification: replay.stored.classification,
             },
           };
         }
@@ -1120,7 +1179,10 @@ export class StatefulFixtureEngine {
           classification,
         };
         this.disputes.set(disputeId, stored);
-        this.disputeIdemp.set(idempLookupKey, stored);
+        this.disputeIdemp.set(idempLookupKey, {
+          stored,
+          payloadSignature: disputePayloadSignature,
+        });
 
         return {
           ok: true,
@@ -1131,6 +1193,32 @@ export class StatefulFixtureEngine {
             classification,
           },
         };
+      },
+
+      probeAdminAccess: async (): Promise<AdminAccessProbeResult> => {
+        const fault = checkGlobalFault<unknown>(true);
+        if (fault && !fault.ok) {
+          if (fault.error.category === 'unauthorized') {
+            return { status: 'unauthenticated', error: fault.error };
+          }
+          return { status: 'unverified_gate', error: fault.error };
+        }
+        if (this.activeUser!.role !== 'admin') {
+          return {
+            status: 'forbidden',
+            error: {
+              category: 'forbidden',
+              httpStatus: 403,
+              code: 'forbidden',
+              message: 'Administrator role is required for this endpoint.',
+              retryable: false,
+              requestId: `req_admin_403_${++this.seq}`,
+              retryAfterSeconds: null,
+              details: [],
+            },
+          };
+        }
+        return { status: 'authorized' };
       },
     };
   }

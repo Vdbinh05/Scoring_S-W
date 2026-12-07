@@ -1,0 +1,88 @@
+{
+  "assessment_id": "01939b12-2222-7000-8000-000000000201",
+  "submission_id": "01939b11-1111-7000-8000-000000000101",
+  "quality": "provisional",
+  "overall_estimate": 7.0,
+  "criteria": [
+    {
+      "code": "TR",
+      "band": 7.0,
+      "rationale": "Presents a clear position throughout the response and extends main arguments on transit capacity and equity.",
+      "rationale_vi": "Nêu rõ quan điểm xuyên suốt bài viết và phát triển hợp lý hai luận điểm chính về năng lực vận tải và tiếp cận xã hội."
+    },
+    {
+      "code": "CC",
+      "band": 7.0,
+      "rationale": "Logically organizes information into clear paragraphs with appropriate contrastive progression.",
+      "rationale_vi": "Bố cục đoạn văn mạch lạc, sử dụng phép nối tương phản tự nhiên và rõ ý."
+    },
+    {
+      "code": "LR",
+      "band": 7.0,
+      "rationale": "Uses precise topic-specific collocations such as induced demand and arterial roads with good control.",
+      "rationale_vi": "Sử dụng từ vựng chuyên đề chính xác như 'induced demand' và 'arterial roads'."
+    },
+    {
+      "code": "GRA",
+      "band": 7.0,
+      "rationale": "Produces frequent error-free complex sentences with subordinate concessions.",
+      "rationale_vi": "Sử dụng câu phức nhượng bộ chính xác, ít lỗi ngữ pháp."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-tr-1",
+      "kind": "text",
+      "criterion": "TR",
+      "quote": "I strongly agree that public transit expansion delivers more durable economic and environmental benefits than highway widening.",
+      "start": 215,
+      "end": 342,
+      "comment": "Explicit thesis addressing the prompt directly."
+    },
+    {
+      "id": "ev-cc-1",
+      "kind": "text",
+      "criterion": "CC",
+      "quote": "By contrast, dedicated metro and bus rapid transit lines provide predictable travel times",
+      "start": 588,
+      "end": 677,
+      "comment": "Effective contrastive linker advancing paragraph cohesion."
+    },
+    {
+      "id": "ev-lr-1",
+      "kind": "text",
+      "criterion": "LR",
+      "quote": "induced demand quickly fills the additional lanes with private cars",
+      "start": 475,
+      "end": 542,
+      "comment": "Accurate domain collocation."
+    },
+    {
+      "id": "ev-gra-1",
+      "kind": "text",
+      "criterion": "GRA",
+      "quote": "Although suburban highways remain necessary for freight logistics, balanced municipal budgets should prioritize electrified mass transit",
+      "start": 842,
+      "end": 978,
+      "comment": "Well-controlled complex concessive clause."
+    }
+  ],
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 2 submission and is NEVER a 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ ước lượng cho riêng bài Writing Task 2 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
+    },
+    {
+      "code": "uncalibrated_provisional_estimate",
+      "message": "Provisional automated estimate without human-calibrated cohort anchoring (versions.calibration is null).",
+      "message_vi": "Điểm ước lượng tự động tạm thời (provisional), chưa hiệu chuẩn trên tập chấm chuẩn của giám khảo con người."
+    }
+  ],
+  "versions": {
+    "rubric": "ielts-writing-t2-v1",
+    "protocol": "sw-blind-rubric-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  }
+}

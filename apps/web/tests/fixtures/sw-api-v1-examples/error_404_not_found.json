@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "not_found",
+    "message": "Requested resource does not exist or does not belong to the current user.",
+    "retryable": false,
+    "request_id": "req_01939b15000070008000000000000404"
+  }
+}
