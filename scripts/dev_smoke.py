@@ -28,7 +28,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = REPO_ROOT / "datasets" / "synthetic" / "task2_benchmark_manifest.json"
 
 
-def _pick_free_loopback_port() -> int:
+def _pick_free_loopback_port(preferred_start: int | None = None) -> int:
+    if preferred_start is not None:
+        for candidate in range(preferred_start, preferred_start + 50):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                try:
+                    sock.bind(("127.0.0.1", candidate))
+                    return candidate
+                except OSError:
+                    continue
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
@@ -162,7 +170,7 @@ def run_smoke(port: int | None = None) -> dict[str, object]:
 
         # 4. Phase B — Opt-in deterministic fixture full E2E (`submit -> poll -> result -> dispute`)
         env_fix = _base_clean_env(db_url, enable_fixture=True)
-        port_b = _pick_free_loopback_port()
+        port_b = _pick_free_loopback_port(port_a + 1 if port is not None else None)
         base_b = f"http://127.0.0.1:{port_b}"
         server_proc = subprocess.Popen(
             [py_exe, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port_b)],

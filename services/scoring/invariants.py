@@ -22,19 +22,29 @@ class ScoringInvariantError(ValueError):
 def normalize_band_or_none(value: Decimal | float | int | str | None) -> Decimal | None:
     """Validate and normalize a band score to exact `Decimal('X.Y')` in `[1.0, 9.0]` step `0.5`, or `None`.
 
-    Explicitly rejects `0`, `0.0`, booleans, NaNs, and out-of-step numbers (`nullable band != 0`).
+    Explicitly rejects `0`, `0.0`, booleans, NaNs, infinities, and off-step decimals like `6.03`
+    without rounding them into valid half-bands (`BE-005`, `nullable band != 0`).
     """
     if value is None:
         return None
-    if isinstance(value, bool):
-        raise ScoringInvariantError("Boolean is not a valid band score.")
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int, float, str)):
+        raise ScoringInvariantError(f"Invalid band score type: {value!r}")
+    if isinstance(value, str):
+        raw_text = value.strip()
+        if not raw_text:
+            raise ScoringInvariantError("Empty string is not a valid band score.")
+    else:
+        raw_text = str(value)
     try:
-        dec = Decimal(str(value)).quantize(Decimal("0.1"))
+        raw_dec = Decimal(raw_text)
+        if not raw_dec.is_finite():
+            raise ScoringInvariantError(f"Non-finite band score is forbidden: {value!r}")
+        dec = raw_dec.quantize(Decimal("0.1"))
     except (InvalidOperation, ValueError) as exc:
         raise ScoringInvariantError(f"Invalid band score literal: {value!r}") from exc
-    if dec not in VALID_HALF_BANDS:
+    if dec != raw_dec or dec not in VALID_HALF_BANDS:
         raise ScoringInvariantError(
-            f"Band score {dec} outside valid half-band domain [1.0..9.0] step 0.5 (0 is forbidden; use None)."
+            f"Band score {raw_dec} outside valid exact half-band domain [1.0..9.0] step 0.5 (0 is forbidden; use None)."
         )
     return dec
 

@@ -429,8 +429,8 @@ class QuotaLedger(Base):
             name="quota_non_negative",
         ),
         CheckConstraint(
-            "app_observed_usage + reserved_usage + unknown_reconcile_usage <= budget_limit",
-            name="quota_within_budget",
+            "reserved_usage + unknown_reconcile_usage <= budget_limit",
+            name="quota_reserved_within_budget",
         ),
         CheckConstraint("active_in_flight <= max_concurrent", name="quota_within_concurrency"),
         UniqueConstraint(
@@ -461,6 +461,11 @@ class QuotaLedger(Base):
     max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    @property
+    def overage_usage(self) -> int:
+        total = self.app_observed_usage + self.reserved_usage + self.unknown_reconcile_usage
+        return max(0, total - self.budget_limit)
 
 
 class QuotaReservation(Base):

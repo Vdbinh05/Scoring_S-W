@@ -1,5 +1,7 @@
 """Verifier exports."""
 from services.verifier.text_verifier import (
+    ALL_KNOWN_CRITERIA,
+    MAX_EVIDENCE_ID_LENGTH,
     CandidateTextEvidence,
     EvidenceVerificationIssue,
     TextVerificationResult,
@@ -10,6 +12,8 @@ from services.verifier.text_verifier import (
 )
 
 __all__ = [
+    "ALL_KNOWN_CRITERIA",
+    "MAX_EVIDENCE_ID_LENGTH",
     "CandidateTextEvidence",
     "EvidenceVerificationIssue",
     "TextVerificationResult",

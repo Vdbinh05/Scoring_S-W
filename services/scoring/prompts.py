@@ -75,9 +75,12 @@ def build_isolated_examiner_messages(
     )
     if repair_feedback:
         user_prompt += (
-            "\n\nDETERMINISTIC VERIFIER REPAIR NOTICE (single bounded retry):\n"
+            "\n\nDETERMINISTIC VERIFIER REPAIR NOTICE (single bounded span-only retry):\n"
             f"{repair_feedback}\n"
-            "Re-emit valid JSON ensuring every `evidence[].quote` is an exact verbatim substring of `<candidate_answer>` "
-            "with exact 0-based Unicode code-point `start` and `end`."
+            "Return valid JSON supplying ONLY `{\"evidence\": [{\"id\": \"<existing_id>\", \"criterion\": \"<locked_criterion>\", "
+            "\"quote\": \"<verbatim_substring>\", \"start\": <int>, \"end\": <int>}]}` for the existing evidence IDs, "
+            "ensuring every `quote` is an exact verbatim substring of `<candidate_answer>` with exact 0-based Unicode code-point "
+            "`start` and `end`. STRICT IMMUTABILITY RULE: Never add, drop, or swap evidence IDs or criteria, and never supply or "
+            "alter any `band`, `rationale`, or evidence `comment`."
         )
     return system_prompt, user_prompt

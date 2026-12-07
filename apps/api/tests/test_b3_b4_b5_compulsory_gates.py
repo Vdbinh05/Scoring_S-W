@@ -180,11 +180,12 @@ async def test_b3_hand_computed_metrics_zero_human_not_measured_and_cli_flags(tm
     assert dry_doc["overall_accuracy"]["exact_agreement"] is None
     assert "not_measured" in render_benchmark_markdown(dry_doc)
 
-    # Run with fixture examiner + cache -> live_rerun=3, then cached rerun -> cache_hit=3, then --no-cache -> live_rerun=3
+    # Run with fixture examiner + cache -> fixture_simulation=3 (live_rerun=0, BE-012), then cached rerun -> cache_hit=3, then --no-cache -> fixture_simulation=2
     run1 = await run_benchmark(manifest_path, cache_dir=cache_dir, allow_fixture_examiner=True)
-    assert run1["accuracy_status"] == "not_measured"  # Still not_measured even when scored because 0 human labels!
+    assert run1["accuracy_status"] == "not_measured"  # Always not_measured for fixture runs and 0 human labels!
     assert run1["overall_accuracy"]["mae"] is None
-    assert run1["counts"]["live_rerun_count"] == 3
+    assert run1["counts"]["live_rerun_count"] == 0
+    assert run1["counts"]["fixture_simulation_count"] == 3
     assert run1["counts"]["cache_hit_count"] == 0
 
     run2_cached = await run_benchmark(manifest_path, cache_dir=cache_dir, allow_fixture_examiner=True)
@@ -194,7 +195,8 @@ async def test_b3_hand_computed_metrics_zero_human_not_measured_and_cli_flags(tm
     run3_nocache = await run_benchmark(
         manifest_path, cache_dir=cache_dir, no_cache=True, max_requests=2, allow_fixture_examiner=True
     )
-    assert run3_nocache["counts"]["live_rerun_count"] == 2
+    assert run3_nocache["counts"]["live_rerun_count"] == 0
+    assert run3_nocache["counts"]["fixture_simulation_count"] == 2
     assert run3_nocache["counts"]["skipped_count"] == 1
     assert run3_nocache["counts"]["skip_reasons"]["max_requests_budget_reached"] == 1
 

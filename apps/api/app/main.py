@@ -19,100 +19,21 @@ from app.logging_utils import configure_safe_logging
 from app.middleware import RequestIdAndBodyLimitMiddleware, generate_request_id
 from app.routers import assessments, auth, capabilities, disputes, gated, jobs, submissions
 from app.security import SlidingWindowRateLimiter
-from app.services.provider_policy import has_configured_cloud_provider
-from services.providers.adapters import (
-    DisabledProviderAdapter,
-    GeminiAdapter,
-    GroqAdapter,
-    OpenRouterAdapter,
-)
-from services.providers.base import (
-    ExaminerPort,
-    ProviderMissingCredentialsError,
-    ProviderPolicyError,
+from app.services.provider_policy import (
+    build_dual_examiner_resolvers,
+    build_examiner_resolver,
 )
 from services.providers.circuit_breaker import CircuitBreakerRegistry
-from services.providers.fixture_examiner import DeterministicFixtureExaminer
 from services.scoring.retrieval import SafeBM25Retriever
 
 logger = configure_safe_logging()
 
-
-def build_examiner_resolver(
-    settings: Settings,
-    *,
-    breakers: CircuitBreakerRegistry | None = None,
-) -> Any:
-    cb = breakers or CircuitBreakerRegistry()
-
-    def _resolve(provider_id: str | None, *, consent_cloud_text: bool = False) -> ExaminerPort:
-        chosen = provider_id
-        if chosen is None:
-            if consent_cloud_text:
-                if settings.groq_api_key is not None:
-                    chosen = "groq"
-                elif settings.openrouter_api_key is not None:
-                    chosen = "openrouter"
-                elif settings.gemini_api_key is not None and (
-                    settings.gemini_tier.lower() != "free" or settings.allow_training_tier_providers
-                ):
-                    chosen = "gemini"
-                elif settings.enable_claude_provider and settings.claude_api_key is not None:
-                    chosen = "claude"
-                elif settings.enable_ollama_local and settings.ollama_model:
-                    chosen = "ollama_local"
-                elif settings.enable_deterministic_fixture_examiner:
-                    chosen = "deterministic-synthetic-stub"
-                else:
-                    raise ProviderMissingCredentialsError("default")
-            else:
-                # BE-TKT-003: Never select a cloud provider when consent_cloud_text is False!
-                if settings.enable_ollama_local and settings.ollama_model:
-                    chosen = "ollama_local"
-                elif settings.enable_deterministic_fixture_examiner:
-                    chosen = "deterministic-synthetic-stub"
-                elif has_configured_cloud_provider(settings):
-                    raise ProviderPolicyError(
-                        "default",
-                        "consent_required",
-                        "consent.cloud_text=true is required because only cloud LLM providers are configured.",
-                    )
-                else:
-                    raise ProviderMissingCredentialsError("default")
-
-        if chosen == "deterministic-synthetic-stub":
-            if not settings.enable_deterministic_fixture_examiner:
-                raise ProviderMissingCredentialsError("deterministic-synthetic-stub")
-            return DeterministicFixtureExaminer()
-        if chosen == "groq":
-            return GroqAdapter(
-                api_key_getter=lambda: settings.groq_api_key.get_secret_value() if settings.groq_api_key else None,
-                model=settings.groq_model,
-                breakers=cb,
-            )
-        if chosen == "gemini":
-            return GeminiAdapter(
-                api_key_getter=lambda: settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None,
-                model=settings.gemini_model,
-                tier=settings.gemini_tier,
-                allow_training_tier=settings.allow_training_tier_providers,
-                breakers=cb,
-            )
-        if chosen == "openrouter":
-            return OpenRouterAdapter(
-                api_key_getter=lambda: (
-                    settings.openrouter_api_key.get_secret_value() if settings.openrouter_api_key else None
-                ),
-                model=settings.openrouter_model,
-                breakers=cb,
-            )
-        if chosen == "claude":
-            return DisabledProviderAdapter("claude", "ENABLE_CLAUDE_PROVIDER is false by policy.")
-        if chosen == "ollama_local":
-            return DisabledProviderAdapter("ollama_local", "ENABLE_OLLAMA_LOCAL is false by policy.")
-        raise ProviderMissingCredentialsError(chosen)
-
-    return _resolve
+__all__ = [
+    "app",
+    "build_dual_examiner_resolvers",
+    "build_examiner_resolver",
+    "create_app",
+]
 
 
 def _req_id(request: Request) -> str:
@@ -153,8 +74,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.retriever = retriever
     app.state.breakers = breakers
     app.state.examiner_resolver = build_examiner_resolver(cfg, breakers=breakers)
+    app.state.dual_examiner_resolvers = build_dual_examiner_resolvers(cfg, breakers=breakers)
 
-    # Explicit CORS allowlist (never '*' with credentials)
+    # Inner body-size cap & request-id correlation middleware
+    app.add_middleware(
+        RequestIdAndBodyLimitMiddleware,
+        max_body_size_bytes=cfg.max_body_size_bytes,
+    )
+    # INT-008: Starlette `add_middleware` is LIFO, so adding CORSMiddleware LAST ensures it runs
+    # OUTERMOST and attaches CORS headers even when RequestIdAndBodyLimitMiddleware fast-rejects oversized bodies.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_allowed_origins,
@@ -167,10 +95,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "X-Request-Id",
         ],
         expose_headers=["X-Request-Id", "Retry-After"],
-    )
-    app.add_middleware(
-        RequestIdAndBodyLimitMiddleware,
-        max_body_size_bytes=cfg.max_body_size_bytes,
     )
 
     @app.exception_handler(AppError)

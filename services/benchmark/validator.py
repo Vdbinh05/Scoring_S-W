@@ -1,6 +1,7 @@
 """Benchmark manifest schema validation, split-leakage detection, and label-integrity guards (`sw-bench`)."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -42,9 +43,39 @@ def _jaccard_similarity(a: set[tuple[str, ...]], b: set[tuple[str, ...]]) -> flo
     return len(a & b) / len(a | b)
 
 
+def extract_item_cloud_consent(item: dict[str, Any]) -> bool:
+    """Extract strict per-item cloud consent boolean; fail-closed (`False`) when omitted or null (`BE-012`)."""
+    if "consent_cloud_text" in item and item["consent_cloud_text"] is not None:
+        val = item["consent_cloud_text"]
+        return isinstance(val, bool) and val is True
+    consent_obj = item.get("consent")
+    if isinstance(consent_obj, dict):
+        val = consent_obj.get("cloud_text")
+        return isinstance(val, bool) and val is True
+    return False
+
+
 def load_and_validate_manifest(manifest_path: Path, *, near_dup_threshold: float = 0.65) -> dict[str, Any]:
     """Validate benchmark manifest JSON schema, label honesty rules, and split leakage invariants (`#20 B3`)."""
-    schema = json.loads(MANIFEST_SCHEMA_PATH.read_text(encoding="utf-8"))
+    raw_schema = json.loads(MANIFEST_SCHEMA_PATH.read_text(encoding="utf-8"))
+    schema = copy.deepcopy(raw_schema)
+    item_props = schema.get("properties", {}).get("items", {}).get("items", {}).get("properties")
+    if isinstance(item_props, dict):
+        item_props.setdefault("consent_cloud_text", {"type": ["boolean", "null"]})
+        item_props.setdefault(
+            "consent",
+            {
+                "anyOf": [
+                    {"type": "null"},
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["cloud_text"],
+                        "properties": {"cloud_text": {"type": "boolean"}},
+                    },
+                ]
+            },
+        )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     try:

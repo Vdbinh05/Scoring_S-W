@@ -8,8 +8,11 @@ Sources verified `2026-12-07` (`docs/lanes/be/sources.md`):
 """
 from __future__ import annotations
 
+import email.utils
 import json
+import math
 from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +26,7 @@ from services.providers.base import (
     RawCriterionScore,
     RawEvidenceItem,
     RawExaminerEvaluation,
+    infer_provider_model_family,
 )
 from services.providers.circuit_breaker import CircuitBreakerRegistry
 from services.scoring.invariants import LimitationNotice
@@ -42,14 +46,19 @@ GEMINI_DEPRECATED_MODELS: frozenset[str] = frozenset(
     {"gemini-2.5-pro", "gemini-2.5-flash", "gemini-1.5-pro", "gemini-1.5-flash"}
 )
 
-GROQ_TEXT_ALLOWLIST: frozenset[str] = frozenset(
+GROQ_RETIRED_FREE_MODELS: frozenset[str] = frozenset(
     {
         "llama-3.3-70b-versatile",
         "llama-3.1-8b-instant",
+    }
+)
+GROQ_FREE_ACTIVE_ALLOWLIST: frozenset[str] = frozenset(
+    {
         "openai/gpt-oss-120b",
         "openai/gpt-oss-20b",
     }
 )
+GROQ_TEXT_ALLOWLIST: frozenset[str] = GROQ_FREE_ACTIVE_ALLOWLIST | GROQ_RETIRED_FREE_MODELS
 
 OPENROUTER_FREE_ALLOWLIST: frozenset[str] = frozenset(
     {
@@ -78,14 +87,42 @@ GEMINI_FREE_TIER_LIMITATION = LimitationNotice(
 )
 
 
-def _parse_retry_after(headers: httpx.Headers, default: int = 30) -> int:
+def _parse_retry_after(
+    headers: httpx.Headers,
+    default: int = 30,
+    *,
+    now_utc: datetime | None = None,
+) -> int:
+    """Parse RFC 9110 §10.2.3 `Retry-After` as either delta-seconds or HTTP-date against UTC now."""
     raw = headers.get("retry-after")
-    if raw:
-        try:
-            return max(1, int(float(raw.strip())))
-        except ValueError:
-            pass
-    return default
+    if not raw:
+        return default
+    cleaned = raw.strip()
+    if not cleaned:
+        return default
+    try:
+        numeric = float(cleaned)
+    except ValueError:
+        numeric = None
+
+    if numeric is not None:
+        if not math.isfinite(numeric):
+            return default
+        return max(1, math.ceil(numeric))
+
+    try:
+        parsed_dt = email.utils.parsedate_to_datetime(cleaned)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return default
+
+    if parsed_dt.tzinfo is None:
+        parsed_dt = parsed_dt.replace(tzinfo=UTC)
+    else:
+        parsed_dt = parsed_dt.astimezone(UTC)
+
+    ref_now = now_utc.astimezone(UTC) if now_utc is not None else datetime.now(UTC)
+    delta_seconds = math.ceil((parsed_dt - ref_now).total_seconds())
+    return max(1, delta_seconds)
 
 
 def _require_non_empty_str(value: Any, field_name: str) -> str:
@@ -123,6 +160,7 @@ def parse_structured_examiner_json(
     *,
     model_id: str,
     extra_limitations: tuple[LimitationNotice, ...] = (),
+    allow_span_only_repair: bool = False,
 ) -> RawExaminerEvaluation:
     """Strictly validate examiner JSON without coercing null -> 'None' or bool -> int (`BE-TKT-002`)."""
     if not isinstance(raw_text, str) or not raw_text.strip():
@@ -137,29 +175,32 @@ def parse_structured_examiner_json(
 
     criteria_raw = data.get("criteria")
     evidence_raw = data.get("evidence")
-    if not isinstance(criteria_raw, list) or not criteria_raw:
-        raise ValueError("Examiner JSON missing non-empty criteria list.")
     if not isinstance(evidence_raw, list):
         raise ValueError("Examiner JSON evidence field must be a list.")
 
     criteria: list[RawCriterionScore] = []
-    for idx, item in enumerate(criteria_raw):
-        if not isinstance(item, dict):
-            raise ValueError(f"criteria[{idx}] must be an object.")
-        code = _require_non_empty_str(item.get("code"), f"criteria[{idx}].code").strip()
-        band = _require_strict_band_scalar(item.get("band"), f"criteria[{idx}].band")
-        rationale = _require_non_empty_str(item.get("rationale"), f"criteria[{idx}].rationale").strip()
-        if not rationale:
-            raise ValueError(f"criteria[{idx}].rationale must not be blank.")
-        rationale_vi = _require_optional_str(item.get("rationale_vi"), f"criteria[{idx}].rationale_vi")
-        criteria.append(
-            RawCriterionScore(
-                code=code,
-                band=band,
-                rationale=rationale,
-                rationale_vi=rationale_vi,
+    if allow_span_only_repair and criteria_raw is None:
+        criteria = []
+    else:
+        if not isinstance(criteria_raw, list) or not criteria_raw:
+            raise ValueError("Examiner JSON missing non-empty criteria list.")
+        for idx, item in enumerate(criteria_raw):
+            if not isinstance(item, dict):
+                raise ValueError(f"criteria[{idx}] must be an object.")
+            code = _require_non_empty_str(item.get("code"), f"criteria[{idx}].code").strip()
+            band = _require_strict_band_scalar(item.get("band"), f"criteria[{idx}].band")
+            rationale = _require_non_empty_str(item.get("rationale"), f"criteria[{idx}].rationale").strip()
+            if not rationale:
+                raise ValueError(f"criteria[{idx}].rationale must not be blank.")
+            rationale_vi = _require_optional_str(item.get("rationale_vi"), f"criteria[{idx}].rationale_vi")
+            criteria.append(
+                RawCriterionScore(
+                    code=code,
+                    band=band,
+                    rationale=rationale,
+                    rationale_vi=rationale_vi,
+                )
             )
-        )
 
     evidence: list[RawEvidenceItem] = []
     for idx, ev in enumerate(evidence_raw):
@@ -230,6 +271,8 @@ def _extract_chat_completions_text(resp: httpx.Response, provider_label: str) ->
 
 class GeminiAdapter:
     provider_id = "gemini"
+    is_fixture = False
+    is_cloud = True
 
     def __init__(
         self,
@@ -238,6 +281,8 @@ class GeminiAdapter:
         model: str = "gemini-3.8-flash",
         tier: str = "free",
         allow_training_tier: bool = False,
+        allow_paid_tier: bool = True,
+        tier_verified: bool = True,
         breakers: CircuitBreakerRegistry | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -247,10 +292,32 @@ class GeminiAdapter:
                 "deprecated_or_unallowlisted_model",
                 f"Gemini model '{model}' is deprecated or not in the Dec 2026 allowlist {sorted(GEMINI_ACTIVE_ALLOWLIST)}.",
             )
+        normalized_tier = tier.lower().strip()
+        if normalized_tier not in {"free", "paid"}:
+            raise ProviderPolicyError(
+                "gemini",
+                "unverified_provider_tier",
+                f"Gemini tier '{tier}' is unknown; expected verified 'free' or 'paid'.",
+            )
+        if normalized_tier == "paid" and not allow_paid_tier:
+            raise ProviderPolicyError(
+                "gemini",
+                "paid_tier_blocked_by_free_only_policy",
+                "Paid Gemini billing tier is blocked by default free-only server policy.",
+            )
+        if not tier_verified:
+            raise ProviderPolicyError(
+                "gemini",
+                "unverified_provider_tier",
+                "GEMINI_TIER_VERIFIED=true is required before dispatching Gemini requests.",
+            )
         self._api_key_getter = api_key_getter
         self.model = model
-        self.tier = tier.lower().strip()
+        self.model_family = infer_provider_model_family(model, provider_id="gemini")
+        self.tier = normalized_tier
         self.allow_training_tier = allow_training_tier
+        self._allow_paid_tier = allow_paid_tier
+        self._tier_verified = tier_verified
         self._breakers = breakers or CircuitBreakerRegistry()
         self._transport = transport
 
@@ -308,22 +375,32 @@ class GeminiAdapter:
 
         self._breakers.record_success("gemini")
         text_out = _extract_gemini_text(resp)
+        try:
+            upstream_ver = resp.json().get("modelVersion")
+        except ValueError:
+            upstream_ver = None
+        resolved_gem = upstream_ver.strip() if isinstance(upstream_ver, str) and upstream_ver.strip() else self.model
         extra = (GEMINI_FREE_TIER_LIMITATION,) if self.tier == "free" else ()
         return parse_structured_examiner_json(
             text_out,
-            model_id=f"gemini:{self.model}",
+            model_id=f"gemini:{resolved_gem}",
             extra_limitations=extra,
+            allow_span_only_repair=bool(repair_feedback),
         )
 
 
 class GroqAdapter:
     provider_id = "groq"
+    is_fixture = False
+    is_cloud = True
 
     def __init__(
         self,
         *,
         api_key_getter: Callable[[], str | None],
-        model: str = "llama-3.3-70b-versatile",
+        model: str = "openai/gpt-oss-120b",
+        enforce_free_only: bool = False,
+        free_tier_verified: bool = True,
         breakers: CircuitBreakerRegistry | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -333,8 +410,22 @@ class GroqAdapter:
                 "unallowlisted_model",
                 f"Groq model '{model}' is not in allowlist {sorted(GROQ_TEXT_ALLOWLIST)}.",
             )
+        if enforce_free_only:
+            if model in GROQ_RETIRED_FREE_MODELS:
+                raise ProviderPolicyError(
+                    "groq",
+                    "retired_free_tier_model",
+                    f"Groq retired '{model}' from Free/Developer tiers on 2026-08-16.",
+                )
+            if not free_tier_verified:
+                raise ProviderPolicyError(
+                    "groq",
+                    "unverified_free_tier",
+                    "GROQ_FREE_TIER_VERIFIED=true is required under free-only policy.",
+                )
         self._api_key_getter = api_key_getter
         self.model = model
+        self.model_family = infer_provider_model_family(model, provider_id="groq")
         self._breakers = breakers or CircuitBreakerRegistry()
         self._transport = transport
 
@@ -388,11 +479,18 @@ class GroqAdapter:
 
         self._breakers.record_success("groq")
         text_out, resolved = _extract_chat_completions_text(resp, "Groq")
-        return parse_structured_examiner_json(text_out, model_id=f"groq:{resolved or self.model}")
+        reported_model_id = f"groq:{resolved}" if resolved else f"groq:unverified-config:{self.model}"
+        return parse_structured_examiner_json(
+            text_out,
+            model_id=reported_model_id,
+            allow_span_only_repair=bool(repair_feedback),
+        )
 
 
 class OpenRouterAdapter:
     provider_id = "openrouter"
+    is_fixture = False
+    is_cloud = True
 
     def __init__(
         self,
@@ -416,9 +514,14 @@ class OpenRouterAdapter:
                     "unallowlisted_free_model",
                     f"OpenRouter free model '{candidate}' is not in verified Dec 2026 allowlist.",
                 )
+        families = {
+            infer_provider_model_family(candidate, provider_id="openrouter")
+            for candidate in (model, *fallback_models)
+        }
         self._api_key_getter = api_key_getter
         self.model = model
         self.fallback_models = fallback_models
+        self.model_family = next(iter(families)) if (len(families) == 1 and "unknown" not in families) else "unknown"
         self._breakers = breakers or CircuitBreakerRegistry()
         self._transport = transport
 
@@ -478,15 +581,27 @@ class OpenRouterAdapter:
 
         self._breakers.record_success("openrouter")
         text_out, resolved = _extract_chat_completions_text(resp, "OpenRouter")
-        return parse_structured_examiner_json(text_out, model_id=f"openrouter:{resolved or self.model}")
+        has_verified_upstream = bool(resolved and resolved.strip().lower() != "openrouter/free")
+        reported_model_id = (
+            f"openrouter:{resolved}" if has_verified_upstream else f"openrouter:unverified-config:{self.model}"
+        )
+        return parse_structured_examiner_json(
+            text_out,
+            model_id=reported_model_id,
+            allow_span_only_repair=bool(repair_feedback),
+        )
 
 
 class DisabledProviderAdapter:
     """Adapter for providers disabled by default policy (`claude`, `ollama_local`)."""
 
-    def __init__(self, provider_id: str, reason: str) -> None:
+    is_fixture = False
+    model_family = "unknown"
+
+    def __init__(self, provider_id: str, reason: str, *, reason_code: str = "disabled_by_policy") -> None:
         self.provider_id = provider_id
         self.reason = reason
+        self.reason_code = reason_code
 
     async def evaluate(
         self,
@@ -496,4 +611,4 @@ class DisabledProviderAdapter:
         examiner_role: str = "examiner_a",
         repair_feedback: str | None = None,
     ) -> RawExaminerEvaluation:
-        raise ProviderPolicyError(self.provider_id, "disabled_by_policy", self.reason)
+        raise ProviderPolicyError(self.provider_id, self.reason_code, self.reason)

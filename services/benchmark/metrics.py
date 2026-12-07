@@ -1,13 +1,15 @@
-"""Benchmark evaluation metrics with strict zero-human-label honesty (`not_measured`).
+"""Benchmark evaluation metrics with strict zero-human-label and fixture honesty (`not_measured`).
 
-Rules (`#20 B3`):
+Rules (`#20 B3`, `BE-012`, `BE-013`):
 - Primary metric: Exact Agreement on IELTS half-band scale.
 - Secondary metrics: Within 0.5, MAE, Signed Bias (`pred - human`), RMSE, QWK (over 17 half-band steps 1.0..9.0),
   `|error| >= 1.0` rate, Coverage/Abstention, `needs_human_review` rate, Wilson/SE 95% CI sample uncertainty,
   and stratification by `task`, `band` bucket, and `criterion` (NEVER deriving criterion labels from `overall`!).
-- Strict Honesty: `synthetic_input`, `self_report`, and `format_example` items are NEVER included in `labeled_human_count`
-  or accuracy metrics. When `labeled_human_count == 0`, accuracy status is `"not_measured"` and all accuracy metrics are `None`
-  (never `0.0` or `100%`).
+- Per-criterion paired metrics (`BE-013`): use every valid human+predicted pair for that criterion even when
+  `human_overall` is `None`, reporting `denominator_human_labeled` and `paired_count` accurately per block.
+- Strict Honesty (`BE-012`): `synthetic_input`, `self_report`, `format_example`, AND any fixture simulation
+  (`is_fixture=True` / `cache_mode="fixture_simulation"`) are NEVER counted toward `live_rerun_count` or production
+  model accuracy metrics (`accuracy_status="not_measured"`).
 """
 from __future__ import annotations
 
@@ -24,12 +26,13 @@ class BenchmarkItemRecord:
     task: str
     execution_status: str  # "scored" | "skipped" | "dry_run"
     skip_reason: str | None = None
-    cache_mode: str | None = None  # "cache_hit" | "live_rerun" | None
+    cache_mode: str | None = None  # "cache_hit" | "live_rerun" | "fixture_simulation" | None
     quality: str | None = None
     predicted_overall: float | None = None
     predicted_criteria: dict[str, float | None] = field(default_factory=dict)
     human_overall: float | None = None
     human_criteria: dict[str, float | None] = field(default_factory=dict)
+    is_fixture: bool = False
 
 
 def _band_to_step_index(band: float) -> int:
@@ -94,16 +97,22 @@ def compute_quadratic_weighted_kappa(pairs: list[tuple[float, float]]) -> float 
     return round(1.0 - (num / den), 4)
 
 
-def compute_paired_accuracy_block(pairs: list[tuple[float, float]]) -> dict[str, Any]:
+def compute_paired_accuracy_block(
+    pairs: list[tuple[float, float]],
+    *,
+    denominator_human_labeled: int | None = None,
+) -> dict[str, Any]:
     """Compute agreement and error metrics for `(predicted, human)` pairs.
 
     Returns `status="not_measured"` and `None` metrics whenever `len(pairs) == 0`.
     """
     n = len(pairs)
+    denom = denominator_human_labeled if denominator_human_labeled is not None else n
     if n == 0:
         return {
             "status": "not_measured",
             "paired_count": 0,
+            "denominator_human_labeled": denom,
             "exact_agreement": None,
             "exact_agreement_ci95": None,
             "within_0_5": None,
@@ -126,6 +135,7 @@ def compute_paired_accuracy_block(pairs: list[tuple[float, float]]) -> dict[str,
     return {
         "status": "measured",
         "paired_count": n,
+        "denominator_human_labeled": denom,
         "exact_agreement": round(exact_hits / n, 4),
         "exact_agreement_ci95": wilson_interval_95(exact_hits, n),
         "within_0_5": round(within_half_hits / n, 4),
@@ -147,11 +157,22 @@ def _band_stratum(human_band: float) -> str:
     return "high_7_0_to_9_0"
 
 
+def _is_fixture_record(record: BenchmarkItemRecord, *, examiner_is_fixture: bool) -> bool:
+    return bool(examiner_is_fixture or record.is_fixture or record.cache_mode == "fixture_simulation")
+
+
+def _has_any_human_label(record: BenchmarkItemRecord) -> bool:
+    return record.source_kind == "human_scored_sample" and (
+        record.human_overall is not None or any(v is not None for v in record.human_criteria.values())
+    )
+
+
 def summarize_benchmark_run(
     records: list[BenchmarkItemRecord],
     *,
     dataset_id: str,
     dry_run: bool,
+    examiner_is_fixture: bool = False,
 ) -> dict[str, Any]:
     total = len(records)
     scored_records = [r for r in records if r.execution_status == "scored"]
@@ -163,7 +184,16 @@ def summarize_benchmark_run(
         skip_reasons[key] = skip_reasons.get(key, 0) + 1
 
     cache_hits = sum(1 for r in scored_records if r.cache_mode == "cache_hit")
-    live_reruns = sum(1 for r in scored_records if r.cache_mode == "live_rerun")
+    fixture_simulations = sum(
+        1
+        for r in scored_records
+        if r.cache_mode == "fixture_simulation" or (r.is_fixture and r.cache_mode != "cache_hit")
+    )
+    live_reruns = sum(
+        1
+        for r in scored_records
+        if r.cache_mode == "live_rerun" and not _is_fixture_record(r, examiner_is_fixture=examiner_is_fixture)
+    )
 
     # Coverage / abstention / needs_human_review over attempted (`scored`) items
     if scored_records:
@@ -177,41 +207,63 @@ def summarize_benchmark_run(
         abstention_rate = None
         nhr_rate = None
 
-    # STRICT HONESTY: ONLY `source_kind == 'human_scored_sample'` with explicit human labels counts!
-    human_labeled_records = [
-        r
-        for r in records
-        if r.source_kind == "human_scored_sample" and r.human_overall is not None
-    ]
+    # STRICT HONESTY: ONLY `source_kind == 'human_scored_sample'` with explicit human labels counts,
+    # and fixture simulations NEVER produce measured model accuracy (`BE-012`).
+    human_labeled_records = [r for r in records if _has_any_human_label(r)]
     synthetic_or_non_human_count = sum(1 for r in records if r.source_kind != "human_scored_sample")
 
+    eligible_human_records = [
+        r for r in human_labeled_records if not _is_fixture_record(r, examiner_is_fixture=examiner_is_fixture)
+    ]
+
+    overall_denom = sum(1 for r in eligible_human_records if r.human_overall is not None)
     overall_pairs: list[tuple[float, float]] = [
         (r.predicted_overall, r.human_overall)
-        for r in human_labeled_records
+        for r in eligible_human_records
         if r.execution_status == "scored" and r.predicted_overall is not None and r.human_overall is not None
     ]
-    overall_metrics = compute_paired_accuracy_block(overall_pairs)
+    overall_metrics = compute_paired_accuracy_block(
+        overall_pairs,
+        denominator_human_labeled=overall_denom,
+    )
 
-    # Stratification: task, human band bucket, and explicit criterion labels (never derived from overall!)
+    # Stratification: task, human band bucket, and explicit criterion labels (independent of human_overall! BE-013)
     by_task: dict[str, list[tuple[float, float]]] = {}
+    by_task_denom: dict[str, int] = {}
     by_band_bucket: dict[str, list[tuple[float, float]]] = {}
+    by_band_denom: dict[str, int] = {}
     by_criterion: dict[str, list[tuple[float, float]]] = {}
+    by_criterion_denom: dict[str, int] = {}
 
-    for r in human_labeled_records:
-        if r.execution_status != "scored":
-            continue
-        if r.predicted_overall is not None and r.human_overall is not None:
-            by_task.setdefault(r.task, []).append((r.predicted_overall, r.human_overall))
-            by_band_bucket.setdefault(_band_stratum(r.human_overall), []).append(
-                (r.predicted_overall, r.human_overall)
-            )
+    for r in eligible_human_records:
+        if r.human_overall is not None:
+            by_task_denom[r.task] = by_task_denom.get(r.task, 0) + 1
+            bucket = _band_stratum(r.human_overall)
+            by_band_denom[bucket] = by_band_denom.get(bucket, 0) + 1
+            if r.execution_status == "scored" and r.predicted_overall is not None:
+                by_task.setdefault(r.task, []).append((r.predicted_overall, r.human_overall))
+                by_band_bucket.setdefault(bucket, []).append((r.predicted_overall, r.human_overall))
+
         for crit_code, h_val in r.human_criteria.items():
-            p_val = r.predicted_criteria.get(crit_code)
-            if h_val is not None and p_val is not None:
-                by_criterion.setdefault(crit_code, []).append((p_val, h_val))
+            if h_val is not None:
+                by_criterion_denom[crit_code] = by_criterion_denom.get(crit_code, 0) + 1
+                by_criterion.setdefault(crit_code, [])
+                if r.execution_status == "scored":
+                    p_val = r.predicted_criteria.get(crit_code)
+                    if p_val is not None:
+                        by_criterion[crit_code].append((p_val, h_val))
 
     labeled_human_count = len(human_labeled_records)
-    accuracy_status = "not_measured" if labeled_human_count == 0 or len(overall_pairs) == 0 else "measured"
+    has_measured_pairs = len(overall_pairs) > 0 or any(len(v) > 0 for v in by_criterion.values())
+    all_scored_are_fixture = examiner_is_fixture or (
+        len(scored_records) > 0
+        and all(_is_fixture_record(r, examiner_is_fixture=examiner_is_fixture) for r in scored_records)
+    )
+    accuracy_status = (
+        "not_measured"
+        if (all_scored_are_fixture or labeled_human_count == 0 or not has_measured_pairs)
+        else "measured"
+    )
 
     return {
         "dataset_id": dataset_id,
@@ -226,6 +278,7 @@ def summarize_benchmark_run(
             "skip_reasons": skip_reasons,
             "cache_hit_count": cache_hits,
             "live_rerun_count": live_reruns,
+            "fixture_simulation_count": fixture_simulations,
         },
         "operational": {
             "coverage_rate": coverage_rate,
@@ -234,9 +287,18 @@ def summarize_benchmark_run(
         },
         "overall_accuracy": overall_metrics,
         "stratified": {
-            "by_task": {k: compute_paired_accuracy_block(v) for k, v in sorted(by_task.items())},
-            "by_band_bucket": {k: compute_paired_accuracy_block(v) for k, v in sorted(by_band_bucket.items())},
-            "by_criterion": {k: compute_paired_accuracy_block(v) for k, v in sorted(by_criterion.items())},
+            "by_task": {
+                k: compute_paired_accuracy_block(v, denominator_human_labeled=by_task_denom.get(k, len(v)))
+                for k, v in sorted(by_task.items())
+            },
+            "by_band_bucket": {
+                k: compute_paired_accuracy_block(v, denominator_human_labeled=by_band_denom.get(k, len(v)))
+                for k, v in sorted(by_band_bucket.items())
+            },
+            "by_criterion": {
+                k: compute_paired_accuracy_block(v, denominator_human_labeled=by_criterion_denom.get(k, len(v)))
+                for k, v in sorted(by_criterion.items())
+            },
         },
     }
 
@@ -257,7 +319,7 @@ def render_benchmark_markdown(summary: dict[str, Any]) -> str:
         f"- **Total Items**: `{counts['total_items']}`",
         f"- **Labeled Human Count**: `{counts['labeled_human_count']}` (non-human/synthetic excluded from accuracy: `{counts['non_human_excluded_from_accuracy_count']}`)",
         f"- **Scored / Skipped**: `{counts['scored_count']}` / `{counts['skipped_count']}` (`{counts['skip_reasons']}`)",
-        f"- **Cache Hits vs Live Reruns**: `cache_hit={counts['cache_hit_count']}` | `live_rerun={counts['live_rerun_count']}`",
+        f"- **Cache Hits vs Live Reruns vs Fixture**: `cache_hit={counts['cache_hit_count']}` | `live_rerun={counts['live_rerun_count']}` | `fixture_simulation={counts.get('fixture_simulation_count', 0)}`",
         "",
         "## Operational Coverage",
         f"- Coverage Rate: `{_fmt(op['coverage_rate'])}`",

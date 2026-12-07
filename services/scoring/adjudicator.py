@@ -1,12 +1,13 @@
-"""Dual-examiner blind adjudication without mechanical averaging.
+"""Dual-examiner blind adjudication without mechanical averaging (`BE-003`).
 
-Rule (`#12`):
+Rule (`#12` & `BE-003`):
 - Compare independent blind evaluations `eval_a` and `eval_b`.
-- If `|overall_a - overall_b| >= 0.5` or any criterion `|band_a - band_b| >= 1.0` (or conflicting evidence):
-  - NEVER take a mechanical average of `eval_a` and `eval_b`.
-  - Invoke optional 3rd blind examiner (`tie_breaker_fn`) if configured; adopt consensus only if the 3rd examiner
-    aligns within `0.0` overall delta and `<= 0.5` max criterion delta with one of the initial examiners.
-  - Otherwise transition cleanly to `needs_human_review` (`consensus=None`).
+- Trigger adjudication whenever `|overall_a - overall_b| >= 0.5` OR ANY individual criterion
+  (`TR`, `CC`, `LR`, `GRA`) differs by `|band_a - band_b| >= 0.5` (even when rounded overall matches).
+- NEVER take a mechanical average of `eval_a` and `eval_b`.
+- Invoke optional 3rd blind examiner (`tie_breaker`) if configured; adopt consensus ONLY when the 3rd
+  examiner aligns within `< 0.5` on overall AND all 4 criteria with exactly one of the initial examiners.
+- Otherwise transition cleanly to `needs_human_review` (`selected=None`, `overall_estimate=None`).
 """
 from __future__ import annotations
 
@@ -16,10 +17,13 @@ from decimal import Decimal
 
 from services.providers.base import RawExaminerEvaluation
 from services.scoring.invariants import (
+    ScoringInvariantError,
     compute_task_overall_band,
     normalize_band_or_none,
 )
 from services.scoring.rubric import TASK2_CRITERIA_ORDER
+
+ADJUDICATION_DISAGREEMENT_THRESHOLD = Decimal("0.5")
 
 
 @dataclass(slots=True, frozen=True)
@@ -27,10 +31,18 @@ class AdjudicationResult:
     selected: RawExaminerEvaluation | None
     needs_human_review: bool
     reason_code: str | None = None
+    tie_breaker_eval: RawExaminerEvaluation | None = None
+    consensus_candidates: tuple[RawExaminerEvaluation, ...] = ()
 
 
 def _extract_bands(ev: RawExaminerEvaluation) -> dict[str, Decimal | None]:
-    by_code = {c.code: normalize_band_or_none(c.band) for c in ev.criteria}
+    if len(ev.criteria) != len(TASK2_CRITERIA_ORDER):
+        raise ScoringInvariantError("Examiner evaluation criteria count does not match Task 2 rubric.")
+    by_code: dict[str, Decimal | None] = {}
+    for crit in ev.criteria:
+        if crit.code in by_code or crit.code not in TASK2_CRITERIA_ORDER:
+            raise ScoringInvariantError(f"Unexpected or duplicate Task 2 criterion code: {crit.code!r}")
+        by_code[crit.code] = normalize_band_or_none(crit.band)
     return {code: by_code.get(code) for code in TASK2_CRITERIA_ORDER}
 
 
@@ -66,22 +78,53 @@ async def adjudicate_blind_evaluations(
         )
 
     overall_delta, max_crit_delta = pair
-    # Agreement within half-band tolerance and identical rounded task overall
-    if overall_delta < Decimal("0.5") and max_crit_delta <= Decimal("0.5"):
-        return AdjudicationResult(selected=eval_a, needs_human_review=False)
+    # Exact agreement required (< 0.5 delta on overall AND every individual criterion)
+    if (
+        overall_delta < ADJUDICATION_DISAGREEMENT_THRESHOLD
+        and max_crit_delta < ADJUDICATION_DISAGREEMENT_THRESHOLD
+    ):
+        return AdjudicationResult(
+            selected=eval_a,
+            needs_human_review=False,
+            consensus_candidates=(eval_a, eval_b),
+        )
 
-    # Disagreement detected: NEVER mechanically average A and B!
+    # Disagreement (>= 0.5 on overall or any criterion): NEVER mechanically average A and B!
     if tie_breaker is not None:
         eval_c = await tie_breaker()
         bands_c = _extract_bands(eval_c)
         ca = _deltas(bands_c, bands_a)
         cb = _deltas(bands_c, bands_b)
-        c_matches_a = ca is not None and ca[0] == Decimal("0.0") and ca[1] <= Decimal("0.5")
-        c_matches_b = cb is not None and cb[0] == Decimal("0.0") and cb[1] <= Decimal("0.5")
+        c_matches_a = (
+            ca is not None
+            and ca[0] < ADJUDICATION_DISAGREEMENT_THRESHOLD
+            and ca[1] < ADJUDICATION_DISAGREEMENT_THRESHOLD
+        )
+        c_matches_b = (
+            cb is not None
+            and cb[0] < ADJUDICATION_DISAGREEMENT_THRESHOLD
+            and cb[1] < ADJUDICATION_DISAGREEMENT_THRESHOLD
+        )
         if c_matches_a and not c_matches_b:
-            return AdjudicationResult(selected=eval_c, needs_human_review=False)
+            return AdjudicationResult(
+                selected=eval_c,
+                needs_human_review=False,
+                tie_breaker_eval=eval_c,
+                consensus_candidates=(eval_c, eval_a),
+            )
         if c_matches_b and not c_matches_a:
-            return AdjudicationResult(selected=eval_c, needs_human_review=False)
+            return AdjudicationResult(
+                selected=eval_c,
+                needs_human_review=False,
+                tie_breaker_eval=eval_c,
+                consensus_candidates=(eval_c, eval_b),
+            )
+        return AdjudicationResult(
+            selected=None,
+            needs_human_review=True,
+            reason_code="examiner_disagreement_needs_human_review",
+            tie_breaker_eval=eval_c,
+        )
 
     return AdjudicationResult(
         selected=None,

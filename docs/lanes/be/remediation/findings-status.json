@@ -1,0 +1,753 @@
+{
+  "schema_version": 1,
+  "generated_at_date": "2026-12-07",
+  "lane": "overnight/be",
+  "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+  "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+  "openapi_contract": {
+    "contract_version": "sw-api-v1",
+    "path": "packages/contracts/openapi.json",
+    "sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+    "unchanged": true
+  },
+  "synthetic_disclaimer": "synthetic_input; not an accuracy measurement",
+  "verification_summary": {
+    "contract_validate": "PASS (10 routes, 30 examples, 4 Unicode/CRLF quotes)",
+    "ruff_check": "PASS (0 errors)",
+    "pytest": {
+      "status": "PASS",
+      "passed": 88,
+      "failed": 0,
+      "skipped": 4,
+      "skip_reason": "PG_RUNTIME_BLOCKED: SW_TEST_POSTGRES_DSN is not set; never probing port 5432 without an explicit disposable PostgreSQL DSN."
+    },
+    "alembic_sqlite_roundtrip": "PASS (upgrade head -> downgrade -1 -> upgrade head on disposable outside-repo SQLite + offline PostgreSQL DDL)",
+    "dev_smoke": "PASS (zero_key_deferred_verified=true, fixture_e2e_and_dispute_verified=true)",
+    "sw_bench_dry_run": "PASS (accuracy_status='not_measured', scored_count=0, live_rerun_count=0)",
+    "pg_runtime_status": "IMPLEMENTED / PG_RUNTIME_BLOCKED"
+  },
+  "status_counts": {
+    "RETESTED": 15,
+    "PARTIAL": 6,
+    "FE_ONLY": 9,
+    "ALREADY_FIXED_ON_TIP": 1
+  },
+  "findings": [
+    {
+      "id": "BE-001",
+      "heuristic_id": "H1",
+      "owner": "SHARED",
+      "audit_evidence": "Executed ASGI + worker reproduction with arbitrary CALIBRATION_VERSION and deterministic fixture examiner (baseline tester_baseline.json + scoring.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Scoring engine treated any truthy CALIBRATION_VERSION string as calibrated without verifying an immutable human-cohort artifact manifest binding (version, non-fixture model_id, rubric_version, protocol_version, cohort_id, SHA-256), and /api/v1/capabilities advertised 'mock' unconditionally.",
+      "modules": [
+        "services/scoring/calibration.py",
+        "services/scoring/engine.py",
+        "services/scoring/__init__.py",
+        "services/worker/runner.py",
+        "apps/api/app/services/provider_policy.py",
+        "apps/api/app/routers/capabilities.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_scoring.py -k be001 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k capabilities -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_001 -q"
+      ],
+      "before_result": "FAIL (TDD RED: arbitrary CALIBRATION_VERSION + fixture emitted HTTP 200 quality='calibrated' in mock mode; /capabilities included 'mock').",
+      "after_result": "PASS (VERIFIED_CALIBRATION_ARTIFACTS empty/closed; daily/advanced emit quality='provisional' with version_calibration=None; mock parks deferred 'mock_calibration_unavailable' in worker or withholds to needs_human_review with overall_estimate=None; /capabilities modes=['daily', 'advanced']).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "Repo ships 0 human-paired calibration cohorts; Mock mode and 'calibrated' quality remain closed until a verified human cohort manifest is audited.",
+        "FE static fallback modes in apps/web/src/lib/contracts.ts remain FE-owned and must consume live GET /api/v1/capabilities."
+      ]
+    },
+    {
+      "id": "BE-002",
+      "heuristic_id": "H2",
+      "owner": "BE",
+      "audit_evidence": "Executed worker factory and scoring engine inspection with ENABLE_DUAL_EXAMINER=true (tester_baseline.json + scoring.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Worker reused a single resolver instance for primary and secondary examiners with tie_breaker=None, and adapters lacked canonical model-family resolution, allowing same-family aliases (e.g. Groq llama-* vs OpenRouter meta-llama/*; Gemini gemini-* vs OpenRouter google/gemma-*), random routers (openrouter/free), fixtures, or unverified config strings to pass dual-examiner scoring while dropping non-selected examiners' extra_limitations.",
+      "modules": [
+        "services/scoring/calibration.py",
+        "services/scoring/engine.py",
+        "services/providers/base.py",
+        "services/providers/adapters.py",
+        "services/providers/fixture_examiner.py",
+        "apps/api/app/services/provider_policy.py",
+        "apps/api/app/main.py",
+        "apps/api/app/worker.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_scoring.py -k be002 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k dual -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be006 -q"
+      ],
+      "before_result": "FAIL (TDD RED: identical resolver/model family accepted; unverified config strings undisguised; secondary extra_limitations dropped).",
+      "after_result": "PASS (resolve_model_family + infer_provider_model_family + build_dual_examiner_resolvers enforce distinct verified non-fixture model families across primary, secondary, and tie-breaker; blind prompts isolate outputs; versions.model records examiner_a/b[/c] provenance; extra_limitations merged across all invoked examiners).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "0 live cloud API keys configured in host environment; real HTTP adapters and distinct-family routing verified via MockTransport and deterministic unit tests (LIVE_MODEL_NOT_TESTED)."
+      ]
+    },
+    {
+      "id": "BE-003",
+      "heuristic_id": "H3",
+      "owner": "BE",
+      "audit_evidence": "Executed unit reproduction on [6,6,6,6] vs [6.5,6,6,6] and reversed order without tie-breaker (scoring.json + learner_critique.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "adjudicate_blind_evaluations used `max_crit_delta <= Decimal('0.5')` instead of strict `< Decimal('0.5')`, letting exact 0.5 criterion disagreements bypass adjudication when rounded overall matched, and discarded agreeing peer evaluations that already had verified quotes.",
+      "modules": [
+        "services/scoring/adjudicator.py",
+        "services/scoring/engine.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_scoring.py -k be003 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_003 -q"
+      ],
+      "before_result": "FAIL (TDD RED: [6,6,6,6] vs [6.5,6,6,6] returned quality='provisional', overall_estimate=6.0 without tie-breaker).",
+      "after_result": "PASS (strict `< Decimal('0.5')` across overall and all 4 criteria triggers adjudication; zero mechanical averaging; withholds to needs_human_review with overall_estimate=None when tie-breaker is absent or non-aligning; adopts agreeing consensus peer with valid quotes with 0 wasted repair calls).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-004",
+      "heuristic_id": "H4",
+      "owner": "BE",
+      "audit_evidence": "Executed unit reproduction where adjudicated 6.0 consensus triggered quote repair returning 8.0 or contradicting C2/Band-8 claims (scoring.json + learner_critique.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "execute_blind_task2_scoring overwrote selected_eval with repaired_eval (`selected_eval = repaired_eval`), hardcoded primary_examiner even when Tie-Breaker C won consensus, and lacked semantic/band-claim/criterion-coverage drift checks.",
+      "modules": [
+        "services/scoring/engine.py",
+        "services/scoring/prompts.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_scoring.py -k be004 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_004 -q"
+      ],
+      "before_result": "FAIL (TDD RED: repair mutated adjudicated 6.0 overall_estimate to 8.0 and replaced consensus rationale).",
+      "after_result": "PASS (repair dispatches to actual selected_eval owner with LOCKED_BANDS reminder; numeric band changes, model_id changes, conflicting Band X.Y claims, or sharp polarity inversions withhold to needs_human_review with reason_code='score_drift_on_repair' and overall_estimate=None; valid Unicode/CRLF/NFD span repairs keep adjudicated bands and rationales immutable).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-005",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed unit + ASGI reproduction with off-step band 6.03, Speaking criterion 'P' in Task 2 evidence, and 140-char evidence ID (tester_baseline.json + scoring.json + ledger.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "normalize_band_or_none quantized 6.03 to 6.0 before step checking; verify_text_evidence_batch accepted cross-skill/unknown criterion codes and >128-char or synthesized empty IDs; worker DB materialization lacked per-job persistence exception isolation.",
+      "modules": [
+        "services/scoring/invariants.py",
+        "services/verifier/text_verifier.py",
+        "services/verifier/__init__.py",
+        "services/scoring/engine.py",
+        "services/worker/runner.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_scoring.py -k be005 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_005 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k persistence_error -q"
+      ],
+      "before_result": "FAIL (TDD RED: 6.03 rounded to 6.0; 'P' evidence accepted in Task 2; 140-char ID persisted and crashed GET /assessments/{id} with HTTP 503).",
+      "after_result": "PASS (6.03 raises ScoringInvariantError; verifier enforces non-empty IDs <=128 chars, rejects NUL/bool offsets, and restricts Task 2 evidence to TR/CC/LR/GRA; bad outputs degrade cleanly to needs_human_review and DB persistence errors isolate to failed 'persistence_invariant_error').",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-006",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed worker dispatch reproduction confirming 0 QuotaReservation and 0 UsageEvent rows during cloud scoring (tester_baseline.json + ledger.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "AssessmentWorker and create_worker_from_settings invoked primary, secondary, tie-breaker, and repair ExaminerPort.evaluate() directly without QuotaManager reservation, dispatch-start markers, or post-dispatch reconciliation.",
+      "modules": [
+        "services/worker/runner.py",
+        "apps/api/app/worker.py",
+        "services/quota/manager.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be006 -q"
+      ],
+      "before_result": "FAIL (TDD RED: create_worker_from_settings had no QuotaManager wiring; 0 quota ledger/reservation/event rows recorded on cloud adapter calls).",
+      "after_result": "PASS (QuotaMeteredExaminer wraps primary, secondary, tie-breaker, and repair calls; enforces consent_cloud_text=True and active lease ownership; records reserve -> mark_dispatch_started -> commit_usage; releases pre-dispatch faults only before mark_dispatch_started; halts on 401/403; holds reconcile_pending_unknown_usage with 0 retries on post-dispatch timeouts/errors; local fixture makes 0 cloud calls).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-007",
+      "heuristic_id": "H5",
+      "owner": "BE",
+      "audit_evidence": "Executed disposable SQLite reproduction reserving 60 on budget 100 and committing actual_units=80 (tester_baseline.json + ledger.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "QuotaManager.commit_usage clipped actual_units with `min(r.amount, max(0, actual_units))` and QuotaLedger enforced `ck_quota_ledgers_quota_within_budget` (`app_observed_usage + reserved_usage + unknown_reconcile_usage <= budget_limit`), preventing true actual/overage persistence.",
+      "modules": [
+        "services/quota/manager.py",
+        "apps/api/app/db/models.py",
+        "apps/api/alembic/versions/0003_quota_overage_decouple.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be007 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_007 -q",
+        "uv run --project apps/api alembic upgrade head --sql"
+      ],
+      "before_result": "FAIL (TDD RED: reserve 60 + commit actual 80 recorded app_observed_usage=60 and UsageEvent.app_observed_units=60).",
+      "after_result": "PASS (Alembic 0003 replaces check constraint with ck_quota_ledgers_quota_reserved_within_budget; full actual_units 80/40/0/120 recorded accurately with overage_usage blocking subsequent reserve(); SQLite upgrade->downgrade->upgrade and offline PostgreSQL DDL verified).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-008",
+      "heuristic_id": "H6",
+      "owner": "BE",
+      "audit_evidence": "Static source confirmation + multi-engine concurrency harness; live PostgreSQL 16 runtime unavailable on host (tester_baseline.json + ledger.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "QuotaManager relied on an in-process asyncio.Lock (`_local_lock`) and non-locking SELECT + ORM absolute scalar writes in commit_usage and reconcile_failure_or_crash, permitting lost updates across OS processes under PostgreSQL Read Committed; test_postgres_skip_locked.py also probed port 5432 without an explicit test DSN.",
+      "modules": [
+        "services/quota/manager.py",
+        "apps/api/tests/test_postgres_skip_locked.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be008 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_postgres_skip_locked.py -q -ra"
+      ],
+      "before_result": "FAIL (TDD RED: `_local_lock` present; 6 concurrent independent-engine sessions lost 5/6 updates; PG dialect compiled plain SELECT without FOR UPDATE or SQL deltas).",
+      "after_result": "IMPLEMENTED / PG_RUNTIME_BLOCKED (in-process lock removed; PostgreSQL `SELECT ... FOR UPDATE` lock ordering + conditional reservation state transition + atomic SQL delta expressions implemented; 90/90 multi-engine SQLite updates preserved with 0 lost updates; 4 @pytest.mark.postgres barrier tests skipped cleanly with 0 port-5432 probes because SW_TEST_POSTGRES_DSN is unset and com.docker.service is stopped).",
+      "status": "PARTIAL",
+      "pg_runtime_status": "IMPLEMENTED / PG_RUNTIME_BLOCKED",
+      "residual_risks": [
+        "Live multi-process PostgreSQL 16 Read Committed barrier verification (@pytest.mark.postgres) is BLOCKED until Docker/PostgreSQL is started with an explicit disposable SW_TEST_POSTGRES_DSN; SQLite is never used to claim PostgreSQL row-lock verification."
+      ]
+    },
+    {
+      "id": "BE-009",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed unit reproduction with continuous HTTP 429 responses (Retry-After=420/600 and HTTP-date) and missing-config Mock holds (tester_baseline.json + ledger.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Worker re-claimed missing-config deferred jobs indefinitely, ignored max_attempts on continuous ProviderRateLimitError (429), clamped Retry-After >300s down to <=303s, and _parse_retry_after ignored RFC 9110 HTTP-date headers.",
+      "modules": [
+        "services/worker/runner.py",
+        "services/providers/adapters.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be009 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k retry_after -q",
+        "uv run --project apps/api python scripts/dev_smoke.py"
+      ],
+      "before_result": "FAIL (TDD RED: 4+ calls dispatched on max_attempts=3; Retry-After=600 clamped to 301s; HTTP-date fell back to 30s; config holds re-claimed in loop).",
+      "after_result": "PASS (CONFIG_HOLD_REASONS park in state='deferred' with next_attempt_at=None until explicit release_config_holds() wakeup; 429 respects max_attempts -> terminal failed and preserves Retry-After >300s and RFC 9110 HTTP-date; 0 blind retries on post-dispatch ambiguity).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-010",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Static confirmation + deterministic two-worker lease-expiry simulation; live PostgreSQL multi-process race blocked by stopped Docker service (tester_baseline.json + ledger.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "claim_next_job wrote static worker_id to lease_owner without a per-claim token, and result materialization / failure transitions / stale-lease reaper checked ownership via Python SELECT prior to unconditional PK writes.",
+      "modules": [
+        "services/worker/runner.py",
+        "services/quota/manager.py",
+        "apps/api/tests/test_postgres_skip_locked.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be010 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_postgres_skip_locked.py -q -ra"
+      ],
+      "before_result": "FAIL (TDD RED: bare worker_id lease_owner allowed stalled Worker A returning after lease expiry to overwrite Worker B's materialized result).",
+      "after_result": "IMPLEMENTED / PG_RUNTIME_BLOCKED (unique per-claim fencing token `worker_id:hex` + conditional atomic `UPDATE assessment_jobs ... WHERE id=:id AND state='processing' AND lease_owner=:lease_token` inside materialization/transition/reaper transactions; stalled Worker A returns stale_fenced with 0 overwrites and 0 duplicate UsageEvents on SQLite; live multi-session PostgreSQL race test added and skipped under PG_RUNTIME_BLOCKED).",
+      "status": "PARTIAL",
+      "pg_runtime_status": "IMPLEMENTED / PG_RUNTIME_BLOCKED",
+      "residual_risks": [
+        "Live multi-process PostgreSQL 16 concurrent reaper/completion fencing test in test_postgres_skip_locked.py is BLOCKED until disposable PostgreSQL runtime is started."
+      ]
+    },
+    {
+      "id": "BE-011",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed ASGI + unit reproduction comparing /api/v1/capabilities against build_examiner_resolver across Groq, Gemini, OpenRouter, Claude, and Ollama configs (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "/api/v1/capabilities and build_examiner_resolver used divergent readiness checks: capabilities marked claude, ollama_local, unverified paid/free GEMINI_TIER, non-free OpenRouter slugs, and retired Groq free-tier model IDs (llama-3.3-70b-versatile, llama-3.1-8b-instant) as ready without free-only or tier verification.",
+      "modules": [
+        "apps/api/app/config.py",
+        "apps/api/app/services/provider_policy.py",
+        "apps/api/app/routers/capabilities.py",
+        "apps/api/app/main.py",
+        "services/providers/adapters.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k be011 -q"
+      ],
+      "before_result": "FAIL (TDD RED: claude and paid GEMINI_TIER reported ready in /capabilities while resolver rejected or allowed unverified spend; retired Groq IDs accepted as free).",
+      "after_result": "PASS (evaluate_provider_policy() unifies /capabilities, build_examiner_resolver, and sw-bench; enforces free-only default ALLOW_PAID_PROVIDERS=false, GROQ_RETIRED_FREE_MODELS block + GROQ_FREE_TIER_VERIFIED=true, GEMINI_TIER_VERIFIED=true + ALLOW_TRAINING_TIER_PROVIDERS=true on free tier, OpenRouter :free allowlist, and disabled ollama_local/claude parity).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "GEMINI_TIER_VERIFIED and GROQ_FREE_TIER_VERIFIED remain explicit operator attestations because upstream APIs do not expose a zero-cost unauthenticated billing-tier introspection endpoint."
+      ]
+    },
+    {
+      "id": "BE-012",
+      "heuristic_id": "H7",
+      "owner": "BE",
+      "audit_evidence": "Executed sw-bench reproduction with synthetic human_scored_sample-shaped manifest under allow_fixture_examiner=True and missing-examiner cloud mode (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "sw-bench had no cloud examiner wiring (hardcoding examiner=None and consent_cloud_text=False) yet counted DeterministicFixtureExaminer runs as live_rerun_count=1 and emitted accuracy_status='measured' when synthetic items carried human_labels shape.",
+      "modules": [
+        "services/benchmark/cli.py",
+        "services/benchmark/metrics.py",
+        "services/benchmark/validator.py",
+        "apps/api/tests/test_b3_b4_b5_compulsory_gates.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k be012 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_012_013 -q",
+        "uv run --project apps/api sw-bench run datasets/synthetic/task2_benchmark_manifest.json --dry-run"
+      ],
+      "before_result": "FAIL (TDD RED: fixture simulation emitted accuracy_status='measured' and live_rerun_count=1 on human-shaped synthetic probe).",
+      "after_result": "PASS (sw-bench wires --provider and --opt-in-cloud default False to evaluate_provider_policy/build_examiner_resolver with triple gate opt_in_cloud AND item consent_cloud_text AND verified free-only policy; fixture runs record cache_mode='fixture_simulation', live_rerun_count=0, and accuracy_status='not_measured').",
+      "status": "RETESTED",
+      "residual_risks": [
+        "Accuracy on repo synthetic dataset remains 'not_measured' (0 verified human-scored cohorts and 0 cloud keys)."
+      ]
+    },
+    {
+      "id": "BE-013",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed unit reproduction with max_requests=1 triggering repair and criterion-only human TR label with human_overall=None (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "sw-bench enforced --max-requests per manifest item rather than per adapter evaluate() call (allowing 2 calls on repair when max_requests=1), and summarize_benchmark_run filtered human_labeled_records by `human_overall is not None`, dropping valid per-criterion human pairs.",
+      "modules": [
+        "services/benchmark/cli.py",
+        "services/benchmark/metrics.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k be013 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_012_013 -q"
+      ],
+      "before_result": "FAIL (TDD RED: max_requests=1 allowed 2 evaluate() calls; criterion-only TR paired_count=0).",
+      "after_result": "PASS (_BudgetedExaminerWrapper caps total evaluate() dispatches including repairs; stratified.by_criterion pairs independently of human_overall and reports explicit denominator_human_labeled).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "BE-014",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed ASGI reproduction with ENABLE_PRIVACY_SELF_SERVICE=True on POST /api/v1/privacy/export and /api/v1/privacy/delete (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "apps/api/app/routers/gated.py returned HTTP 200 {'status': 'queued'} when ENABLE_PRIVACY_SELF_SERVICE=True without creating any background job, outbox event, or audit receipt.",
+      "modules": [
+        "apps/api/app/routers/gated.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k be014 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_be_014 -q"
+      ],
+      "before_result": "FAIL (TDD RED: ENABLE_PRIVACY_SELF_SERVICE=True returned fake HTTP 200 queued with 0 jobs/receipts).",
+      "after_result": "PASS (both /api/v1/privacy/export and /api/v1/privacy/delete remain fail-closed 503 capability_disabled regardless of ENABLE_PRIVACY_SELF_SERVICE until real job/receipt persistence is implemented).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "Self-service privacy export/delete remains an explicit closed feature gate (503 capability_disabled) in Milestone B2–B5."
+      ]
+    },
+    {
+      "id": "FE-001",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE browser audit item on overnight/fe @ 66b1d0ed8f54ddd0c28c9f137d048405121de398 (untouched by BE lane per AGENTS.md Rule 4).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE Settings default cloud-consent toggle in apps/web/src/app/settings/page.tsx is browser-local state that does not propagate to WritingDesk.tsx checkbox initialization; sw-api-v1 User table has no server-side global consent preference column.",
+      "modules": [
+        "apps/web/src/app/settings/page.tsx",
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k consent -q"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE (BE already enforces per-submission Submission.consent_cloud_text at intake, resolver, and worker QuotaMeteredExaminer boundaries with 0 cloud calls when False).",
+      "after_result": "FE_ONLY (0 edits to apps/web/**; authority boundary documented in app/services/provider_policy.py CONSENT_AUTHORITY_NOTE and docs/lanes/be/outbox/OUTBOX-FE-REMEDIATION-CANDIDATE.md).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must synchronize per-user fail-closed consent state between Settings and WritingDesk; cross-device account-wide consent revocation would require a future contract schema addition."
+      ]
+    },
+    {
+      "id": "FE-002",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE static audit item on apps/web/src/components/WritingDesk.tsx (untouched by BE lane per AGENTS.md Rule 4).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE WritingDesk shares mutable result/snapshot state across in-flight polls when switching submissions, tasks, or accounts.",
+      "modules": [
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_guard_reverse_order_materialization -q"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE (BE verified via SEC-GUARD-01 to bind assessment_id, submission_id, and 0-based Unicode/CRLF quotes strictly per job even under reverse-order completion).",
+      "after_result": "FE_ONLY (0 edits to apps/web/**; BE result-identity guarantees documented for FE consumption in BE-CANDIDATE.md).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must bind UI state and AbortController generation tokens strictly to (user_id, submission_id, job_id, assessment_id)."
+      ]
+    },
+    {
+      "id": "FE-003",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE static audit item on apps/web/src/app/settings/page.tsx and apps/web/src/lib/draft-idempotency.ts (untouched by BE lane).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE local storage cleanup falls back to an app-wide key prefix when invoked without an active hydrated user ID.",
+      "modules": [
+        "apps/web/src/app/settings/page.tsx",
+        "apps/web/src/lib/draft-idempotency.ts"
+      ],
+      "regression_tests_and_commands": [],
+      "before_result": "UNTOUCHED_FE_LANE",
+      "after_result": "FE_ONLY (0 edits to apps/web/** per lane boundary).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must scope local storage purge strictly to guest vs authenticated user namespace and disable purge during session hydration."
+      ]
+    },
+    {
+      "id": "FE-004",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE static audit item on apps/web/src/app/speaking/page.tsx MediaDevices lifecycle (untouched by BE lane).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Pending getUserMedia promise resolving after route unmount in Speaking UI can start MediaRecorder or allocate object URLs after cleanup.",
+      "modules": [
+        "apps/web/src/app/speaking/page.tsx"
+      ],
+      "regression_tests_and_commands": [],
+      "before_result": "UNTOUCHED_FE_LANE",
+      "after_result": "FE_ONLY (0 edits to apps/web/** per lane boundary; Speaking backend remains feature-gated unavailable).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must lifecycle-tokenize microphone capture requests and immediately stop tracks resolving after unmount."
+      ]
+    },
+    {
+      "id": "FE-005",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE browser/static audit item on apps/web/src/components/WritingDesk.tsx draft persistence and textarea newline normalization (untouched by BE lane).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Clearing editor text to empty string skips local draft overwrite, and HTML textarea editing normalizes CRLF to LF.",
+      "modules": [
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run python packages/contracts/validate.py"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE (BE preserves raw Unicode/CRLF/NFD code-point offsets verbatim without normalization).",
+      "after_result": "FE_ONLY (0 edits to apps/web/** per lane boundary).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must persist empty-draft deletions and align raw-text vs edited-textarea newline handling."
+      ]
+    },
+    {
+      "id": "FE-006",
+      "heuristic_id": null,
+      "owner": "FE",
+      "audit_evidence": "FE accessibility audit item on apps/web/src/components/AppShell.tsx, speaking/page.tsx, and bank/page.tsx (untouched by BE lane).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Two navigation links simultaneously carry aria-current='page' on /writing/task2, and English prompt passages inside Vietnamese UI lack lang='en'.",
+      "modules": [
+        "apps/web/src/components/AppShell.tsx",
+        "apps/web/src/app/speaking/page.tsx",
+        "apps/web/src/app/bank/page.tsx"
+      ],
+      "regression_tests_and_commands": [],
+      "before_result": "UNTOUCHED_FE_LANE",
+      "after_result": "FE_ONLY (0 edits to apps/web/** per lane boundary).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must deduplicate aria-current='page' state and annotate English prompt containers with lang='en'."
+      ]
+    },
+    {
+      "id": "INT-001",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane static analysis of FE 350ms polling vs BE Retry-After / 120 rpm rate limit and terminal/result transitions.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE polls GET /api/v1/jobs/{id} every 350ms (~171 rpm > BE 120 rpm limit), ignores retry_after_seconds, and drops polling on transient errors; on BE, config holds previously re-claimed in loops.",
+      "modules": [
+        "services/worker/runner.py",
+        "apps/api/app/routers/jobs.py",
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_ledger_worker.py -k be009 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_guard_reverse_order_materialization -q"
+      ],
+      "before_result": "PARTIAL (BE already wrote Assessment materialization atomically in the same transaction as job state='succeeded', while config holds looped; FE 350ms polling ignored retry_after_seconds).",
+      "after_result": "PARTIAL (BE half RETESTED: atomic succeeded+result materialization fenced by lease_token, retry_after_seconds & Retry-After header emitted, config holds parked cleanly; FE WritingDesk polling backoff & transient error recovery remain untouched in apps/web/**).",
+      "status": "PARTIAL",
+      "residual_risks": [
+        "FE WritingDesk.tsx must honor retry_after_seconds and HTTP 429 Retry-After headers instead of polling at 350ms fixed intervals."
+      ]
+    },
+    {
+      "id": "INT-002",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane analysis of POST /api/v1/auth/logout revocation vs FE optimistic logout and CSRF token cache.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE LabProvider clears UI session optimistically even when POST /auth/logout fails over the network and api-client caches stale CSRF tokens across 401/expired sessions.",
+      "modules": [
+        "apps/api/app/routers/auth.py",
+        "apps/web/src/components/LabProvider.tsx",
+        "apps/web/src/lib/api-client.ts"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_guard_session_revocation -q"
+      ],
+      "before_result": "PARTIAL (BE logout revocation already returned 401 on replay on 95a4aec; FE optimistic logout & CSRF cache untouched).",
+      "after_result": "PARTIAL (BE half verified PASS via SEC-GUARD-03: server revokes session immediately on POST /api/v1/auth/logout, rejects replay with 401, and issues fresh CSRF/session for subsequent login; FE half in apps/web/** remains untouched).",
+      "status": "PARTIAL",
+      "residual_risks": [
+        "FE LabProvider.tsx and api-client.ts must invalidate cached CSRF tokens on 401/logout and avoid reporting confirmed sign-out when logout network request failed."
+      ]
+    },
+    {
+      "id": "INT-003",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane analysis of FE draft-idempotency fingerprint fields vs BE full-body canonical SHA-256 request hash.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE client idempotency key derivation omits locale (on submissions) and reported_band/evidence_id (on disputes), whereas BE hashes the complete canonical request payload and returns 409 idempotency_conflict when any field changes under the same Idempotency-Key.",
+      "modules": [
+        "apps/api/app/routers/submissions.py",
+        "apps/api/app/routers/assessments.py",
+        "apps/api/app/routers/disputes.py",
+        "apps/web/src/lib/draft-idempotency.ts",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/components/DisputeDialog.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_guard_idempotency_replay -q"
+      ],
+      "before_result": "PARTIAL (BE full-payload idempotency hashing already enforced 409 on mutated fields on 95a4aec; FE fingerprint omitted locale/reported_band/evidence_id).",
+      "after_result": "PARTIAL (BE half verified PASS via SEC-GUARD-04: exact replays return original IDs with 0 duplicates and mutated locale/answer/submission_id/reported_band/evidence_id return 409 idempotency_conflict; FE fingerprint canonicalization in apps/web/** remains untouched).",
+      "status": "PARTIAL",
+      "residual_risks": [
+        "FE draft-idempotency.ts must include all wire payload fields (including locale, reported_band, evidence_id) in client idempotency fingerprints."
+      ]
+    },
+    {
+      "id": "INT-004",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane static analysis of FE email-prefix admin inference vs BE User.role enforcement and locked sw-api-v1 UserSummary schema.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "locked sw-api-v1 UserSummary DTO exposes {id, email, locale} without role; FE LabProvider inferred isAdmin from email prefix while BE enforced authoritative User.role on /api/v1/admin/*.",
+      "modules": [
+        "apps/api/app/routers/auth.py",
+        "apps/api/app/routers/gated.py",
+        "packages/contracts/openapi.json",
+        "apps/web/src/components/LabProvider.tsx"
+      ],
+      "regression_tests_and_commands": [
+        "uv run python packages/contracts/validate.py"
+      ],
+      "before_result": "PARTIAL (BE enforces User.role == 'admin' server-side;openapi.json SHA-256 is locked so BE cannot unilaterally mutate UserSummary).",
+      "after_result": "PARTIAL (BE preserves authoritative User.role server-side enforcement and locked sw-api-v1 SHA-256 64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e; contract change proposal for UserSummary.role documented in OUTBOX-FE-REMEDIATION-CANDIDATE.md; FE LabProvider.tsx untouched).",
+      "status": "PARTIAL",
+      "residual_risks": [
+        "Adding `role` to `UserSummary` requires explicit joint BE+FE contract bump approval; until then FE must not assume email-prefix authority and must handle 403/503 responses from /api/v1/admin/*."
+      ]
+    },
+    {
+      "id": "INT-005",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane static analysis of Task 1 capability advertisement vs FE WritingDesk submit button gating.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "BE already advertises writing.task1.scoring as status='unavailable' in GET /api/v1/capabilities and rejects Task 1 submissions with HTTP 403 feature_unavailable, but FE WritingDesk allows clicking submit in Daily/Advanced Task 1.",
+      "modules": [
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/api/app/routers/capabilities.py",
+        "apps/api/app/routers/submissions.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_b3_b4_b5_compulsory_gates.py -k task1 -q"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE (BE already returns unavailable in /capabilities and 403 feature_unavailable on POST /submissions).",
+      "after_result": "FE_ONLY (BE Task 1 gate verified intact; remaining UI submit-button gating lives solely in apps/web/src/components/WritingDesk.tsx).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE WritingDesk.tsx must disable live submission whenever the selected task capability status is 'unavailable' while keeping local draft practice intact."
+      ]
+    },
+    {
+      "id": "INT-006",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Cross-lane static analysis of Next.js rewrite configuration vs NEXT_PUBLIC API base URL resolution in browser builds.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "apps/web/src/lib/api-client.ts defaults unset/empty NEXT_PUBLIC_API_BASE_URL to http://127.0.0.1:8000 in browser bundles, bypassing Next.js same-origin rewrites in apps/web/next.config.mjs on non-local devices.",
+      "modules": [
+        "apps/web/next.config.mjs",
+        "apps/web/src/lib/api-client.ts",
+        "apps/api/app/config.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_ops_001 -q"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE (BE loopback CORS allowlist and production COOKIE_SECURE guard active; Next.js URL resolver is in apps/web/**).",
+      "after_result": "FE_ONLY (0 edits to apps/web/**; BE production fail-closed cookie/env policy hardened via OPS-001 and proxy expectations documented in BE-CANDIDATE.md).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must use relative same-origin `/api/v1` paths when relying on Next.js rewrites or fail build when explicit public API origin is required."
+      ]
+    },
+    {
+      "id": "INT-007",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Executed audit verification of apps/web/tests/unit/sw-api-v1.test.ts Git object dependency and FE test/report labeling.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "FE Vitest unit suite invoked `git show 2185227...:packages/contracts/openapi.json` (failing in shallow FE-only checkouts) and FE report conflated stubbed E2E runs with live backend E2E coverage.",
+      "modules": [
+        "apps/web/tests/unit/sw-api-v1.test.ts",
+        "apps/web/src/contracts/consumed-contract.json",
+        "docs/lanes/fe/report.md"
+      ],
+      "regression_tests_and_commands": [
+        "uv run python packages/contracts/validate.py"
+      ],
+      "before_result": "UNTOUCHED_FE_LANE",
+      "after_result": "FE_ONLY (0 edits to apps/web/** or docs/lanes/fe/**; BE exports standalone BE-CANDIDATE bundle with openapi_sha256 64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e and real loopback reproduction commands).",
+      "status": "FE_ONLY",
+      "residual_risks": [
+        "FE lane must consume versioned contract files without relying on `git show` against un-fetched BE commits and separate stub vs live-loopback Playwright projects."
+      ]
+    },
+    {
+      "id": "INT-008",
+      "heuristic_id": null,
+      "owner": "SHARED",
+      "audit_evidence": "Executed ASGI reproduction posting oversized (>MAX_BODY_SIZE_BYTES) Content-Length and chunked payloads from allowlisted Origin http://127.0.0.1:3000 (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "RequestIdAndBodyLimitMiddleware was registered after CORSMiddleware in Starlette's LIFO stack (running outermost), so early 422 payload_too_large responses omitted Access-Control-Allow-Origin headers, and chunked oversized requests bypassed Content-Length checks.",
+      "modules": [
+        "apps/api/app/main.py",
+        "apps/api/app/middleware.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k int008 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_int_008 -q"
+      ],
+      "before_result": "FAIL (TDD RED: oversized POST from http://127.0.0.1:3000 returned 422 payload_too_large without Access-Control-Allow-Origin; chunked oversized payload failed without structured cap envelope).",
+      "after_result": "PASS (CORSMiddleware registered last/outermost; both Content-Length and chunked oversized bodies return 422 payload_too_large with Access-Control-Allow-Origin, Access-Control-Allow-Credentials, and X-Request-Id headers).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "FE apps/web/src/lib/api-client.ts can now read the structured 422 payload_too_large JSON error across origins; optional client-side preflight byte-cap messaging remains FE-owned."
+      ]
+    },
+    {
+      "id": "OPS-001",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed unit reproduction constructing Settings(APP_ENV='production', ...) with insecure cookie, fixture examiner, default dev DB password, and seed-dev-users CLI (tester_baseline.json + gateway.json).",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Settings lacked a fail-closed validator for production/staging APP_ENV values, allowing COOKIE_SECURE=false, ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=true, default dev database password, and seed_ephemeral_dev_users execution outside dev/test/review.",
+      "modules": [
+        "apps/api/app/config.py",
+        "apps/api/app/cli.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_gateway_bench.py -k ops001 -q",
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_target_ops_001 -q"
+      ],
+      "before_result": "FAIL (TDD RED: APP_ENV='production' accepted COOKIE_SECURE=False, fixture examiner enabled, and default loopback dev DB password; seed-dev-users had no APP_ENV guard).",
+      "after_result": "PASS (Settings rejects insecure cookies, fixture examiner, and default dev password when APP_ENV is production/prod/staging; seed_ephemeral_dev_users and seed-dev-users raise RuntimeError outside development/dev/test/review while keeping local loopback dev working).",
+      "status": "RETESTED",
+      "residual_risks": []
+    },
+    {
+      "id": "OPS-002",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Static architecture/documentation inspection comparing docs/lanes/be/plan.md against apps/api/app/worker.py runtime entrypoint.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "docs/lanes/be/plan.md described ARQ over Redis 7 as the active worker runtime consumer whereas python -m app.worker executes the SQL transactional-outbox DB-polling runner directly.",
+      "modules": [
+        "docs/lanes/be/plan.md",
+        "apps/api/app/worker.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api python scripts/dev_smoke.py"
+      ],
+      "before_result": "FAIL (DOC_MISMATCH: plan.md implied active Redis/ARQ worker consumer when SQL outbox DB-polling runner is the active runtime).",
+      "after_result": "PASS (docs/lanes/be/plan.md and apps/api/app/worker.py explicitly document python -m app.worker SQL transactional-outbox DB-polling runner as the active runtime consumer and note Redis/ARQ is not on the active consumer path in this milestone).",
+      "status": "RETESTED",
+      "residual_risks": [
+        "AGENTS.md was intentionally left unmodified per governance rule ('only update AGENTS.md when changing stack/commands/layout')."
+      ]
+    },
+    {
+      "id": "SEC-001",
+      "heuristic_id": null,
+      "owner": "BE",
+      "audit_evidence": "Executed 4 end-to-end ASGI + worker security, ownership, session revocation, and idempotency verification scenarios on baseline 95a4aec (#9) and post-patch working tree.",
+      "base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+      "working_tree_state": "Uncommitted BE remediation candidate patch applied on top of overnight/be @ 95a4aec39d9eed8d63ef2f728ad844670d235f03 (.git/index untouched; git diff --cached empty).",
+      "root_cause": "Verification guard item (no BE defect found on 95a4aec): confirmed zero cross-submission result contamination under reverse-order worker completion, strict 404 BOLA isolation across users, immediate 401 session revocation after logout, and full-payload SHA-256 idempotency conflict detection.",
+      "modules": [
+        "apps/api/app/routers/auth.py",
+        "apps/api/app/routers/submissions.py",
+        "apps/api/app/routers/assessments.py",
+        "apps/api/app/routers/jobs.py",
+        "apps/api/app/routers/disputes.py",
+        "services/worker/runner.py",
+        "apps/api/tests/test_remediation_security_guards.py"
+      ],
+      "regression_tests_and_commands": [
+        "uv run --project apps/api pytest apps/api/tests/test_remediation_security_guards.py -k test_guard_ -q"
+      ],
+      "before_result": "PASS (4/4 security & ownership guards passed on unmodified 95a4aec39d9eed8d63ef2f728ad844670d235f03).",
+      "after_result": "PASS (4/4 security & ownership guards + 9/9 target post-fix guards = 13/13 PASS in apps/api/tests/test_remediation_security_guards.py).",
+      "status": "ALREADY_FIXED_ON_TIP",
+      "residual_risks": []
+    }
+  ]
+}

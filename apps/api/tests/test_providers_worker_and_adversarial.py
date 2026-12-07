@@ -522,7 +522,7 @@ async def test_learner_adversarial_cases_L1_through_L4_end_to_end(test_env: dict
                 json={
                     "skill": "writing",
                     "task": "task2",
-                    "mode": "advanced",
+                    "mode": "daily",
                     "prompt": c_l2["prompt"],
                     "answer": c_l2["answer"],
                     "consent": {"cloud_text": False},

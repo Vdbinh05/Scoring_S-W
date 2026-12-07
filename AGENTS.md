@@ -1,7 +1,7 @@
 # AGENTS.md — IELTS AI Lab (Scoring S&W)
 
 ## 1. Tech Stack & Layout
-- **Backend (`overnight/be`)**: Python 3.13 (`uv`), FastAPI modular monolith, strict Pydantic v2, SQLAlchemy 2.0 + Alembic, PostgreSQL 16, Redis 7, ARQ async worker + transactional outbox.
+- **Backend (`overnight/be`)**: Python 3.13 (`uv`), FastAPI modular monolith, strict Pydantic v2, SQLAlchemy 2.0 + Alembic, PostgreSQL 16, active SQL transactional-outbox DB-polling worker (`python -m app.worker` / `services/worker/runner.py`; Redis 7 + ARQ provisioned for proposed future queue relay only, not on the active runtime consumer path).
 - **Contract (`sw-api-v1`)**: `packages/contracts/openapi.json` (OpenAPI 3.1.0), `packages/contracts/contract.lock`, `packages/contracts/examples/`, `packages/contracts/capabilities.md`.
 - **Workspace Layout**:
   - `packages/contracts/` — Canonical API contract, schemas, examples, SHA-256 lock, validator.

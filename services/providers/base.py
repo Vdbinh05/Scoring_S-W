@@ -85,3 +85,64 @@ class ExaminerPort(Protocol):
         examiner_role: str = "examiner_a",
         repair_feedback: str | None = None,
     ) -> RawExaminerEvaluation: ...
+
+
+_KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (
+    "groq:",
+    "gemini:",
+    "openrouter:",
+    "claude:",
+    "ollama_local:",
+)
+
+
+def infer_provider_model_family(
+    model_id: str | None,
+    *,
+    provider_id: str | None = None,
+    is_fixture: bool = False,
+) -> str:
+    """Resolve canonical model family so aliases across providers never masquerade as independent families (`BE-002`)."""
+    if is_fixture or provider_id == "deterministic-synthetic-stub":
+        return "fixture"
+    if not isinstance(model_id, str) or not model_id.strip():
+        return "unknown"
+
+    norm = model_id.strip().lower()
+    if "deterministic-synthetic-stub" in norm or norm.startswith("fixture:"):
+        return "fixture"
+    if "unverified-config:" in norm:
+        return "unknown"
+
+    for prefix in _KNOWN_PROVIDER_PREFIXES:
+        if norm.startswith(prefix):
+            norm = norm[len(prefix) :].strip()
+            break
+
+    if norm.endswith(":free"):
+        norm = norm[: -len(":free")].strip()
+
+    if norm in {"openrouter/free", "free", "auto", "unknown", ""}:
+        return "unknown"
+
+    if norm.startswith(("gemini-", "models/gemini-", "google/gemma", "gemma-", "google/gemini")):
+        return "google"
+    if norm.startswith(("llama-", "meta-llama/", "llama3")):
+        return "meta-llama"
+    if norm.startswith(("openai/gpt-oss", "gpt-oss", "openai/")):
+        return "openai-oss"
+    if norm.startswith(("nvidia/nemotron", "nemotron-")):
+        return "nvidia-nemotron"
+    if norm.startswith(("liquid/lfm", "lfm-")):
+        return "liquid"
+    if norm.startswith(("baidu/ernie", "ernie-")):
+        return "baidu"
+    if norm.startswith(("anthropic/claude", "claude-")):
+        return "anthropic"
+    if norm.startswith(("qwen/", "qwen-")):
+        return "qwen"
+    if norm.startswith(("mistralai/", "mistral-")):
+        return "mistral"
+    if norm.startswith(("deepseek/", "deepseek-")):
+        return "deepseek"
+    return "unknown"

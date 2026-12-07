@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import secrets
 from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.config import get_settings
+from app.config import DEV_SEED_ALLOWED_ENVS, Settings, get_settings
 from app.db.base import Base
 from app.db.models import Invitation, User
 from app.db.session import build_async_engine, build_session_factory
@@ -17,7 +18,27 @@ from app.ids import utc_now, uuid7_str
 from app.security import hash_password, sha256_hex
 
 
-async def seed_ephemeral_dev_users(*, database_url: str, create_schema_if_sqlite: bool = False) -> list[dict[str, str]]:
+def _enforce_dev_seed_env_allowed(app_env: str | None = None) -> str:
+    effective = (
+        app_env
+        if app_env is not None
+        else (os.environ.get("APP_ENV") or get_settings().app_env)
+    ).strip().lower()
+    if effective not in DEV_SEED_ALLOWED_ENVS:
+        raise RuntimeError(
+            f"OPS-001: Refusing to provision ephemeral dev users when APP_ENV='{effective}'. "
+            f"Allowed environments: {sorted(DEV_SEED_ALLOWED_ENVS)}."
+        )
+    return effective
+
+
+async def seed_ephemeral_dev_users(
+    *,
+    database_url: str,
+    create_schema_if_sqlite: bool = False,
+    app_env: str | None = None,
+) -> list[dict[str, str]]:
+    _enforce_dev_seed_env_allowed(app_env)
     engine = build_async_engine(database_url)
     if create_schema_if_sqlite and database_url.startswith("sqlite"):
         async with engine.begin() as conn:
@@ -98,11 +119,13 @@ def seed_dev_users_main() -> None:
         help="Initialize tables automatically when DATABASE_URL uses disposable sqlite+aiosqlite.",
     )
     args = parser.parse_args()
-    settings = get_settings()
+    effective_env = _enforce_dev_seed_env_allowed(os.environ.get("APP_ENV"))
+    settings = Settings()
     creds = asyncio.run(
         seed_ephemeral_dev_users(
             database_url=settings.database_url,
             create_schema_if_sqlite=args.init_sqlite,
+            app_env=effective_env,
         )
     )
     print(json.dumps({"ephemeral_dev_accounts": creds}, indent=2))

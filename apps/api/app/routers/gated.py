@@ -74,19 +74,17 @@ async def get_learner_analytics(_ctx: AuthDep, settings: SettingsDep, _rl: RateL
     return {"metrics": None}
 
 
-# --- Privacy Self-Service (Deny-by-Default when feature flag off; strict owner/CSRF) ---
+# --- Privacy Self-Service (BE-014: Unconditionally gated until background job & receipt persistence exist) ---
 @router.post("/privacy/export")
-async def request_privacy_export(_ctx: CsrfAuthDep, settings: SettingsDep, _rl: RateLimitDep) -> dict[str, object]:
-    if not settings.enable_privacy_self_service:
-        _raise_capability_disabled("privacy.self_service_export")
-    return {"status": "queued"}
+async def request_privacy_export(_ctx: CsrfAuthDep, _settings: SettingsDep, _rl: RateLimitDep) -> dict[str, object]:
+    _raise_capability_disabled("privacy.self_service_export")
+    return {}
 
 
 @router.post("/privacy/delete")
-async def request_privacy_delete(_ctx: CsrfAuthDep, settings: SettingsDep, _rl: RateLimitDep) -> dict[str, object]:
-    if not settings.enable_privacy_self_service:
-        _raise_capability_disabled("privacy.self_service_delete")
-    return {"status": "queued"}
+async def request_privacy_delete(_ctx: CsrfAuthDep, _settings: SettingsDep, _rl: RateLimitDep) -> dict[str, object]:
+    _raise_capability_disabled("privacy.self_service_delete")
+    return {}
 
 
 # --- Admin Registry / Invites / Audit (Strict Admin Role + Deny-by-Default) ---

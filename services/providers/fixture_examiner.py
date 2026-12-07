@@ -175,6 +175,9 @@ class DeterministicFixtureExaminer:
     """Deterministic clean-room examiner for local verification, contract tests, and L1-L4 adversarial checks."""
 
     provider_id = "deterministic-synthetic-stub"
+    is_fixture = True
+    is_cloud = False
+    model_family = "fixture"
 
     def __init__(
         self,

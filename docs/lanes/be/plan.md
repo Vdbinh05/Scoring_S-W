@@ -11,7 +11,7 @@ We implement a clean modular monolith in Python 3.13 managed via `uv`:
   - `disputes/`: Learner dispute intake distinguishing `self_report` (recorded as `new` / unverified signal, never auto-inflating predicted band), `human_same_submission` (records human reference delta for calibration investigation while preserving original model prediction), and `observable_error` (flags deterministic verification/evidence review).
 - **Persistence & Queue**:
   - **ORM & Migrations**: SQLAlchemy 2.0 + Alembic targeting PostgreSQL 16 (UUIDv7/UUIDv4 primary keys, explicit foreign keys with indexes, `TIMESTAMPTZ` UTC timestamps, `CHECK` constraints on bands/states, composite unique index on `(owner_id, scope, idempotency_key)`).
-  - **Single Worker Library**: **ARQ** (`arq`) over Redis 7, paired with a PostgreSQL transactional `outbox_events` relay and an in-process deterministic worker runner for environments where `com.docker.service` / Redis is stopped.
+  - **Active Runtime Worker (`OPS-002`)**: SQL transactional outbox DB-polling runner (`python -m app.worker` / `services/worker/runner.py`) claiming due `assessment_jobs` rows directly from PostgreSQL/SQLite. Redis 7 and `arq` are provisioned in dependencies/Compose for future queue relay only and are **not on the active runtime consumer path** in this milestone.
 
 ## 2. Authentication, Session, CSRF & CORS
 - **Invitation-Only Auth**: No open anonymous signup or unauthenticated cloud-costing endpoints. Users authenticate with pre-provisioned invitation credentials (`POST /api/v1/auth/login`) verified via Argon2id (`argon2-cffi` / `pwdlib`).

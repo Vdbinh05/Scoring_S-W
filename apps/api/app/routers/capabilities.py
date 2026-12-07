@@ -7,9 +7,17 @@ from app.deps import RateLimitDep, SettingsDep
 from app.schemas import (
     CapabilitiesResponse,
     FeatureCapability,
+    PracticeMode,
     ProviderCapability,
 )
-from app.services.provider_policy import has_configured_cloud_provider
+from app.services.provider_policy import (
+    first_cloud_policy_block_decision,
+    has_ready_text_provider,
+    is_task2_advanced_mode_ready,
+    is_task2_mock_mode_ready,
+    list_provider_policies,
+    list_task2_ready_modes,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["capabilities"])
 
@@ -19,28 +27,43 @@ async def get_capabilities(
     settings: SettingsDep,
     _rl: RateLimitDep,
 ) -> CapabilitiesResponse:
-    has_live_text = has_configured_cloud_provider(settings) or bool(
-        settings.enable_ollama_local and settings.ollama_model
-    )
+    has_live_text = has_ready_text_provider(settings)
+    advanced_ready = is_task2_advanced_mode_ready(settings)
+    mock_ready = is_task2_mock_mode_ready(settings)
+    task2_modes: list[PracticeMode] = list_task2_ready_modes(settings)
 
-    # BE-TKT-006: Never report writing.task2.scoring as "ready" when every provider is unavailable!
+    # BE-TKT-006, BE-011 & BE-RR-002: /capabilities advertises ONLY modes with a working worker execution path!
     if has_live_text:
         t2_status = "ready"
+        if mock_ready:
+            mode_detail = "(verified Mock calibration & distinct-family dual examiners active)."
+        elif advanced_ready:
+            mode_detail = (
+                "(Daily & Advanced distinct-family scoring active; Mock mode closed until verified calibration artifact is active)."
+            )
+        else:
+            mode_detail = (
+                "(Daily single-examiner scoring active; Advanced & Mock closed until two distinct verified model families are active)."
+            )
         t2_reason = (
             "Writing Task 2 intake, blind rubric scoring, and 0-based Unicode code-point verifier active "
-            "(mock mode requires CALIBRATION_VERSION; otherwise mock jobs defer honestly)."
+            + mode_detail
         )
     elif settings.enable_deterministic_fixture_examiner:
         t2_status = "experimental"
         t2_reason = (
-            "Explicit deterministic fixture examiner active for local loopback testing; "
-            "no live cloud API keys configured."
+            "Explicit deterministic fixture examiner active for Daily local loopback practice (no cloud consent required); "
+            "Advanced & Mock modes closed until distinct verified live cloud model families are ready."
         )
     else:
         t2_status = "unavailable"
-        t2_reason = (
-            "missing_credentials: submission/outbox pipeline is active, but no scoring provider is configured."
-        )
+        blocked = first_cloud_policy_block_decision(settings)
+        if blocked is not None:
+            t2_reason = blocked.reason
+        else:
+            t2_reason = (
+                "missing_credentials: submission/outbox pipeline is active, but no scoring provider is configured."
+            )
 
     features = [
         FeatureCapability(
@@ -57,7 +80,7 @@ async def get_capabilities(
             task="task2",
             status=t2_status,
             reason=t2_reason,
-            modes=["daily", "advanced", "mock"],
+            modes=task2_modes,
         ),
         FeatureCapability(
             id="writing.task1.scoring",
@@ -65,7 +88,7 @@ async def get_capabilities(
             task="task1",
             status="unavailable",
             reason="Schema-ready (TA/CC/LR/GRA) in sw-api-v1; feature-gated outside Writing Task 2 vertical.",
-            modes=["daily", "advanced", "mock"],
+            modes=["daily", "advanced"],
         ),
         FeatureCapability(
             id="speaking.assessment",
@@ -73,7 +96,7 @@ async def get_capabilities(
             task="speaking_full",
             status="unavailable",
             reason="Audio evidence & FC/LR/GRA/P schema defined; Speaking runtime is feature-gated in Milestone B2.",
-            modes=["daily", "mock"],
+            modes=["daily"],
         ),
         FeatureCapability(
             id="disputes.intake",
@@ -85,102 +108,17 @@ async def get_capabilities(
         ),
     ]
 
-    if settings.gemini_api_key is None:
-        gemini_status = "unavailable"
-        gemini_reason = "missing_credentials: GEMINI_API_KEY is not configured in server environment."
-    elif settings.gemini_tier.lower() == "free" and not settings.allow_training_tier_providers:
-        gemini_status = "unavailable"
-        gemini_reason = (
-            "training_tier_blocked: Gemini free tier may train on prompts; blocked unless "
-            "ALLOW_TRAINING_TIER_PROVIDERS=true or paid billing tier is configured."
-        )
-    else:
-        gemini_status = "ready"
-        gemini_reason = f"Configured with allowlisted model '{settings.gemini_model}' (tier={settings.gemini_tier})."
-
     providers: list[ProviderCapability] = [
         ProviderCapability(
-            provider_id="groq",
-            modality="text",
-            status="ready" if settings.groq_api_key else "unavailable",
-            reason=(
-                f"Configured with model '{settings.groq_model}'."
-                if settings.groq_api_key
-                else "missing_credentials: GROQ_API_KEY is not configured in server environment."
-            ),
-            requires_cloud_consent=True,
-            supports_byok=True,
-        ),
-        ProviderCapability(
-            provider_id="gemini",
-            modality="text",
-            status=gemini_status,
-            reason=gemini_reason,
-            requires_cloud_consent=True,
-            supports_byok=True,
-        ),
-        ProviderCapability(
-            provider_id="openrouter",
-            modality="text",
-            status="ready" if settings.openrouter_api_key else "unavailable",
-            reason=(
-                f"Configured with `:free` model '{settings.openrouter_model}' and data_collection='deny'."
-                if settings.openrouter_api_key
-                else "missing_credentials: OPENROUTER_API_KEY is not configured in server environment."
-            ),
-            requires_cloud_consent=True,
-            supports_byok=True,
-        ),
-        ProviderCapability(
-            provider_id="azure-speech",
-            modality="pronunciation",
-            status="unavailable",
-            reason=(
-                "feature_gated: Speaking pipeline is feature-gated in Milestone B2."
-                if settings.azure_speech_key
-                else "missing_credentials: AZURE_SPEECH_KEY is not configured and Speaking pipeline is feature-gated."
-            ),
-            requires_cloud_consent=True,
-            supports_byok=False,
-        ),
-        ProviderCapability(
-            provider_id="claude",
-            modality="text",
-            status="ready" if (settings.enable_claude_provider and settings.claude_api_key) else "unavailable",
-            reason=(
-                "Configured."
-                if (settings.enable_claude_provider and settings.claude_api_key)
-                else "disabled_by_policy: ENABLE_CLAUDE_PROVIDER=false."
-            ),
-            requires_cloud_consent=True,
-            supports_byok=False,
-        ),
-        ProviderCapability(
-            provider_id="ollama_local",
-            modality="text",
-            status="ready" if (settings.enable_ollama_local and settings.ollama_model) else "unavailable",
-            reason=(
-                f"Local Ollama model '{settings.ollama_model}' enabled."
-                if (settings.enable_ollama_local and settings.ollama_model)
-                else "disabled_by_policy: ENABLE_OLLAMA_LOCAL=false (no local model pulled)."
-            ),
-            requires_cloud_consent=False,
-            supports_byok=False,
-        ),
-    ]
-
-    if settings.enable_deterministic_fixture_examiner:
-        providers.insert(
-            0,
-            ProviderCapability(
-                provider_id="deterministic-synthetic-stub",
-                modality="text",
-                status="experimental",
-                reason="Explicit deterministic test/fixture examiner enabled; not a calibrated IELTS examiner.",
-                requires_cloud_consent=False,
-                supports_byok=False,
-            ),
+            provider_id=d.provider_id,
+            modality=d.modality,
+            status=d.status,
+            reason=d.reason,
+            requires_cloud_consent=d.requires_cloud_consent,
+            supports_byok=d.supports_byok,
         )
+        for d in list_provider_policies(settings)
+    ]
 
     return CapabilitiesResponse(
         contract_version="sw-api-v1",

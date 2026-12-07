@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
+
+MAX_EVIDENCE_ID_LENGTH = 128
+ALL_KNOWN_CRITERIA: frozenset[str] = frozenset({"TR", "TA", "CC", "LR", "GRA", "FC", "P"})
 
 
 @dataclass(slots=True, frozen=True)
@@ -74,9 +78,13 @@ def _utf8_byte_len(prefix: str) -> int:
 def verify_text_evidence_batch(
     raw_answer: str,
     candidates: list[CandidateTextEvidence],
+    *,
+    allowed_criteria: Collection[str] | None = None,
 ) -> TextVerificationResult:
     """Verify every candidate quote against `raw_answer` using 0-based Unicode code points (`end` exclusive).
 
+    - Enforces strict evidence ID bounds (`1..128` chars, non-empty, no NUL bytes) and task-scoped `allowed_criteria`
+      so invalid model outputs never reach SQL persistence or `GET /assessments/{id}` DTO serialization (`BE-005`).
     - Never normalizes `raw_answer` (preserves `\\r\\n`, NFD combining marks, and non-BMP code points).
     - Rejects spans that split NFD base characters from their combining diacritics (`BE-TKT-005`).
     - If `raw_answer[start:end] == quote` holds directly on valid grapheme boundaries, preserves `(start, end)` verbatim.
@@ -86,9 +94,30 @@ def verify_text_evidence_batch(
     issues: list[EvidenceVerificationIssue] = []
     seen_ids: set[str] = set()
     n_cp = len(raw_answer)
+    valid_criteria = frozenset(allowed_criteria) if allowed_criteria is not None else ALL_KNOWN_CRITERIA
 
     for idx, item in enumerate(candidates):
-        ev_id = item.id.strip() or f"ev-{item.criterion.lower()}-{idx + 1}"
+        if not isinstance(item.id, str) or "\x00" in item.id or not item.id.strip():
+            issues.append(
+                EvidenceVerificationIssue(
+                    evidence_id=f"invalid-id-{idx + 1}",
+                    reason="invalid_evidence_id",
+                    detail="Evidence id must be a non-empty string without NUL bytes.",
+                )
+            )
+            continue
+
+        ev_id = item.id.strip()
+        if len(ev_id) > MAX_EVIDENCE_ID_LENGTH:
+            issues.append(
+                EvidenceVerificationIssue(
+                    evidence_id=ev_id[:32],
+                    reason="evidence_id_too_long",
+                    detail=f"Evidence id length {len(ev_id)} exceeds {MAX_EVIDENCE_ID_LENGTH}-character limit.",
+                )
+            )
+            continue
+
         if ev_id in seen_ids:
             issues.append(
                 EvidenceVerificationIssue(
@@ -99,6 +128,34 @@ def verify_text_evidence_batch(
             )
             continue
         seen_ids.add(ev_id)
+
+        if not isinstance(item.criterion, str) or item.criterion not in valid_criteria:
+            issues.append(
+                EvidenceVerificationIssue(
+                    evidence_id=ev_id,
+                    reason="invalid_task_criterion",
+                    detail=f"Criterion {item.criterion!r} is not valid for the active task.",
+                )
+            )
+            continue
+
+        if (
+            not isinstance(item.quote, str)
+            or "\x00" in item.quote
+            or (item.comment is not None and (not isinstance(item.comment, str) or "\x00" in item.comment))
+            or isinstance(item.start, bool)
+            or not isinstance(item.start, int)
+            or isinstance(item.end, bool)
+            or not isinstance(item.end, int)
+        ):
+            issues.append(
+                EvidenceVerificationIssue(
+                    evidence_id=ev_id,
+                    reason="invalid_evidence_schema",
+                    detail="Evidence fields contain invalid scalar types or NUL bytes.",
+                )
+            )
+            continue
 
         if not item.quote:
             issues.append(
@@ -153,7 +210,10 @@ def verify_text_evidence_batch(
             if has_combining_boundary_split(raw_answer, s, e) is None
         ]
         if not intact_occurrences:
-            split_reason = has_combining_boundary_split(raw_answer, all_occurrences[0][0], all_occurrences[0][1]) or "combining_split"
+            split_reason = (
+                has_combining_boundary_split(raw_answer, all_occurrences[0][0], all_occurrences[0][1])
+                or "combining_split"
+            )
             issues.append(
                 EvidenceVerificationIssue(
                     evidence_id=ev_id,
