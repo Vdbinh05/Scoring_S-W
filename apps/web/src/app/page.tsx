@@ -15,6 +15,7 @@ import {
   SYNTHETIC_QUESTION_BANK,
   UI_COPY,
 } from '@/lib/i18n';
+import { buildWritingPracticeHref } from '@/lib/nav-utils';
 
 export default function OverviewPage() {
   const {
@@ -141,13 +142,33 @@ export default function OverviewPage() {
     }
   };
 
-  const resolvePracticeHref = (skill: string, task: string, promptId?: string) => {
+  const resolvePracticeHref = (
+    skill: string,
+    task: string,
+    options?: {
+      promptId?: string;
+      module?: 'academic' | 'general';
+      mode?: PracticeMode;
+    },
+  ) => {
     if (skill === 'speaking') {
       const params = new URLSearchParams({ part: task });
-      if (promptId) params.set('prompt', promptId);
+      if (options?.promptId) params.set('prompt', options.promptId);
+      if (
+        options?.mode === 'daily' ||
+        options?.mode === 'advanced' ||
+        options?.mode === 'mock'
+      ) {
+        params.set('mode', options.mode);
+      }
       return `/speaking?${params.toString()}`;
     }
-    return task === 'task2' ? '/writing/task2' : '/writing';
+    return buildWritingPracticeHref({
+      task,
+      promptId: options?.promptId,
+      module: options?.module,
+      mode: options?.mode,
+    });
   };
 
   const handleInspectHistoryItem = async (item: LocalHistorySummary) => {
@@ -352,11 +373,11 @@ export default function OverviewPage() {
                         : promptMeta.titleEn
                       : d.promptId;
                     const wordCount = countWritingWords(d.answerText);
-                    const resumeHref = resolvePracticeHref(
-                      d.skill,
-                      d.task,
-                      d.promptId,
-                    );
+                    const resumeHref = resolvePracticeHref(d.skill, d.task, {
+                      promptId: d.promptId,
+                      module: d.module,
+                      mode: d.mode,
+                    });
                     const draftResumeMicroId = `${baseId}-resume-${d.task}-${d.promptId}`;
                     return (
                       <li key={`${d.task}-${d.promptId}`} className="stack-sm">
@@ -381,8 +402,8 @@ export default function OverviewPage() {
                           </Link>
                           <span id={draftResumeMicroId} className="microtext">
                             {locale === 'vi'
-                              ? `Mở ${resumeHref} với nội dung đã lưu cục bộ.`
-                              : `Opens ${resumeHref} with your locally saved text.`}
+                              ? 'Mở đúng phần thi, đề bài và chế độ luyện tập với nội dung bản nháp đã lưu cục bộ.'
+                              : 'Opens the matching task, prompt, and practice mode with your locally saved draft.'}
                           </span>
                         </div>
                       </li>

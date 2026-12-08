@@ -67,7 +67,7 @@ export default defineConfig({
     },
     {
       name: 'http_stub_offline_e2e',
-      testMatch: /http-stub-offline\.spec\.ts/,
+      testMatch: /(http-stub-offline|fe-11b-01-resume)\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: `http://127.0.0.1:${stubPort}`,
