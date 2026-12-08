@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "campaign": "11C",
+  "review_date_local": "2026-12-08",
+  "timezone": "Asia/Bangkok",
+  "scope": "Fix FE-11B-01 (Writing draft resume task/module/prompt/mode preservation, destination validation, and strict hydration order)",
+  "source": {
+    "fe_v3_base": "fd2f423245b93ba9d113b5ddbf06cb10dd74fdfa",
+    "fe_v2_ancestor": "de5823f091deb5ad6ffd92f0f0aee21b590334aa",
+    "branch": "fix/fe-11b-01-resume-draft",
+    "focused_fix_commit_sha": "795e7cf54aa49c5f47d4a2bc5f306c284ed5be6d",
+    "fe_11c_patch_bytes": 144711,
+    "fe_11c_patch_sha256": "52d69bdf9ed366caa98fb98cd46feeb1f3bb1075a526097e97bfe06cbf57a5e0",
+    "fe_11c_manifest_sha256": "d44171969ce90c93702255049b56f4d81ff43493e12ef458a153b04c9f66b916",
+    "be_checkpoint": "5612d57169c0f65871a35ed79d80968bd81824f3",
+    "contract": "sw-api-v1",
+    "openapi_sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+    "consumed_be_sha": "21852273f6404962325db940439e6792bb1adfe8"
+  },
+  "verdicts": {
+    "FE_11B_01": "PASS",
+    "TASK2_LOOPBACK": "PASS",
+    "INDEPENDENT_ARCHITECT_REVIEW": "APPROVED",
+    "CAMPAIGN_12_BE_PRESERVED": "VERIFIED_UNTOUCHED",
+    "POSTGRES_CONCURRENCY": "NOT_TESTED",
+    "LIVE_PROVIDER": "NOT_TESTED",
+    "IELTS_ACCURACY": "not_measured",
+    "DEPLOY": "NOT_TESTED"
+  },
+  "product_changes_made": true,
+  "synthetic_data_label": "synthetic_input; not an accuracy measurement",
+  "findings": [
+    {
+      "id": "FE-11B-01",
+      "severity": "P2",
+      "previous_status": "OPEN_CONFIRMED",
+      "status": "FIXED_RETESTED",
+      "verdict": "PASS",
+      "title": "Writing draft resume opens the wrong task or prompt",
+      "root_causes": [
+        "apps/web/src/app/page.tsx (resolvePracticeHref & Continue Draft card): discarded task, module, promptId, and mode for Writing drafts, emitting bare '/writing/task2' or '/writing'.",
+        "apps/web/src/components/WritingDesk.tsx (/writing/task2 prompt-select): kept moduleKind='academic' when selecting General Task 2 prompt 'wt2-remote-work-02', persisting stale module metadata unless bankPrompt.module is treated as authoritative and moduleKind is synced on prompt selection.",
+        "apps/web/src/components/WritingDesk.tsx (desk initialization & hydration): defaulted to task2/academic/wt2-urban-transit-01, ignored task/module/prompt query parameters, silently coerced invalid prompt IDs to matchingPrompts[0], hydrated Render #1 against default task2/wt2-urban-transit-01 on SPA transitions when sessionLoading was already false, and lacked reactive useSearchParams + popstate handling for Back/Forward navigation."
+      ],
+      "fix_locations": [
+        "apps/web/src/lib/nav-utils.ts",
+        "apps/web/src/app/page.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/tests/unit/remediation-11c-resume.test.ts",
+        "apps/web/tests/e2e/fe-11b-01-resume.spec.ts",
+        "apps/web/playwright.config.ts"
+      ],
+      "tdd_red_evidence": {
+        "base_sha": "fd2f423245b93ba9d113b5ddbf06cb10dd74fdfa",
+        "product_src_unmodified": true,
+        "command": "$env:PW_STUB_PORT=\"36121\"; $env:PW_STUB_API_URL=\"http://127.0.0.1:59991\"; node ./node_modules/@playwright/test/cli.js test tests/e2e/fe-11b-01-resume.spec.ts --project=http_stub_offline_e2e",
+        "exit_code": 1,
+        "passed": 0,
+        "failed": 10,
+        "scenarios": [
+          {
+            "id": "R01",
+            "observed": "Overview Continue draft link resume-draft-task2-wt2-urban-transit-01 emitted bare '/writing/task2' href without query parameters (searchParams.get('task') returned null instead of 'task2', omitting task, module, prompt, and mode).",
+            "status": "FAIL"
+          },
+          {
+            "id": "R02",
+            "observed": "Clicking resume-draft-task2-wt2-remote-work-02 navigated to '/writing/task2' where prompt-select resolved to default 'wt2-urban-transit-01' instead of saved 'wt2-remote-work-02'.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R03",
+            "observed": "Clicking resume-draft-task1-wt1-municipal-water-01 navigated to '/writing' where radio-task1 remained unchecked (desk defaulted to task2 instead of saved Task 1 destination).",
+            "status": "FAIL"
+          },
+          {
+            "id": "R04",
+            "observed": "With both wt2-urban-transit-01 and wt2-remote-work-02 saved for the active user, resuming wt2-remote-work-02 opened prompt-select on 'wt2-urban-transit-01' instead of 'wt2-remote-work-02'.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R05",
+            "observed": "With Task 1 (wt1-community-letter-02) and Task 2 (wt2-remote-work-02) drafts saved simultaneously, resuming Task 1 opened '/writing' with radio-task1 unchecked (defaulted to task2).",
+            "status": "FAIL"
+          },
+          {
+            "id": "R06",
+            "observed": "Resuming wt2-remote-work-02 before reload opened '/writing/task2' with prompt-select on 'wt2-urban-transit-01' instead of 'wt2-remote-work-02' because destination query state was neither emitted nor read.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R07",
+            "observed": "Direct navigation to '/writing?task=task1&module=general&prompt=wt1-community-letter-02&mode=daily' ignored URL task/module/prompt parameters and left radio-task1 unchecked.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R08",
+            "observed": "Browser history entry '/writing?task=task1&module=general&prompt=wt1-community-letter-02&mode=daily' ignored URL query destination and left radio-task1 unchecked.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R09",
+            "observed": "Navigating to invalid prompt URL '/writing/task2?prompt=nonexistent-prompt-999' did not render data-testid='invalid-destination-alert' (element not found) and silently substituted the default prompt instead of failing closed.",
+            "status": "FAIL"
+          },
+          {
+            "id": "R10",
+            "observed": "User B Overview correctly displayed 0 drafts after A->B switch and localStorage User A seed, but direct navigation to '/writing/task2?task=task2&module=general&prompt=wt2-remote-work-02&mode=daily' failed destination resolution (prompt-select was 'wt2-urban-transit-01' instead of 'wt2-remote-work-02').",
+            "status": "FAIL"
+          }
+        ]
+      },
+      "tdd_green_evidence": {
+        "fix_commit_sha": "795e7cf54aa49c5f47d4a2bc5f306c284ed5be6d",
+        "command": "$env:PW_STUB_PORT=\"36121\"; $env:PW_STUB_API_URL=\"http://127.0.0.1:59991\"; node ./node_modules/@playwright/test/cli.js test tests/e2e/fe-11b-01-resume.spec.ts --project=http_stub_offline_e2e",
+        "exit_code": 0,
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0
+      },
+      "disposable_loopback_evidence": {
+        "be_checkpoint_sha": "5612d57169c0f65871a35ed79d80968bd81824f3",
+        "ports": {
+          "disposable_fastapi": 36180,
+          "next_production": 36100
+        },
+        "repro_a_task2_wt2_remote_work_02": {
+          "pass": true,
+          "resume_href": "/writing/task2?task=task2&module=general&prompt=wt2-remote-work-02&mode=daily",
+          "resumed_url": "/writing/task2?task=task2&module=general&prompt=wt2-remote-work-02&mode=daily",
+          "prompt_select_value": "wt2-remote-work-02",
+          "exact_draft_restored": true,
+          "word_count": 272,
+          "default_prompt_slot_untouched": true,
+          "http_trace": {
+            "post_submissions_status": 201,
+            "submission_id": "01a254f6-180b-7e2b-95f8-38390ad9f735",
+            "post_assessments_status": 202,
+            "assessment_id": "01a254f6-1828-72ce-813b-2222eaeb1625",
+            "job_id": "01a254f6-1828-72a0-95c6-c87ebf925e4a",
+            "get_assessment_status": 200
+          },
+          "critique_sheet_visible": true,
+          "overall_estimate_display": "Band 7.0",
+          "evidence_mismatch_alerts": 0
+        },
+        "repro_b_task1_academic_and_general": {
+          "pass": true,
+          "academic_water_01": {
+            "resume_href": "/writing?task=task1&module=academic&prompt=wt1-municipal-water-01&mode=daily",
+            "radio_task1_checked": true,
+            "module_academic_checked": true,
+            "prompt_select_value": "wt1-municipal-water-01",
+            "exact_draft_restored": true,
+            "word_count": 165,
+            "chart_preflight_warning_visible": true,
+            "task_capability_blocked_alert_visible": true,
+            "submit_button_disabled": true
+          },
+          "general_letter_02": {
+            "resume_href": "/writing?task=task1&module=general&prompt=wt1-community-letter-02&mode=advanced",
+            "resumed_url": "/writing?task=task1&module=general&prompt=wt1-community-letter-02&mode=advanced",
+            "radio_task1_checked": true,
+            "module_general_checked": true,
+            "mode_advanced_checked": true,
+            "prompt_select_value": "wt1-community-letter-02",
+            "exact_draft_restored": true,
+            "word_count": 171,
+            "task_capability_blocked_alert_visible": true,
+            "submit_button_disabled": true
+          }
+        },
+        "sqlite_submissions_verified": 1,
+        "all_spawned_pids_stopped": true
+      }
+    }
+  ],
+  "quality_gates": {
+    "lint": {
+      "command": "npm.cmd run lint",
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "typecheck": {
+      "command": "npm.cmd run typecheck",
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "vitest": {
+      "command": "npm.cmd test",
+      "exit_code": 0,
+      "passed": 48,
+      "failed": 0,
+      "skipped": 0,
+      "files_passed": 7,
+      "status": "PASS"
+    },
+    "production_build": {
+      "command": "$env:NEXT_DIST_DIR=\".next-prod-11c\"; npm.cmd run build",
+      "exit_code": 0,
+      "static_routes_generated": "11/11",
+      "static_files_scanned": 28,
+      "loopback_8000_hits": 0,
+      "status": "PASS"
+    },
+    "playwright_fixture": {
+      "command": "$env:PW_FIXTURE_PORT=\"36120\"; npm.cmd run test:e2e",
+      "exit_code": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "status": "PASS"
+    },
+    "playwright_http_stub": {
+      "command": "$env:PW_STUB_PORT=\"36121\"; $env:PW_STUB_API_URL=\"http://127.0.0.1:59991\"; npm.cmd run test:e2e:stub",
+      "exit_code": 0,
+      "passed": 22,
+      "baseline_passed": 12,
+      "new_r01_r10_passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "status": "PASS"
+    },
+    "accessibility_320px_200pct_zoom": {
+      "viewport": "320x720 CSS px @ 200% root font-size (32px)",
+      "states_audited": 8,
+      "axe_violations": 0,
+      "horizontal_overflow": false,
+      "keyboard_usability": true,
+      "status": "PASS"
+    }
+  },
+  "retested_historical_gates": [
+    {
+      "id": "FE-06-01",
+      "severity": "P1",
+      "status": "PASS",
+      "suite": "http_stub_offline_e2e #21"
+    },
+    {
+      "id": "FE-06-02",
+      "severity": "P2",
+      "status": "PASS",
+      "suite": "http_stub_offline_e2e #22"
+    },
+    {
+      "id": "FE-04B-01",
+      "status": "PASS",
+      "suite": "http_stub_offline_e2e #18"
+    },
+    {
+      "id": "FE-04B-02",
+      "status": "PASS",
+      "suite": "http_stub_offline_e2e #20"
+    },
+    {
+      "id": "FE-04B-03",
+      "status": "PASS",
+      "suite": "http_stub_offline_e2e #19"
+    },
+    {
+      "id": "QA-03-ZOOM-01",
+      "severity": "P2",
+      "status": "PASS",
+      "suite": "verify-zoom-320-200.mjs + fixture_e2e #4"
+    }
+  ],
+  "independent_review": {
+    "account_isolation_verified": true,
+    "approved": true,
+    "changed_files_reviewed": [
+      "apps/web/playwright.config.ts",
+      "apps/web/src/lib/nav-utils.ts",
+      "apps/web/src/app/page.tsx",
+      "apps/web/src/components/WritingDesk.tsx",
+      "apps/web/tests/e2e/fe-11b-01-resume.spec.ts",
+      "apps/web/tests/unit/remediation-11c-resume.test.ts"
+    ],
+    "critical_or_important_issues": [],
+    "draft_scope_integrity_verified": true,
+    "hydration_order_verified": true,
+    "invalid_url_handling_verified": true,
+    "minor_notes": [
+      "Non-blocking note (WritingDesk.tsx:686-693): urlKey in handleObservedUrlChange compares raw normalizedSearch strings across Next routerSearch and popstate window.location.search. Canonical URLs emitted by buildWritingPracticeHref (URLSearchParams.toString()) match identically; non-canonical manual '%20' vs '+' encodings remain safe and idempotent."
+    ],
+    "url_vs_actual_draft_restore_challenge": "VERIFIED GENUINE RESTORE IN STRICT 1->6 ORDER (NOT MERELY URL CHANGE): WritingDesk initializes in deterministic status='pending' with selectedPromptId=null, validDraftScope=null, activeScopeRef.current=null, and isSessionHydrating=true. Even on SPA navigation from Overview (/) when sessionLoading is already false, Render #1's hydration useEffect exits immediately on destinationState.status === 'pending' (WritingDesk.tsx:826-828) before setting hasCompletedInitialHydrationRef, mutating lastHydratedScopeKeyRef, or invoking draftStore.loadDraft/autosaveScheduler. Only after WritingDestinationSearchObserver (<Suspense fallback={null}> reading Next's usePathname/useSearchParams and window popstate) validates destination via resolveWritingDestination (Steps 1-3) and confirms !sessionLoading + activeActorKey (Step 4) does WritingDesk hydrate draftStore.loadDraft(validDraftScope) strictly for (activeUserId, 'writing', resolved.task, resolved.promptId), consume pendingUrlModeOverrideRef once (Step 5), and unlock desk controls (Step 6). Proven by unit storage spies (remediation-11c-resume.test.ts:584-642) and Playwright R02/R07 Storage.prototype.setItem instrumentation showing zero reads or writes to default task2/wt2-urban-transit-01.",
+    "verdict": "APPROVED (ROUND 2): All Round 1 worktree hygiene findings are resolved (zero .next* directories remain on disk, git diff --check is clean, git status -sb contains only the 4 expected modified files and 2 new test files, and apps/web/tsconfig.json is byte-identical at SHA-256 0066a38d0bd24f8210e92bd3cf79965eacbc35f729bc007cb35a3d2209190c55). Line-by-line review of nav-utils.ts, page.tsx, WritingDesk.tsx, playwright.config.ts, fe-11b-01-resume.spec.ts, and remediation-11c-resume.test.ts, together with post-cleanup re-verification evidence (quality-gates-11c.json attempt 2: R01-R10 10/10 RED->GREEN, lint/tsc PASS, Vitest 48/48, next build 11/11 static routes with 0 loopback :8000 leaks, fixture_e2e 5/5, http_stub_offline_e2e 22/22 including FE-06-01/FE-06-02/FE-04B, and QA-03-ZOOM-01 320px@200% with 0 axe violations), confirms FE-11B-01 is cleanly and completely resolved with zero regressions.",
+    "zero_unintended_or_generated_files": true
+  },
+  "provenance": {
+    "historical_exit_1": "HISTORICAL_EXIT_1_UNEXPLAINED",
+    "historical_exit_1_note": "Historical Campaign 10/11B exit code 1 remains unexplained because the original Machine 2 raw logs and original patch were unavailable; no explanation is fabricated.",
+    "campaign_11b_inventory_reconciliation": {
+      "report_10_rows_total": 20,
+      "base_hashes_matching_fe_v2": 20,
+      "final_hashes_matching_fe_v3": 19,
+      "discrepancy_explanation": "Row 19 (docs/lanes/fe/HANDOFF.md) in REPORT-10.md recorded pre-push snapshot 7,430 bytes (SHA-256 124465e682ee54c98d51d0e168160132b54fca33f2b752674c5fe7a88be3e9e4), whereas commit fd2f423245b93ba9d113b5ddbf06cb10dd74fdfa updated docs/lanes/fe/HANDOFF.md after the snapshot to 6,988 bytes (SHA-256 d3da7d8abfcfbdcc84247bbddf9717cb479d99b24b47f841bd101349a86cfd01). Campaign 11C freezes docs/lanes/fe/HANDOFF.md before computing manifest hashes so 7/7 candidate rows match 100%.",
+      "historical_exit_1_status": "HISTORICAL_EXIT_1_UNEXPLAINED (original Machine 2 raw logs and original patch were unavailable; no explanation fabricated).",
+      "mismatched_rows_in_11b": [
+        {
+          "row": 19,
+          "path": "docs/lanes/fe/HANDOFF.md",
+          "status": "M",
+          "reported_bytes": 7430,
+          "actual_fe_v3_bytes": 6988,
+          "reported_final_sha256": "124465e682ee54c98d51d0e168160132b54fca33f2b752674c5fe7a88be3e9e4",
+          "actual_fe_v3_sha256": "d3da7d8abfcfbdcc84247bbddf9717cb479d99b24b47f841bd101349a86cfd01",
+          "final_matches": false,
+          "reported_base_sha256": "c7bb7115ce4ffd143a2a115cbe066194ec904e00042cb2f900a05ee71b57b016",
+          "actual_fe_v2_sha256": "c7bb7115ce4ffd143a2a115cbe066194ec904e00042cb2f900a05ee71b57b016",
+          "base_matches": true
+        }
+      ]
+    }
+  }
+}
