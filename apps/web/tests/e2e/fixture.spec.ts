@@ -524,7 +524,7 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
       }
     }
 
-    // Also audit /writing, /speaking, /mock, /settings, /bank, /admin, and / at 1440px Dark & 390px Light
+    // Also audit /writing, /speaking, /mock, /settings, /bank, /admin, and / at 1440px Dark & 320px Light
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'dark' });
     for (const route of [
@@ -541,6 +541,24 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
         document.documentElement.setAttribute('data-theme', 'dark'),
       );
       await assertAntiSlopAndA11y(page, `${route}@1440px-dark`);
+    }
+
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const route of [
+      '/',
+      '/writing',
+      '/speaking',
+      '/mock',
+      '/settings',
+      '/bank',
+      '/admin',
+    ]) {
+      await page.goto(route);
+      await page.evaluate(() =>
+        document.documentElement.setAttribute('data-theme', 'light'),
+      );
+      await assertAntiSlopAndA11y(page, `${route}@320px-light`);
     }
   });
 
@@ -559,6 +577,19 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
     await expect(
       page.getByTestId('load-unicode-crlf-sample-button'),
     ).toHaveCount(0);
+    await expect(page.getByTestId('essay-editor-textarea')).toHaveAttribute(
+      'spellcheck',
+      'false',
+    );
+    await expect(page.getByTestId('essay-editor-textarea')).toHaveAttribute(
+      'autocorrect',
+      'off',
+    );
+    await expect(page.getByTestId('essay-editor-textarea')).toHaveAttribute(
+      'autocapitalize',
+      'off',
+    );
+    await expect(page.getByTestId('essay-word-target')).toContainText('250+');
 
     // FE-QA-003: Experimental capability disables Mock mode and blocks Mock submission
     await page
@@ -626,5 +657,60 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
     await expect(page.getByTestId('practice-guidance-box')).not.toContainText(
       'Gợi ý luyện tập',
     );
+
+    // Stage 01 Bucket A: /bank English Only guidance localization + Speaking Part 1 deep-link + 320px mobile drawer Sign-Out + 1.0-9.0 dispute band + Overview history critique reopen
+    await page.goto('/bank');
+    const part1Card = page.getByTestId('bank-item-spk-p1-daily-routines-01');
+    await expect(part1Card).toContainText('Practice guidance:');
+    await expect(part1Card).not.toContainText('VI Giải thích:');
+    await part1Card.getByRole('link', { name: /Open practice desk/i }).click();
+
+    await expect(page).toHaveURL(
+      /\/speaking\?part=part1&prompt=spk-p1-daily-routines-01/,
+    );
+    await expect(page.getByTestId('speaking-radio-part1')).toBeChecked();
+    await expect(page.getByTestId('speaking-part-target-window')).toContainText(
+      '20-30s',
+    );
+
+    await page
+      .getByTestId('speaking-transcript-textarea')
+      .fill(
+        'synthetic_input; not an accuracy measurement. I prefer quiet study spaces in the morning because deep reading requires minimal distraction.',
+      );
+    await page.getByTestId('submit-speaking-button').click();
+    await expect(
+      page.getByTestId('assessment-quality-explanation'),
+    ).toBeVisible();
+    await expect(page.getByTestId('critique-next-steps-bar')).toBeVisible();
+
+    // Dispute band select now supports full 1.0..9.0 canonical range (test 4.5)
+    await page.getByTestId('report-wrong-FC').click();
+    await expect(page.getByTestId('dispute-dialog')).toBeVisible();
+    await page.getByTestId('dispute-band-select').selectOption('4.5');
+    await page.getByTestId('dispute-cancel-button').click();
+
+    // Overview Submission History reopen critique via SPA navigation + dynamic route <title> + 320px mobile drawer Sign-Out parity
+    await page.locator('.desktop-rail nav a[href="/"]').click();
+    await page.waitForURL('**/');
+    await expect(page).toHaveTitle(/Overview & History \| IELTS AI Lab/);
+    const inspectBtn = page.locator('[data-testid^="history-inspect-"]').first();
+    await expect(inspectBtn).toBeVisible();
+    await inspectBtn.click();
+    await expect(
+      page.getByTestId('overview-inspected-critique-panel'),
+    ).toBeVisible();
+    await page.getByTestId('close-inspected-critique-button').click();
+    await expect(
+      page.getByTestId('overview-inspected-critique-panel'),
+    ).toHaveCount(0);
+
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.getByTestId('mobile-menu-trigger').click();
+    await expect(
+      page.getByTestId('mobile-active-session-card'),
+    ).toBeVisible();
+    await expect(page.getByTestId('mobile-logout-button')).toBeVisible();
+    await page.getByTestId('mobile-menu-close').click();
   });
 });

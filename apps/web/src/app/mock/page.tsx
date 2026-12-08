@@ -139,14 +139,17 @@ export default function SkillMockPage() {
             </thead>
             <tbody>
               <tr>
-                <th scope="row" data-label="Check">
-                  Protocol & Model
+                <th
+                  scope="row"
+                  data-label={locale === 'vi' ? 'Hạng mục' : 'Check'}
+                >
+                  {locale === 'vi' ? 'Giao thức & Model' : 'Protocol & Model'}
                 </th>
-                <td data-label="Status">
+                <td data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}>
                   <strong>{activeCap?.status ?? 'unavailable'}</strong> (Mock ready:{' '}
                   <strong>{mockReady ? 'YES' : 'NO'}</strong>)
                 </td>
-                <td data-label="Behavior">
+                <td data-label={locale === 'vi' ? 'Chi tiết xử lý' : 'Behavior'}>
                   {activeCap?.reason ??
                     (locale === 'vi'
                       ? 'Chưa kết nối được /api/v1/capabilities.'
@@ -154,31 +157,42 @@ export default function SkillMockPage() {
                 </td>
               </tr>
               <tr>
-                <th scope="row" data-label="Check">
+                <th
+                  scope="row"
+                  data-label={locale === 'vi' ? 'Hạng mục' : 'Check'}
+                >
                   {locale === 'vi' ? 'Hạn mức dùng chung' : 'Shared Quota'}
                 </th>
-                <td data-label="Status" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}
+                  className="tabular-readout"
+                >
                   {quota
                     ? `available=${quota.shared.available} (${quota.shared.verification})`
                     : locale === 'vi'
                       ? 'Chưa xác minh từ máy chủ'
                       : 'Unverified from server'}
                 </td>
-                <td data-label="Behavior">
+                <td data-label={locale === 'vi' ? 'Chi tiết xử lý' : 'Behavior'}>
                   {locale === 'vi'
                     ? 'Khi hết hạn mức hoặc thiếu model, bài làm được lưu ở trạng thái saved/deferred chứ không hạ cấp sang model yếu hơn.'
                     : 'If quota is exhausted or model is offline, submissions are saved as deferred rather than silently downgrading models.'}
                 </td>
               </tr>
               <tr>
-                <th scope="row" data-label="Check">
-                  Azure Speech Policy
+                <th
+                  scope="row"
+                  data-label={locale === 'vi' ? 'Hạng mục' : 'Check'}
+                >
+                  {locale === 'vi'
+                    ? 'Chính sách Azure Speech'
+                    : 'Azure Speech Policy'}
                 </th>
-                <td data-label="Status">
+                <td data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}>
                   Daily: <strong>{dailyAzureOptIn ? 'ON' : 'OFF (Default)'}</strong> |
                   Advanced: <strong>{advancedAzureOptIn ? 'OPT-IN' : 'OFF'}</strong>
                 </td>
-                <td data-label="Behavior">
+                <td data-label={locale === 'vi' ? 'Chi tiết xử lý' : 'Behavior'}>
                   {locale === 'vi'
                     ? 'Luyện hằng ngày (Daily) tắt Azure mặc định để bảo vệ hạn mức âm thanh; chế độ Advanced chỉ bật khi bạn chủ động opt-in.'
                     : 'Daily practice keeps Azure Speech off by default; Advanced enables it only on explicit opt-in.'}

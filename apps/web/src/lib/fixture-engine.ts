@@ -1231,6 +1231,7 @@ export class StatefulFixtureEngine {
     transcript: string;
     hasVerifiedAudioBlob: boolean;
     durationMs: number;
+    mode?: 'daily' | 'mock';
   }): AssessmentResponse {
     const byok = this.getByokStatus(params.userId);
     const hasPron =
@@ -1255,9 +1256,13 @@ export class StatefulFixtureEngine {
       });
     }
 
-    return {
-      assessment_id: makeDeterministicUuid('2229', ++this.seq),
-      submission_id: makeDeterministicUuid('1119', ++this.seq),
+    const assessmentId = makeDeterministicUuid('2229', ++this.seq);
+    const submissionId = makeDeterministicUuid('1119', ++this.seq);
+    const jobId = makeDeterministicUuid('3339', ++this.seq);
+
+    const result: AssessmentResponse = {
+      assessment_id: assessmentId,
+      submission_id: submissionId,
       quality: hasPron ? 'provisional' : 'incomplete',
       overall_estimate: hasPron ? (words >= 80 ? 6.5 : 6.0) : null,
       criteria: [
@@ -1319,11 +1324,26 @@ export class StatefulFixtureEngine {
       ],
       versions: {
         rubric: 'ielts-speaking-v1',
-        protocol: 'sw-speaking-practice-v1',
+        protocol: params.mode
+          ? `sw-speaking-${params.mode}-v1`
+          : 'sw-speaking-practice-v1',
         model: 'deterministic-synthetic-stub-v1',
         calibration: null,
       },
     };
+
+    this.jobs.set(jobId, {
+      jobId,
+      assessmentId,
+      submissionId,
+      userId: params.userId,
+      state: 'succeeded',
+      reasonCode: null,
+      retryAfterSeconds: null,
+      pollCount: 1,
+    });
+    this.assessments.set(assessmentId, structuredClone(result));
+    return result;
   }
 
   private synthesizeAssessment(

@@ -2,11 +2,19 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { AssessmentCritiqueSheet } from '@/components/AssessmentCritiqueSheet';
 import { useLab } from '@/components/LabProvider';
-import { type PracticeMode } from '@/lib/contracts';
-import { type LocalHistorySummary } from '@/lib/draft-idempotency';
+import { type AssessmentResponse, type PracticeMode } from '@/lib/contracts';
+import {
+  countWritingWords,
+  type LocalHistorySummary,
+} from '@/lib/draft-idempotency';
 import { SYNTHETIC_FIXTURE_ACCOUNTS } from '@/lib/fixture-engine';
-import { UI_COPY } from '@/lib/i18n';
+import {
+  localizeApiErrorMessage,
+  SYNTHETIC_QUESTION_BANK,
+  UI_COPY,
+} from '@/lib/i18n';
 
 export default function OverviewPage() {
   const {
@@ -14,6 +22,8 @@ export default function OverviewPage() {
     adapterMode,
     apiClient,
     session,
+    sessionLoading,
+    logoutPending,
     handleLoginSuccess,
     handleLogout,
     draftStore,
@@ -29,6 +39,7 @@ export default function OverviewPage() {
   const [inviteCode, setInviteCode] = useState<string>('INV-SW-2026-DEMO');
   const [emailErr, setEmailErr] = useState<string | null>(null);
   const [passErr, setPassErr] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [loginApiErr, setLoginApiErr] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState<boolean>(false);
 
@@ -39,10 +50,22 @@ export default function OverviewPage() {
   const [priorBand, setPriorBand] = useState<string>('');
   const [modeFilter, setModeFilter] = useState<'all' | PracticeMode>('all');
   const [historyItems, setHistoryItems] = useState<LocalHistorySummary[]>([]);
+  const [inspectedHistoryItem, setInspectedHistoryItem] =
+    useState<LocalHistorySummary | null>(null);
+  const [inspectedAssessment, setInspectedAssessment] =
+    useState<AssessmentResponse | null>(null);
+  const [inspectLoadingId, setInspectLoadingId] = useState<string | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
 
   const activeUserId = session?.user.user_id ?? null;
+  const activeUserIdRef = useRef<string | null>(activeUserId);
+  activeUserIdRef.current = activeUserId;
 
   useEffect(() => {
+    setInspectedHistoryItem(null);
+    setInspectedAssessment(null);
+    setInspectLoadingId(null);
+    setInspectError(null);
     if (!activeUserId) {
       setHistoryItems([]);
       setTargetBand('7.5');
@@ -112,9 +135,50 @@ export default function OverviewPage() {
       draftStore.wipeScope({ kind: 'guest' }, { includeConsent: false });
       handleLoginSuccess(res.data);
     } else {
-      setLoginApiErr(`${res.error.message} (${res.error.code})`);
-      announceAssertive(res.error.message);
+      const localized = localizeApiErrorMessage(res.error, locale);
+      setLoginApiErr(`${localized} (${res.error.code})`);
+      announceAssertive(localized);
     }
+  };
+
+  const resolvePracticeHref = (skill: string, task: string, promptId?: string) => {
+    if (skill === 'speaking') {
+      const params = new URLSearchParams({ part: task });
+      if (promptId) params.set('prompt', promptId);
+      return `/speaking?${params.toString()}`;
+    }
+    return task === 'task2' ? '/writing/task2' : '/writing';
+  };
+
+  const handleInspectHistoryItem = async (item: LocalHistorySummary) => {
+    const requestedUserId = activeUserIdRef.current;
+    if (!requestedUserId) return;
+    setInspectLoadingId(item.assessmentId);
+    setInspectError(null);
+    const res = await apiClient.getAssessmentResult(item.assessmentId);
+    if (activeUserIdRef.current !== requestedUserId) return;
+    setInspectLoadingId(null);
+
+    if (res.ok) {
+      setInspectedHistoryItem(item);
+      setInspectedAssessment(res.data);
+      announcePolite(
+        locale === 'vi'
+          ? `Đã mở lại phiếu nhận xét ${item.promptTitle}.`
+          : `Loaded saved critique sheet for ${item.promptTitle}.`,
+      );
+      return;
+    }
+
+    setInspectedHistoryItem(null);
+    setInspectedAssessment(null);
+    const localized = localizeApiErrorMessage(res.error, locale);
+    const msg =
+      locale === 'vi'
+        ? `Không tải lại được phiếu chi tiết từ máy chủ cho mã ${item.assessmentId}: ${localized} [${res.error.code}]. Bạn vẫn có thể bấm Luyện lại để mở bàn học.`
+        : `Could not reload full critique from backend for ${item.assessmentId}: ${localized} [${res.error.code}]. You can still select Practice again to open the desk.`;
+    setInspectError(msg);
+    announceAssertive(msg);
   };
 
   const handleSaveBandSignal = (e: React.FormEvent) => {
@@ -217,13 +281,58 @@ export default function OverviewPage() {
             : 'Invitation-Only Session & Account Isolation'}
         </h2>
 
-        {session ? (
+        {sessionLoading && !session ? (
+          <div
+            className="callout-box stack-sm"
+            role="status"
+            data-testid="overview-session-hydrating"
+          >
+            <strong>
+              {locale === 'vi'
+                ? 'Đang khôi phục phiên đăng nhập...'
+                : 'Restoring active session...'}
+            </strong>
+            <small>
+              {locale === 'vi'
+                ? 'Đang xác minh phiên cookie hiện tại trước khi nạp bản nháp và lịch sử riêng của tài khoản.'
+                : 'Verifying your active session cookie before loading account-isolated drafts and history.'}
+            </small>
+          </div>
+        ) : session ? (
           <div className="stack-md" data-testid="overview-signed-in-panel">
-            <p>
-              {locale === 'vi' ? 'Đang đăng nhập:' : 'Signed in as:'}{' '}
-              <strong data-testid="signed-in-email">{session.user.email}</strong> (
-              {session.user.display_name})
-            </p>
+            <div
+              className="row-wrap"
+              style={{ justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <p>
+                {locale === 'vi' ? 'Đang đăng nhập:' : 'Signed in as:'}{' '}
+                <strong data-testid="signed-in-email">{session.user.email}</strong> (
+                {session.user.display_name})
+              </p>
+              <div className="stack-sm">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={logoutPending}
+                  onClick={() => void handleLogout()}
+                  aria-describedby={`${baseId}-ov-logout-micro`}
+                  data-testid="overview-logout-button"
+                >
+                  {logoutPending
+                    ? locale === 'vi'
+                      ? 'Đang đăng xuất...'
+                      : 'Signing out...'
+                    : locale === 'vi'
+                      ? 'Đăng xuất phiên này'
+                      : 'Sign out of session'}
+                </button>
+                <span id={`${baseId}-ov-logout-micro`} className="microtext">
+                  {locale === 'vi'
+                    ? 'Thu hồi phiên trên máy chủ và xóa dữ liệu tạm của tài khoản này trên trình duyệt.'
+                    : 'Revokes the server session and clears local drafts for this account.'}
+                </span>
+              </div>
+            </div>
 
             {activeDrafts.length > 0 && (
               <div className="callout-box stack-sm" data-testid="user-active-drafts">
@@ -232,12 +341,53 @@ export default function OverviewPage() {
                     ? `Bạn có ${activeDrafts.length} bản nháp đang lưu trên thiết bị cho riêng tài khoản này:`
                     : `You have ${activeDrafts.length} local draft(s) isolated to this account:`}
                 </strong>
-                <ul>
-                  {activeDrafts.map((d) => (
-                    <li key={`${d.task}-${d.promptId}`}>
-                      {d.task.toUpperCase()} ({d.mode}) - {copy.draftStatus[d.status]}
-                    </li>
-                  ))}
+                <ul className="stack-sm">
+                  {activeDrafts.map((d) => {
+                    const promptMeta = SYNTHETIC_QUESTION_BANK.find(
+                      (p) => p.id === d.promptId,
+                    );
+                    const promptTitle = promptMeta
+                      ? locale === 'vi'
+                        ? promptMeta.titleVi
+                        : promptMeta.titleEn
+                      : d.promptId;
+                    const wordCount = countWritingWords(d.answerText);
+                    const resumeHref = resolvePracticeHref(
+                      d.skill,
+                      d.task,
+                      d.promptId,
+                    );
+                    const draftResumeMicroId = `${baseId}-resume-${d.task}-${d.promptId}`;
+                    return (
+                      <li key={`${d.task}-${d.promptId}`} className="stack-sm">
+                        <span>
+                          <strong>{d.task.toUpperCase()}</strong> ({d.mode}) -{' '}
+                          {promptTitle} -{' '}
+                          <span className="tabular-readout">
+                            {wordCount} {locale === 'vi' ? 'từ' : 'words'}
+                          </span>{' '}
+                          - {copy.draftStatus[d.status]}
+                        </span>
+                        <div>
+                          <Link
+                            href={resumeHref}
+                            className="btn"
+                            aria-describedby={draftResumeMicroId}
+                            data-testid={`resume-draft-${d.task}-${d.promptId}`}
+                          >
+                            {locale === 'vi'
+                              ? 'Tiếp tục bản nháp'
+                              : 'Continue draft'}
+                          </Link>
+                          <span id={draftResumeMicroId} className="microtext">
+                            {locale === 'vi'
+                              ? `Mở ${resumeHref} với nội dung đã lưu cục bộ.`
+                              : `Opens ${resumeHref} with your locally saved text.`}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -357,6 +507,20 @@ export default function OverviewPage() {
                   setEmail(e.target.value);
                   if (emailErr && e.target.value.includes('@')) setEmailErr(null);
                 }}
+                onBlur={() => {
+                  if (email.length > 0 && !email.includes('@')) {
+                    setEmailErr(
+                      locale === 'vi'
+                        ? 'Vui lòng nhập địa chỉ email hợp lệ.'
+                        : 'Please enter a valid email address.',
+                    );
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="login-email-input"
               />
               <span id={`${baseId}-email-micro`} className="microtext">
@@ -379,7 +543,7 @@ export default function OverviewPage() {
                 ref={passRef}
                 id={`${baseId}-login-pass`}
                 name="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 minLength={8}
                 required
@@ -394,8 +558,45 @@ export default function OverviewPage() {
                   setPassword(e.target.value);
                   if (passErr && e.target.value.length >= 8) setPassErr(null);
                 }}
+                onBlur={() => {
+                  if (password.length > 0 && password.length < 8) {
+                    setPassErr(
+                      locale === 'vi'
+                        ? 'Mật khẩu cần ít nhất 8 ký tự.'
+                        : 'Password must be at least 8 characters.',
+                    );
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="login-password-input"
               />
+              <div className="stack-sm">
+                <button
+                  type="button"
+                  className="btn"
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-describedby={`${baseId}-toggle-pass-micro`}
+                  data-testid="toggle-password-visibility"
+                >
+                  {showPassword
+                    ? locale === 'vi'
+                      ? 'Ẩn mật khẩu'
+                      : 'Hide password'
+                    : locale === 'vi'
+                      ? 'Hiện mật khẩu'
+                      : 'Show password'}
+                </button>
+                <span id={`${baseId}-toggle-pass-micro`} className="microtext">
+                  {locale === 'vi'
+                    ? 'Lưu ý: Bật hiện mật khẩu sẽ hiển thị trực tiếp ký tự trên màn hình.'
+                    : 'Note: Showing your password displays the characters on screen.'}
+                </span>
+              </div>
               <span id={`${baseId}-pass-micro`} className="microtext">
                 {locale === 'vi'
                   ? 'Thiết lập phiên cookie HttpOnly SameSite=Lax và cấp mã CSRF.'
@@ -423,6 +624,11 @@ export default function OverviewPage() {
                 aria-invalid="false"
                 aria-describedby={`${baseId}-inv-micro`}
                 onChange={(e) => setInviteCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="login-invite-input"
               />
               <span id={`${baseId}-inv-micro`} className="microtext">
@@ -554,49 +760,175 @@ export default function OverviewPage() {
             </p>
           </div>
         ) : (
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby={`${baseId}-hist-caption`}
-            className="table-wrapper"
-          >
-            <table className="data-table" data-testid="history-table">
-              <caption id={`${baseId}-hist-caption`}>
-                {locale === 'vi'
-                  ? 'Danh sách bài đã chấm của tài khoản hiện tại'
-                  : 'Completed assessments for current account'}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">{locale === 'vi' ? 'Đề bài' : 'Prompt'}</th>
-                  <th scope="col">{locale === 'vi' ? 'Chế độ' : 'Mode'}</th>
-                  <th scope="col">{locale === 'vi' ? 'Giao thức' : 'Protocol'}</th>
-                  <th scope="col">
-                    {locale === 'vi'
-                      ? 'Ước lượng bài đơn lẻ'
-                      : 'Single-Task Estimate'}
-                  </th>
-                  <th scope="col">{locale === 'vi' ? 'Chất lượng' : 'Quality'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredHistory.map((item) => (
-                  <tr key={item.assessmentId}>
-                    <th scope="row" data-label="Prompt">
-                      {item.promptTitle}
+          <div className="stack-md">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby={`${baseId}-hist-caption`}
+              className="table-wrapper"
+            >
+              <table className="data-table" data-testid="history-table">
+                <caption id={`${baseId}-hist-caption`}>
+                  {locale === 'vi'
+                    ? 'Danh sách bài đã chấm của tài khoản hiện tại'
+                    : 'Completed assessments for current account'}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{locale === 'vi' ? 'Đề bài' : 'Prompt'}</th>
+                    <th scope="col">{locale === 'vi' ? 'Chế độ' : 'Mode'}</th>
+                    <th scope="col">{locale === 'vi' ? 'Giao thức' : 'Protocol'}</th>
+                    <th scope="col">
+                      {locale === 'vi'
+                        ? 'Ước lượng bài đơn lẻ'
+                        : 'Single-Task Estimate'}
                     </th>
-                    <td data-label="Mode">{item.mode.toUpperCase()}</td>
-                    <td data-label="Protocol">{item.protocol}</td>
-                    <td data-label="Estimate" className="tabular-readout">
-                      {item.overallEstimate === null
-                        ? 'null (Withheld)'
-                        : `Band ${item.overallEstimate.toFixed(1)}`}
-                    </td>
-                    <td data-label="Quality">{item.quality}</td>
+                    <th scope="col">{locale === 'vi' ? 'Chất lượng' : 'Quality'}</th>
+                    <th scope="col">{locale === 'vi' ? 'Thời điểm' : 'Recorded'}</th>
+                    <th scope="col">{locale === 'vi' ? 'Thao tác' : 'Actions'}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredHistory.map((item) => {
+                    const practiceHref = resolvePracticeHref(item.skill, item.task);
+                    const isLoadingThis = inspectLoadingId === item.assessmentId;
+                    const formattedTime = item.createdAtIso
+                      ? item.createdAtIso.slice(0, 16).replace('T', ' ')
+                      : '';
+                    return (
+                      <tr key={item.assessmentId}>
+                        <th
+                          scope="row"
+                          data-label={locale === 'vi' ? 'Đề bài' : 'Prompt'}
+                        >
+                          {item.promptTitle}
+                        </th>
+                        <td data-label={locale === 'vi' ? 'Chế độ' : 'Mode'}>
+                          {item.mode.toUpperCase()}
+                        </td>
+                        <td data-label={locale === 'vi' ? 'Giao thức' : 'Protocol'}>
+                          {item.protocol}
+                        </td>
+                        <td
+                          data-label={
+                            locale === 'vi'
+                              ? 'Ước lượng bài đơn lẻ'
+                              : 'Single-Task Estimate'
+                          }
+                          className="tabular-readout"
+                        >
+                          {item.overallEstimate === null
+                            ? locale === 'vi'
+                              ? 'null (Để trống)'
+                              : 'null (Withheld)'
+                            : `Band ${item.overallEstimate.toFixed(1)}`}
+                        </td>
+                        <td data-label={locale === 'vi' ? 'Chất lượng' : 'Quality'}>
+                          {item.quality}
+                        </td>
+                        <td
+                          data-label={locale === 'vi' ? 'Thời điểm' : 'Recorded'}
+                          className="tabular-readout"
+                        >
+                          {formattedTime}
+                        </td>
+                        <td data-label={locale === 'vi' ? 'Thao tác' : 'Actions'}>
+                          <div className="row-wrap">
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={isLoadingThis}
+                              onClick={() => void handleInspectHistoryItem(item)}
+                              aria-describedby={`${baseId}-hist-actions-micro`}
+                              data-testid={`history-inspect-${item.assessmentId}`}
+                            >
+                              {isLoadingThis
+                                ? locale === 'vi'
+                                  ? 'Đang tải...'
+                                  : 'Loading...'
+                                : locale === 'vi'
+                                  ? 'Xem nhận xét'
+                                  : 'View critique'}
+                            </button>
+                            <Link
+                              href={practiceHref}
+                              className="btn"
+                              aria-describedby={`${baseId}-hist-actions-micro`}
+                              data-testid={`history-practice-${item.assessmentId}`}
+                            >
+                              {locale === 'vi' ? 'Luyện lại' : 'Practice again'}
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <span id={`${baseId}-hist-actions-micro`} className="microtext">
+              {locale === 'vi'
+                ? 'Xem nhận xét tải lại kết quả GET /api/v1/assessments/{id} và đối chiếu nguyên văn với bài nộp gốc; Luyện lại mở bàn học tương ứng.'
+                : 'View critique fetches GET /api/v1/assessments/{id} and verifies quotes against your saved raw answer; Practice again opens the desk.'}
+            </span>
+
+            {inspectError && (
+              <div
+                className="callout-box"
+                role="alert"
+                data-testid="history-inspect-error"
+              >
+                {inspectError}
+              </div>
+            )}
+
+            {inspectedAssessment && inspectedHistoryItem && (
+              <div
+                className="stack-md"
+                data-testid="overview-inspected-critique-panel"
+              >
+                <div
+                  className="row-wrap"
+                  style={{ justifyContent: 'space-between', alignItems: 'center' }}
+                >
+                  <h3>
+                    {locale === 'vi'
+                      ? `Đang xem lại: ${inspectedHistoryItem.promptTitle}`
+                      : `Reviewing saved critique: ${inspectedHistoryItem.promptTitle}`}
+                  </h3>
+                  <div className="stack-sm">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setInspectedHistoryItem(null);
+                        setInspectedAssessment(null);
+                      }}
+                      aria-describedby={`${baseId}-close-inspect-micro`}
+                      data-testid="close-inspected-critique-button"
+                    >
+                      {locale === 'vi' ? 'Đóng phiếu xem lại' : 'Close critique'}
+                    </button>
+                    <span
+                      id={`${baseId}-close-inspect-micro`}
+                      className="microtext"
+                    >
+                      {locale === 'vi'
+                        ? 'Ẩn phiếu nhận xét đang mở mà không xóa mục lịch sử.'
+                        : 'Collapses the open critique sheet while keeping your history entry.'}
+                    </span>
+                  </div>
+                </div>
+                <AssessmentCritiqueSheet
+                  originalText={inspectedHistoryItem.rawAnswer}
+                  assessment={inspectedAssessment}
+                  practiceAgainHref={resolvePracticeHref(
+                    inspectedHistoryItem.skill,
+                    inspectedHistoryItem.task,
+                  )}
+                />
+              </div>
+            )}
           </div>
         )}
       </section>

@@ -26,14 +26,18 @@ import {
   resolveSubmissionProviderId,
 } from '@/lib/contracts';
 import {
+  type CurrentDeskSubmitState,
   DraftFileReadCoordinator,
+  type DraftFileReadToken,
   type DraftSaveStatus,
   type DraftScope,
   GUEST_STORAGE_ACTOR_ID,
   ScopedDraftAutosaveScheduler,
+  type SubmitOperationIdentity,
   computeStableElapsedSeconds,
   countWritingWords,
   formatMinutesSeconds,
+  isSubmitOperationActive,
 } from '@/lib/draft-idempotency';
 import {
   localizeApiErrorMessage,
@@ -235,6 +239,21 @@ interface InFlightSubmissionState {
   readonly locale: 'vi' | 'en';
 }
 
+type PendingRawFileOutcome =
+  | {
+      readonly status: 'loaded';
+      readonly text: string;
+      readonly startedAtRevision: number;
+      readonly committedRevision: number;
+    }
+  | { readonly status: 'invalidated' }
+  | { readonly status: 'failed' };
+
+interface PendingRawFileLoadEntry {
+  readonly token: DraftFileReadToken;
+  readonly promise: Promise<PendingRawFileOutcome>;
+}
+
 export function WritingDesk({
   fixedTask,
   initialMode,
@@ -302,6 +321,12 @@ export function WritingDesk({
   );
 
   const activeUserId = session?.user.user_id ?? GUEST_STORAGE_ACTOR_ID;
+  const currentAuthEpoch = apiClient.getAuthEpoch();
+  const activeActorKey = `${activeUserId}::${currentAuthEpoch}`;
+  const [hydratedActorKey, setHydratedActorKey] = useState<string | null>(null);
+  const isSessionHydrating =
+    sessionLoading || hydratedActorKey !== activeActorKey;
+
   const draftScope = useMemo<DraftScope>(
     () => ({
       userId: activeUserId,
@@ -329,18 +354,35 @@ export function WritingDesk({
   latestAnswerRef.current = answerText;
   const modeRef = useRef<PracticeMode>(mode);
   modeRef.current = mode;
-  const pendingRawFileLoadRef = useRef<Promise<string | null> | null>(null);
+  const moduleKindRef = useRef<'academic' | 'general'>(moduleKind);
+  moduleKindRef.current = moduleKind;
+  const defaultCloudConsentRef = useRef<boolean>(defaultCloudConsent);
+  defaultCloudConsentRef.current = defaultCloudConsent;
+  const pendingRawFileLoadRef = useRef<PendingRawFileLoadEntry | null>(null);
   const rawTxtInputRef = useRef<HTMLInputElement | null>(null);
+  const [isRawFileReading, setIsRawFileReading] = useState<boolean>(false);
+  const [rawFileError, setRawFileError] = useState<string | null>(null);
   const [submittedAnswerSnapshot, setSubmittedAnswerSnapshot] =
     useState<string>('');
+  const submittedAnswerSnapshotRef = useRef<string>('');
+  submittedAnswerSnapshotRef.current = submittedAnswerSnapshot;
   const [draftStatus, setDraftStatus] = useState<DraftSaveStatus>('unsaved');
+  const draftStatusRef = useRef<DraftSaveStatus>('unsaved');
+  draftStatusRef.current = draftStatus;
 
   const [startedAtMs, setStartedAtMs] = useState<number>(() => Date.now());
+  const startedAtMsRef = useRef<number>(startedAtMs);
+  startedAtMsRef.current = startedAtMs;
   const [elapsedBeforePauseMs, setElapsedBeforePauseMs] = useState<number>(0);
+  const elapsedBeforePauseMsRef = useRef<number>(elapsedBeforePauseMs);
+  elapsedBeforePauseMsRef.current = elapsedBeforePauseMs;
   const [timerRunning, setTimerRunning] = useState<boolean>(true);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
   const [chartInfo, setChartInfo] = useState<ChartInspectionResult | null>(null);
+  const chartInfoRef = useRef<ChartInspectionResult | null>(null);
+  chartInfoRef.current = chartInfo;
+  const chartInspectGenRef = useRef<number>(0);
 
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<ClassifiedApiError | null>(null);
@@ -350,27 +392,30 @@ export function WritingDesk({
     null,
   );
 
+  const isMountedRef = useRef<boolean>(true);
   const invalidatePendingFileRead = useCallback(() => {
     fileReadCoordinator.invalidate();
     pendingRawFileLoadRef.current = null;
+    if (isMountedRef.current) {
+      setIsRawFileReading(false);
+    }
   }, [fileReadCoordinator]);
 
   const answerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const preHydrationEditRef = useRef<{
-    task: 'task1' | 'task2';
-    promptId: string;
-    promptText: string;
-    answerText: string;
-    mode: PracticeMode;
-  } | null>(null);
   const hasCompletedInitialHydrationRef = useRef<boolean>(false);
   const lastHydratedScopeKeyRef = useRef<string>('');
   const pendingAuthExpiryErrorRef = useRef<ClassifiedApiError | null>(null);
+  const cancelEpochRef = useRef<number>(0);
+  const draftRevisionRef = useRef<number>(0);
   const submitGenerationRef = useRef<number>(0);
   const activeSubmitGenRef = useRef<number>(0);
   const sessionResetEpochRef = useRef<number>(0);
   const sessionLoadingRef = useRef<boolean>(sessionLoading);
   sessionLoadingRef.current = sessionLoading;
+  const activeActorKeyRef = useRef<string>(activeActorKey);
+  activeActorKeyRef.current = activeActorKey;
+  const isSessionHydratingRef = useRef<boolean>(isSessionHydrating);
+  isSessionHydratingRef.current = isSessionHydrating;
   const activeScopeRef = useRef<DraftScope>(draftScope);
   activeScopeRef.current = draftScope;
   const activeUserIdRef = useRef<string>(activeUserId);
@@ -480,14 +525,21 @@ export function WritingDesk({
     });
   }
 
-  // Cancel active polls, timers, file reads, and in-flight submit promises on logout/session reset and unmount
+  // Cancel active polls, timers, file reads, chart inspections, and in-flight submit promises on logout/session reset and unmount
   useEffect(() => {
+    isMountedRef.current = true;
     fileReadCoordinator.mount();
     const unsub = subscribeSessionReset((event) => {
       sessionResetEpochRef.current += 1;
+      cancelEpochRef.current += 1;
+      draftRevisionRef.current += 1;
+      chartInspectGenRef.current += 1;
       invalidatePendingFileRead();
+      if (rawTxtInputRef.current) {
+        rawTxtInputRef.current.value = '';
+      }
       lastHydratedScopeKeyRef.current = '';
-      preHydrationEditRef.current = null;
+      setHydratedActorKey(null);
       submitGenerationRef.current += 1;
       activeSubmitGenRef.current = 0;
       setInFlightSubmission(null);
@@ -495,6 +547,8 @@ export function WritingDesk({
       autosaveScheduler.cancelAll();
       setActiveAttempt(null);
       setAnswerError(null);
+      setRawFileError(null);
+      setChartInfo(null);
 
       if (event.kind === 'unauthorized') {
         if (activeScopeRef.current.userId !== GUEST_STORAGE_ACTOR_ID) {
@@ -512,11 +566,14 @@ export function WritingDesk({
     });
     return () => {
       unsub();
+      isMountedRef.current = false;
       fileReadCoordinator.unmount();
       pendingRawFileLoadRef.current = null;
       sessionResetEpochRef.current += 1;
+      cancelEpochRef.current += 1;
+      draftRevisionRef.current += 1;
+      chartInspectGenRef.current += 1;
       pendingAuthExpiryErrorRef.current = null;
-      preHydrationEditRef.current = null;
       submitGenerationRef.current += 1;
       activeSubmitGenRef.current = 0;
       pollControllerRef.current?.cancelActive();
@@ -531,8 +588,8 @@ export function WritingDesk({
     subscribeSessionReset,
   ]);
 
-  // Hydrate user+prompt isolated draft once initial auth hydration settles or whenever user/task/prompt scope changes,
-  // without wiping active results on a same-user background refreshSession()!
+  // Hydrate user+prompt isolated draft once initial auth hydration settles or whenever user/epoch/task/prompt scope changes,
+  // with zero guest-to-user pre-hydration carryover and without wiping active results on a same-user background refreshSession()!
   useEffect(() => {
     let urlModeOverride: PracticeMode | null = null;
     if (typeof window !== 'undefined') {
@@ -555,16 +612,11 @@ export function WritingDesk({
       if (urlModeOverride) {
         setMode(urlModeOverride);
       }
-      const pending = preHydrationEditRef.current;
-      if (
-        !pending ||
-        pending.task !== draftScope.task ||
-        pending.promptId !== draftScope.promptId
-      ) {
-        setPromptText(activeBankItem.promptEn);
-        setAnswerText('');
-        setDraftStatus('unsaved');
-      }
+      setPromptText(activeBankItem.promptEn);
+      latestPromptRef.current = activeBankItem.promptEn;
+      setAnswerText('');
+      latestAnswerRef.current = '';
+      setDraftStatus('unsaved');
       return;
     }
 
@@ -574,12 +626,21 @@ export function WritingDesk({
     }
 
     hasCompletedInitialHydrationRef.current = true;
-    const scopeKey = `${draftScope.userId}::${draftScope.task}::${draftScope.promptId}`;
+    const scopeKey = `${draftScope.userId}::${draftScope.task}::${draftScope.promptId}::${currentAuthEpoch}`;
+    setHydratedActorKey((prev) =>
+      prev === activeActorKey ? prev : activeActorKey,
+    );
     if (lastHydratedScopeKeyRef.current === scopeKey) {
       return;
     }
     lastHydratedScopeKeyRef.current = scopeKey;
+    cancelEpochRef.current += 1;
+    draftRevisionRef.current += 1;
+    chartInspectGenRef.current += 1;
     invalidatePendingFileRead();
+    if (rawTxtInputRef.current) {
+      rawTxtInputRef.current.value = '';
+    }
 
     const preservedAuthExpiryError = pendingAuthExpiryErrorRef.current;
     pendingAuthExpiryErrorRef.current = null;
@@ -591,36 +652,15 @@ export function WritingDesk({
     autosaveScheduler.cancelAll();
     setActiveAttempt(null);
     setAnswerError(null);
+    setRawFileError(null);
     setSubmitError(preservedAuthExpiryError);
     setChartInfo(null);
     setSubmittedAnswerSnapshot('');
 
-    const pendingPreHydration = preHydrationEditRef.current;
-    preHydrationEditRef.current = null;
-    if (
-      pendingPreHydration &&
-      pendingPreHydration.task === draftScope.task &&
-      pendingPreHydration.promptId === draftScope.promptId
-    ) {
-      const effectiveMode = urlModeOverride ?? pendingPreHydration.mode;
-      const nextStatus: DraftSaveStatus =
-        pendingPreHydration.answerText.length === 0 ? 'unsaved' : 'saved_local';
-      setPromptText(pendingPreHydration.promptText);
-      setAnswerText(pendingPreHydration.answerText);
-      setMode(effectiveMode);
-      setDraftStatus(nextStatus);
-      autosaveScheduler.saveImmediate(draftScope, {
-        mode: effectiveMode,
-        module: moduleKind,
-        promptText: pendingPreHydration.promptText,
-        answerText: pendingPreHydration.answerText,
-        status: nextStatus,
-      });
-      return;
-    }
-
     const saved = draftStore.loadDraft(draftScope);
     if (saved) {
+      latestPromptRef.current = saved.promptText;
+      latestAnswerRef.current = saved.answerText;
       setPromptText(saved.promptText);
       setAnswerText(saved.answerText);
       setMode(urlModeOverride ?? saved.mode);
@@ -630,6 +670,8 @@ export function WritingDesk({
       return;
     }
 
+    latestPromptRef.current = activeBankItem.promptEn;
+    latestAnswerRef.current = '';
     setPromptText(activeBankItem.promptEn);
     setAnswerText('');
     if (urlModeOverride) {
@@ -639,14 +681,15 @@ export function WritingDesk({
     setStartedAtMs(Date.now());
     setElapsedBeforePauseMs(0);
   }, [
+    activeActorKey,
     activeBankItem.promptEn,
     adapterMode,
     autosaveScheduler,
+    currentAuthEpoch,
     draftScope,
     draftStore,
     fixtureEngine,
     invalidatePendingFileRead,
-    moduleKind,
     sessionLoading,
     setFixtureScenario,
   ]);
@@ -670,6 +713,7 @@ export function WritingDesk({
 
   const cancelInFlightAttempt = useCallback(
     (options?: { clearAllResults?: boolean }) => {
+      cancelEpochRef.current += 1;
       submitGenerationRef.current += 1;
       activeSubmitGenRef.current = 0;
       setInFlightSubmission(null);
@@ -688,16 +732,12 @@ export function WritingDesk({
 
   const persistLocalEdit = useCallback(
     (nextPrompt: string, nextAnswer: string, nextMode: PracticeMode) => {
-      if (sessionLoading && !hasCompletedInitialHydrationRef.current) {
-        // Hold pre-hydration edits in memory without polluting guest localStorage before /auth/me settles
-        preHydrationEditRef.current = {
-          task: taskKind,
-          promptId: selectedPromptId,
-          promptText: nextPrompt,
-          answerText: nextAnswer,
-          mode: nextMode,
-        };
-        setDraftStatus(nextAnswer.length === 0 ? 'unsaved' : 'saved_local');
+      // Fail-closed ownership rule (FE-06-02): never store or migrate edits while session hydration is unresolved
+      if (
+        isSessionHydratingRef.current ||
+        sessionLoadingRef.current ||
+        !hasCompletedInitialHydrationRef.current
+      ) {
         return;
       }
       if (nextAnswer.length === 0) {
@@ -746,11 +786,8 @@ export function WritingDesk({
       draftStore,
       elapsedBeforePauseMs,
       moduleKind,
-      selectedPromptId,
-      sessionLoading,
       startedAtMs,
       submittedAnswerSnapshot,
-      taskKind,
     ],
   );
 
@@ -779,7 +816,7 @@ export function WritingDesk({
     capabilities === null &&
     capabilitiesError === null;
 
-  const cloudConsent = sessionLoading ? false : defaultCloudConsent;
+  const cloudConsent = isSessionHydrating ? false : defaultCloudConsent;
   const currentScopeKey = `${draftScope.userId}::${draftScope.task}::${draftScope.promptId}`;
   const isCurrentDraftSubmitting =
     inFlightSubmission !== null &&
@@ -812,52 +849,169 @@ export function WritingDesk({
   };
 
   const handleLoadRawTxtFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
-    const token = fileReadCoordinator.beginRead(draftScope);
-    cancelInFlightAttempt({ clearAllResults: true });
+    // Fail-closed entry guard (FE-06-02): never begin a file read before session scope hydration has resolved
+    if (
+      !isMountedRef.current ||
+      isSessionHydratingRef.current ||
+      sessionLoadingRef.current ||
+      !hasCompletedInitialHydrationRef.current
+    ) {
+      inputEl.value = '';
+      return;
+    }
 
-    const loadPromise = (async (): Promise<string | null> => {
+    setRawFileError(null);
+    setAnswerError(null);
+    const startedAtRevision = ++draftRevisionRef.current;
+    const capturedAuthEpoch = apiClient.getAuthEpoch();
+    const token = fileReadCoordinator.beginRead(
+      activeScopeRef.current,
+      capturedAuthEpoch,
+    );
+    cancelInFlightAttempt({ clearAllResults: true });
+    setIsRawFileReading(true);
+
+    const loadPromise = (async (): Promise<PendingRawFileOutcome> => {
       let rawBuffer: ArrayBuffer;
       try {
         rawBuffer = await file.arrayBuffer();
       } catch {
-        return null;
+        if (
+          !isMountedRef.current ||
+          isSessionHydratingRef.current ||
+          !fileReadCoordinator.isCurrent(
+            token,
+            activeScopeRef.current,
+            apiClient.getAuthEpoch(),
+          )
+        ) {
+          return { status: 'invalidated' };
+        }
+        fileReadCoordinator.invalidate();
+        draftRevisionRef.current += 1;
+        if (rawTxtInputRef.current) {
+          rawTxtInputRef.current.value = '';
+        }
+        const errMsg =
+          localeRef.current === 'vi'
+            ? 'Không thể đọc tệp .txt đã chọn. Bản nháp hiện tại trong khung soạn thảo vẫn được giữ nguyên; vui lòng chọn lại tệp văn bản UTF-8 hợp lệ.'
+            : 'Could not read the selected .txt file. Your current draft in the editor remains intact; please select a valid UTF-8 .txt file.';
+        setRawFileError(errMsg);
+        announceAssertive(errMsg);
+        return { status: 'failed' };
       }
-      if (!fileReadCoordinator.isCurrent(token, activeScopeRef.current)) {
-        return null;
+
+      if (
+        !isMountedRef.current ||
+        isSessionHydratingRef.current ||
+        sessionLoadingRef.current ||
+        !hasCompletedInitialHydrationRef.current ||
+        !fileReadCoordinator.isCurrent(
+          token,
+          activeScopeRef.current,
+          apiClient.getAuthEpoch(),
+        )
+      ) {
+        return { status: 'invalidated' };
       }
+
       fileReadCoordinator.invalidate();
-      cancelInFlightAttempt({ clearAllResults: true });
       const exactText = new TextDecoder('utf-8').decode(rawBuffer);
+      const committedRevision = ++draftRevisionRef.current;
+      const targetScope = activeScopeRef.current;
       latestAnswerRef.current = exactText;
       setAnswerText(exactText);
-      persistLocalEdit(latestPromptRef.current, exactText, modeRef.current);
+
+      if (exactText.length === 0) {
+        setDraftStatus('unsaved');
+        setSubmittedAnswerSnapshot('');
+        autosaveScheduler.saveImmediate(targetScope, {
+          mode: modeRef.current,
+          module: moduleKindRef.current,
+          promptText: latestPromptRef.current,
+          answerText: '',
+          status: 'unsaved',
+          startedAtMs: startedAtMsRef.current,
+          elapsedBeforePauseMs: elapsedBeforePauseMsRef.current,
+        });
+      } else {
+        const existing = draftStore.loadDraft(targetScope);
+        const hasPriorSubmission =
+          draftStatusRef.current === 'submitted' ||
+          draftStatusRef.current === 'unsynced' ||
+          Boolean(existing?.submissionId);
+        const nextStatus: DraftSaveStatus =
+          hasPriorSubmission && exactText !== submittedAnswerSnapshotRef.current
+            ? 'unsynced'
+            : 'saved_local';
+        setDraftStatus(nextStatus);
+        autosaveScheduler.saveImmediate(targetScope, {
+          mode: modeRef.current,
+          module: moduleKindRef.current,
+          promptText: latestPromptRef.current,
+          answerText: exactText,
+          status: nextStatus,
+          startedAtMs: startedAtMsRef.current,
+          elapsedBeforePauseMs: elapsedBeforePauseMsRef.current,
+        });
+      }
+
       announcePolite(
         localeRef.current === 'vi'
           ? 'Đã nạp nguyên văn tệp văn bản (giữ nguyên ký tự Unicode và CRLF).'
           : 'Loaded verbatim text file preserving exact Unicode and CRLF sequences.',
       );
-      return exactText;
+      return {
+        status: 'loaded',
+        text: exactText,
+        startedAtRevision,
+        committedRevision,
+      };
     })();
 
-    pendingRawFileLoadRef.current = loadPromise;
+    const pendingEntry: PendingRawFileLoadEntry = {
+      token,
+      promise: loadPromise,
+    };
+    pendingRawFileLoadRef.current = pendingEntry;
     try {
       await loadPromise;
     } finally {
-      if (pendingRawFileLoadRef.current === loadPromise) {
+      if (pendingRawFileLoadRef.current === pendingEntry) {
         pendingRawFileLoadRef.current = null;
+        if (isMountedRef.current) {
+          setIsRawFileReading(false);
+        }
       }
     }
   };
 
   const handleLoadSyntheticUnicodeFixture = () => {
+    if (
+      !isMountedRef.current ||
+      isSessionHydratingRef.current ||
+      sessionLoadingRef.current ||
+      !hasCompletedInitialHydrationRef.current
+    ) {
+      return;
+    }
+    draftRevisionRef.current += 1;
     invalidatePendingFileRead();
+    setRawFileError(null);
+    setAnswerError(null);
+    if (rawTxtInputRef.current) {
+      rawTxtInputRef.current.value = '';
+    }
     cancelInFlightAttempt({ clearAllResults: true });
     const rawPrompt =
       '[synthetic_input; not an accuracy measurement]\r\nMany planners argue that sustainable urban transit and bilingual civic education are vital for modern cities. Discuss this view and give your opinion.';
     const rawEssay =
       'Label: synthetic_input; not an accuracy measurement 🌍🚀\r\n\r\nIn rapidly modernizing societies such as Vie\u0323\u0302t Nam, investing in sustainable urban transit reduces commuter fatigue while cutting particulate pollution.\r\nFurthermore, cultivating ky\u0303 na\u0306ng tu\u031B duy pha\u0309n bie\u0323\u0302n in schools helps citizens evaluate municipal infrastructure budgets objectively 📊.\r\n\r\nCritics claim rail projects cost too much upfront; however, sustainable urban transit lowers household transport spending over decades and strengthens social mobility across metropolitan regions.';
+    latestPromptRef.current = rawPrompt;
+    latestAnswerRef.current = rawEssay;
     setPromptText(rawPrompt);
     setAnswerText(rawEssay);
     persistLocalEdit(rawPrompt, rawEssay, mode);
@@ -865,6 +1019,15 @@ export function WritingDesk({
 
   const handleSubmitEssay = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (
+      !isMountedRef.current ||
+      isSessionHydratingRef.current ||
+      sessionLoadingRef.current ||
+      !hasCompletedInitialHydrationRef.current
+    ) {
+      return;
+    }
 
     if (mode === 'mock' && isMockBlockedByCapability) {
       const blockedMsg =
@@ -904,19 +1067,75 @@ export function WritingDesk({
       return;
     }
 
-    let resolvedAnswer = answerText;
-    if (pendingRawFileLoadRef.current) {
-      const pendingLoaded = await pendingRawFileLoadRef.current;
-      if (pendingLoaded !== null) {
-        resolvedAnswer = pendingLoaded;
+    // FE-06-01: Capture explicit operation identity synchronously BEFORE any await!
+    const capturedCancelEpoch = cancelEpochRef.current;
+    const capturedInitialRevision = draftRevisionRef.current;
+    const capturedResetEpoch = sessionResetEpochRef.current;
+    const capturedAuthEpoch = apiClient.getAuthEpoch();
+    const submitScope: DraftScope = { ...activeScopeRef.current };
+    const submitTask = submitScope.task === 'task1' ? 'task1' : 'task2';
+    const submitMode = modeRef.current;
+    const submitModule = moduleKindRef.current;
+
+    const getCurrentSubmitState = (): CurrentDeskSubmitState => ({
+      mounted: isMountedRef.current,
+      isSessionHydrating:
+        isSessionHydratingRef.current ||
+        sessionLoadingRef.current ||
+        !hasCompletedInitialHydrationRef.current,
+      cancelEpoch: cancelEpochRef.current,
+      draftRevision: draftRevisionRef.current,
+      sessionResetEpoch: sessionResetEpochRef.current,
+      authEpoch: apiClient.getAuthEpoch(),
+      scope: activeScopeRef.current,
+      dispatchGeneration: submitGenerationRef.current,
+    });
+
+    let expectedDraftRevision = capturedInitialRevision;
+    let resolvedAnswer: string;
+    const pendingFileLoad = pendingRawFileLoadRef.current;
+    if (pendingFileLoad !== null) {
+      const outcome = await pendingFileLoad.promise;
+      // Never fall back to pre-await answerText when pending file read was invalidated (e.g. Clear Draft) or failed!
+      if (
+        outcome.status !== 'loaded' ||
+        outcome.startedAtRevision !== capturedInitialRevision
+      ) {
+        return;
       }
-    } else if (resolvedAnswer.length === 0 && latestAnswerRef.current.length > 0) {
-      resolvedAnswer = latestAnswerRef.current;
+      expectedDraftRevision = outcome.committedRevision;
+      const postFileIdentity: SubmitOperationIdentity = {
+        cancelEpoch: capturedCancelEpoch,
+        expectedDraftRevision,
+        sessionResetEpoch: capturedResetEpoch,
+        authEpoch: capturedAuthEpoch,
+        scope: submitScope,
+      };
+      if (!isSubmitOperationActive(postFileIdentity, getCurrentSubmitState())) {
+        return;
+      }
+      resolvedAnswer = outcome.text;
+    } else {
+      resolvedAnswer =
+        answerText.length === 0 && latestAnswerRef.current.length > 0
+          ? latestAnswerRef.current
+          : answerText;
+    }
+
+    const preDispatchIdentity: SubmitOperationIdentity = {
+      cancelEpoch: capturedCancelEpoch,
+      expectedDraftRevision,
+      sessionResetEpoch: capturedResetEpoch,
+      authEpoch: capturedAuthEpoch,
+      scope: submitScope,
+    };
+    if (!isSubmitOperationActive(preDispatchIdentity, getCurrentSubmitState())) {
+      return;
     }
 
     if (resolvedAnswer.trim().length === 0) {
       const msg =
-        locale === 'vi'
+        localeRef.current === 'vi'
           ? 'Vui lòng nhập nội dung bài viết trước khi nộp.'
           : 'Please enter your essay response before submitting.';
       setAnswerError(msg);
@@ -926,18 +1145,21 @@ export function WritingDesk({
     }
 
     setAnswerError(null);
+    setRawFileError(null);
     setSubmitError(null);
 
-    const submitScope: DraftScope = { ...draftScope };
-    const submitTask = taskKind;
-    const submitMode = mode;
+    const activeLocale = localeRef.current;
     const rawSubmittedPrompt = latestPromptRef.current;
     const rawSubmittedAnswer = resolvedAnswer;
-    const effectiveConsent = sessionLoading ? false : defaultCloudConsent;
+    const effectiveConsent =
+      isSessionHydratingRef.current || sessionLoadingRef.current
+        ? false
+        : defaultCloudConsentRef.current;
+    const currentChartInfo = chartInfoRef.current;
     const missingChartEvidence =
       submitTask === 'task1' &&
-      moduleKind === 'academic' &&
-      (!chartInfo || !chartInfo.readable);
+      submitModule === 'academic' &&
+      (!currentChartInfo || !currentChartInfo.readable);
 
     const resolvedProviderId = resolveSubmissionProviderId({
       adapterMode,
@@ -953,7 +1175,7 @@ export function WritingDesk({
       answer: rawSubmittedAnswer,
       consent: { cloud_text: effectiveConsent },
       provider_id: resolvedProviderId,
-      locale,
+      locale: activeLocale,
     };
 
     let intent = idempotency.getOrMintSubmissionIntent(
@@ -970,11 +1192,12 @@ export function WritingDesk({
     pollControllerRef.current?.cancelActive();
     setActiveAttempt(null);
 
+    const dispatchedIdentity: SubmitOperationIdentity = {
+      ...preDispatchIdentity,
+      dispatchGeneration: mySubmitGen,
+    };
     const isStillActiveSubmitContext = () =>
-      mySubmitGen === submitGenerationRef.current &&
-      activeUserIdRef.current === submitScope.userId &&
-      activeScopeRef.current.task === submitScope.task &&
-      activeScopeRef.current.promptId === submitScope.promptId;
+      isSubmitOperationActive(dispatchedIdentity, getCurrentSubmitState());
 
     setInFlightSubmission({
       gen: mySubmitGen,
@@ -983,7 +1206,7 @@ export function WritingDesk({
       promptText: rawSubmittedPrompt,
       answerText: rawSubmittedAnswer,
       cloudConsent: effectiveConsent,
-      locale,
+      locale: activeLocale,
     });
 
     await idempotency.runSingleFlight(
@@ -996,6 +1219,7 @@ export function WritingDesk({
 
           let submissionId = intent.submissionId;
           if (!submissionId) {
+            if (!isStillActiveSubmitContext()) return;
             const subRes = await apiClient.createSubmission(
               wireSubmissionReq,
               intent.submissionKey,
@@ -1006,7 +1230,9 @@ export function WritingDesk({
               setSubmitError(subRes.error);
               draftStore.markUnsyncedOnRetryableFailure(submitScope);
               setDraftStatus('unsynced');
-              announceAssertive(localizeApiErrorMessage(subRes.error, locale));
+              announceAssertive(
+                localizeApiErrorMessage(subRes.error, localeRef.current),
+              );
               return;
             }
 
@@ -1018,6 +1244,7 @@ export function WritingDesk({
             );
           }
 
+          if (!isStillActiveSubmitContext()) return;
           let assessmentKey = idempotency.getOrMintAssessmentKey(
             submitScope.userId,
             { submission_id: submissionId },
@@ -1040,6 +1267,7 @@ export function WritingDesk({
               submitScope,
               wireSubmissionReq,
             );
+            if (!isStillActiveSubmitContext()) return;
             const freshSubRes = await apiClient.createSubmission(
               wireSubmissionReq,
               intent.submissionKey,
@@ -1051,7 +1279,7 @@ export function WritingDesk({
               draftStore.markUnsyncedOnRetryableFailure(submitScope);
               setDraftStatus('unsynced');
               announceAssertive(
-                localizeApiErrorMessage(freshSubRes.error, locale),
+                localizeApiErrorMessage(freshSubRes.error, localeRef.current),
               );
               return;
             }
@@ -1061,6 +1289,7 @@ export function WritingDesk({
               submissionId,
               activeIntentHash,
             );
+            if (!isStillActiveSubmitContext()) return;
             assessmentKey = idempotency.getOrMintAssessmentKey(
               submitScope.userId,
               { submission_id: submissionId },
@@ -1076,10 +1305,13 @@ export function WritingDesk({
             setSubmitError(assRes.error);
             draftStore.markUnsyncedOnRetryableFailure(submitScope);
             setDraftStatus('unsynced');
-            announceAssertive(localizeApiErrorMessage(assRes.error, locale));
+            announceAssertive(
+              localizeApiErrorMessage(assRes.error, localeRef.current),
+            );
             return;
           }
 
+          if (!isStillActiveSubmitContext()) return;
           idempotency.recordAssessmentAccepted(
             submitScope,
             {
@@ -1114,9 +1346,11 @@ export function WritingDesk({
           if (activeSubmitGenRef.current === mySubmitGen) {
             activeSubmitGenRef.current = 0;
           }
-          setInFlightSubmission((prev) =>
-            prev?.gen === mySubmitGen ? null : prev,
-          );
+          if (isMountedRef.current) {
+            setInFlightSubmission((prev) =>
+              prev?.gen === mySubmitGen ? null : prev,
+            );
+          }
         }
       },
       activeIntentHash,
@@ -1148,6 +1382,24 @@ export function WritingDesk({
       </header>
 
       <form onSubmit={(e) => void handleSubmitEssay(e)} noValidate className="stack-md">
+        {isSessionHydrating && (
+          <div
+            id={`${baseId}-hydration-notice`}
+            className="callout-box"
+            role="status"
+            data-testid="session-hydration-notice"
+          >
+            <strong>
+              {locale === 'vi'
+                ? 'Đang khôi phục phiên làm việc… '
+                : 'Restoring session… '}
+            </strong>
+            {locale === 'vi'
+              ? 'Tính năng nhập bài và nạp tệp .txt sẽ mở ngay khi xác định xong tài khoản.'
+              : 'Editor and .txt file import will unlock as soon as account scope is confirmed.'}
+          </div>
+        )}
+
         {!fixedTask && (
           <div className="row-wrap">
             <fieldset
@@ -1163,9 +1415,15 @@ export function WritingDesk({
                     type="radio"
                     name="writing_module"
                     value="academic"
+                    disabled={isSessionHydrating}
                     checked={moduleKind === 'academic'}
                     onChange={() => {
+                      if (isSessionHydratingRef.current) return;
+                      draftRevisionRef.current += 1;
+                      chartInspectGenRef.current += 1;
                       invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setChartInfo(null);
                       setModuleKind('academic');
                     }}
                     aria-describedby={`${baseId}-module-micro`}
@@ -1177,9 +1435,15 @@ export function WritingDesk({
                     type="radio"
                     name="writing_module"
                     value="general"
+                    disabled={isSessionHydrating}
                     checked={moduleKind === 'general'}
                     onChange={() => {
+                      if (isSessionHydratingRef.current) return;
+                      draftRevisionRef.current += 1;
+                      chartInspectGenRef.current += 1;
                       invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setChartInfo(null);
                       setModuleKind('general');
                     }}
                     aria-describedby={`${baseId}-module-micro`}
@@ -1207,9 +1471,15 @@ export function WritingDesk({
                     type="radio"
                     name="writing_task"
                     value="task1"
+                    disabled={isSessionHydrating}
                     checked={taskKind === 'task1'}
                     onChange={() => {
+                      if (isSessionHydratingRef.current) return;
+                      draftRevisionRef.current += 1;
+                      chartInspectGenRef.current += 1;
                       invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setChartInfo(null);
                       setTaskKind('task1');
                     }}
                     aria-describedby={`${baseId}-task-micro`}
@@ -1222,9 +1492,15 @@ export function WritingDesk({
                     type="radio"
                     name="writing_task"
                     value="task2"
+                    disabled={isSessionHydrating}
                     checked={taskKind === 'task2'}
                     onChange={() => {
+                      if (isSessionHydratingRef.current) return;
+                      draftRevisionRef.current += 1;
+                      chartInspectGenRef.current += 1;
                       invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setChartInfo(null);
                       setTaskKind('task2');
                     }}
                     aria-describedby={`${baseId}-task-micro`}
@@ -1253,9 +1529,13 @@ export function WritingDesk({
                 type="radio"
                 name="practice_mode"
                 value="daily"
+                disabled={isSessionHydrating}
                 checked={mode === 'daily'}
                 onChange={() => {
+                  if (isSessionHydratingRef.current) return;
+                  draftRevisionRef.current += 1;
                   invalidatePendingFileRead();
+                  setRawFileError(null);
                   setMode('daily');
                   persistLocalEdit(promptText, answerText, 'daily');
                 }}
@@ -1269,9 +1549,13 @@ export function WritingDesk({
                 type="radio"
                 name="practice_mode"
                 value="advanced"
+                disabled={isSessionHydrating}
                 checked={mode === 'advanced'}
                 onChange={() => {
+                  if (isSessionHydratingRef.current) return;
+                  draftRevisionRef.current += 1;
                   invalidatePendingFileRead();
+                  setRawFileError(null);
                   setMode('advanced');
                   persistLocalEdit(promptText, answerText, 'advanced');
                 }}
@@ -1286,10 +1570,14 @@ export function WritingDesk({
                 name="practice_mode"
                 value="mock"
                 checked={mode === 'mock'}
-                disabled={isMockBlockedByCapability}
+                disabled={isSessionHydrating || isMockBlockedByCapability}
                 onChange={() => {
-                  if (isMockBlockedByCapability) return;
+                  if (isSessionHydratingRef.current || isMockBlockedByCapability) {
+                    return;
+                  }
+                  draftRevisionRef.current += 1;
                   invalidatePendingFileRead();
+                  setRawFileError(null);
                   setMode('mock');
                   persistLocalEdit(promptText, answerText, 'mock');
                 }}
@@ -1347,9 +1635,14 @@ export function WritingDesk({
           <select
             id={`${baseId}-prompt-select`}
             name="prompt_id"
+            disabled={isSessionHydrating}
             value={selectedPromptId}
             onChange={(e) => {
+              if (isSessionHydratingRef.current) return;
+              draftRevisionRef.current += 1;
+              chartInspectGenRef.current += 1;
               invalidatePendingFileRead();
+              setRawFileError(null);
               setSelectedPromptId(e.target.value);
             }}
             aria-describedby={`${baseId}-prompt-select-micro`}
@@ -1375,15 +1668,20 @@ export function WritingDesk({
             name="prompt_text"
             lang="en"
             rows={4}
+            disabled={isSessionHydrating}
             value={promptText}
             aria-invalid="false"
             aria-describedby={`${baseId}-prompt-text-micro`}
             onChange={(e) => {
+              if (isSessionHydratingRef.current) return;
+              draftRevisionRef.current += 1;
               invalidatePendingFileRead();
+              setRawFileError(null);
               const reconciledPrompt = reconcileTextareaEditPreservingCrlf(
                 promptText,
                 e.target.value,
               );
+              latestPromptRef.current = reconciledPrompt;
               setPromptText(reconciledPrompt);
               persistLocalEdit(reconciledPrompt, answerText, mode);
             }}
@@ -1420,22 +1718,53 @@ export function WritingDesk({
                 name="task1_chart_image"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
+                disabled={isSessionHydrating}
                 aria-invalid={
                   chartInfo && !chartInfo.readable ? 'true' : 'false'
                 }
-                aria-describedby={`${baseId}-chart-micro`}
+                aria-describedby={
+                  showTask1MissingChartNotice
+                    ? `${baseId}-chart-micro ${baseId}-chart-warning`
+                    : `${baseId}-chart-micro`
+                }
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
+                  const inputEl = e.currentTarget;
+                  if (
+                    !isMountedRef.current ||
+                    isSessionHydratingRef.current ||
+                    sessionLoadingRef.current ||
+                    !hasCompletedInitialHydrationRef.current
+                  ) {
+                    inputEl.value = '';
+                    return;
+                  }
+                  const f = inputEl.files?.[0];
+                  const myChartGen = ++chartInspectGenRef.current;
                   if (!f) {
                     setChartInfo(null);
                     return;
                   }
-                  void inspectUploadedChartImage(f, locale).then((res) => {
-                    setChartInfo(res);
-                    if (!res.readable && res.warningReason) {
-                      announceAssertive(res.warningReason);
-                    }
-                  });
+                  const capturedActorKey = activeActorKeyRef.current;
+                  const capturedScope = { ...activeScopeRef.current };
+                  void inspectUploadedChartImage(f, localeRef.current).then(
+                    (res) => {
+                      if (
+                        !isMountedRef.current ||
+                        isSessionHydratingRef.current ||
+                        myChartGen !== chartInspectGenRef.current ||
+                        activeActorKeyRef.current !== capturedActorKey ||
+                        activeScopeRef.current.userId !== capturedScope.userId ||
+                        activeScopeRef.current.task !== 'task1' ||
+                        activeScopeRef.current.promptId !== capturedScope.promptId
+                      ) {
+                        return;
+                      }
+                      setChartInfo(res);
+                      if (!res.readable && res.warningReason) {
+                        announceAssertive(res.warningReason);
+                      }
+                    },
+                  );
                 }}
                 data-testid="task1-chart-upload"
               />
@@ -1448,6 +1777,7 @@ export function WritingDesk({
 
             {showTask1MissingChartNotice && (
               <div
+                id={`${baseId}-chart-warning`}
                 className="callout-box"
                 role="status"
                 data-testid="task1-unreadable-chart-warning"
@@ -1476,7 +1806,16 @@ export function WritingDesk({
               <span>{wCopy.wordCountLabel}: </span>
               <strong className="tabular-readout" data-testid="essay-word-count">
                 {wordCount}
-              </strong>
+              </strong>{' '}
+              <small data-testid="essay-word-target">
+                {taskKind === 'task1'
+                  ? locale === 'vi'
+                    ? '(mục tiêu 150+ từ, ~20 phút)'
+                    : '(target 150+ words, ~20m)'
+                  : locale === 'vi'
+                    ? '(mục tiêu 250+ từ, ~40 phút, trọng số x2 Task 1)'
+                    : '(target 250+ words, ~40m, 2x Task 1 weight)'}
+              </small>
             </div>
             <div>
               <span>{wCopy.timerLabel}: </span>
@@ -1516,19 +1855,29 @@ export function WritingDesk({
             name="essay_answer"
             className="writing-sheet"
             required
+            disabled={isSessionHydrating}
+            spellCheck={mode === 'mock' ? false : undefined}
+            autoCorrect={mode === 'mock' ? 'off' : undefined}
+            autoCapitalize={mode === 'mock' ? 'off' : undefined}
             value={answerText}
             aria-invalid={answerError ? 'true' : 'false'}
-            aria-describedby={
-              answerError
-                ? `${baseId}-editor-micro ${baseId}-editor-err`
-                : `${baseId}-editor-micro`
-            }
+            aria-describedby={[
+              isSessionHydrating ? `${baseId}-hydration-notice` : null,
+              `${baseId}-editor-micro`,
+              answerError ? `${baseId}-editor-err` : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
             onChange={(e) => {
+              if (isSessionHydratingRef.current) return;
+              draftRevisionRef.current += 1;
               invalidatePendingFileRead();
+              setRawFileError(null);
               const reconciled = reconcileTextareaEditPreservingCrlf(
                 answerText,
                 e.target.value,
               );
+              latestAnswerRef.current = reconciled;
               setAnswerText(reconciled);
               if (answerError && reconciled.trim().length > 0) {
                 setAnswerError(null);
@@ -1536,11 +1885,17 @@ export function WritingDesk({
               persistLocalEdit(promptText, reconciled, mode);
             }}
             onPaste={(e) => {
+              if (isSessionHydratingRef.current) {
+                e.preventDefault();
+                return;
+              }
               // Preserve exact \r\n CRLF across both empty and mid-text pastes so 0-based code-point offsets stay exact
               const rawClip = e.clipboardData?.getData('text/plain');
               if (rawClip && rawClip.includes('\r\n')) {
                 e.preventDefault();
+                draftRevisionRef.current += 1;
                 invalidatePendingFileRead();
+                setRawFileError(null);
                 const el = e.currentTarget;
                 const selStart = el.selectionStart ?? answerText.length;
                 const selEnd = el.selectionEnd ?? selStart;
@@ -1550,6 +1905,7 @@ export function WritingDesk({
                   selEnd,
                   rawClip,
                 );
+                latestAnswerRef.current = nextRaw;
                 setAnswerText(nextRaw);
                 if (answerError && nextRaw.trim().length > 0) {
                   setAnswerError(null);
@@ -1561,6 +1917,11 @@ export function WritingDesk({
           />
           <span id={`${baseId}-editor-micro`} className="microtext">
             {wCopy.editorMicro}
+            {mode === 'mock'
+              ? locale === 'vi'
+                ? ' Chế độ Mock tắt tự động kiểm tra chính tả và tự sửa chữ theo đúng chuẩn thi máy tính.'
+                : ' Mock mode disables browser spellcheck and auto-correct to match computer-delivered exam rules.'
+              : ''}
           </span>
           {answerError && (
             <span
@@ -1585,15 +1946,46 @@ export function WritingDesk({
               id={`${baseId}-raw-txt-file`}
               type="file"
               accept=".txt,text/plain"
+              disabled={isSessionHydrating}
+              aria-invalid={rawFileError ? 'true' : 'false'}
               onChange={(e) => void handleLoadRawTxtFile(e)}
-              aria-describedby={`${baseId}-raw-txt-micro`}
+              aria-describedby={[
+                isSessionHydrating ? `${baseId}-hydration-notice` : null,
+                isRawFileReading ? `${baseId}-raw-txt-reading` : null,
+                `${baseId}-raw-txt-micro`,
+                rawFileError ? `${baseId}-raw-txt-err` : null,
+              ]
+                .filter(Boolean)
+                .join(' ')}
               data-testid="load-raw-txt-input"
             />
+            {isRawFileReading && (
+              <span
+                id={`${baseId}-raw-txt-reading`}
+                role="status"
+                className="microtext"
+                data-testid="raw-file-reading-status"
+              >
+                {locale === 'vi'
+                  ? 'Đang đọc tệp .txt… Nút nộp bài sẽ mở ngay khi nạp xong nội dung tệp.'
+                  : 'Reading .txt file… Submit will unlock as soon as the file content finishes loading.'}
+              </span>
+            )}
             <span id={`${baseId}-raw-txt-micro`} className="microtext">
               {locale === 'vi'
                 ? 'Đọc trực tiếp byte UTF-8 không qua chuẩn hóa dòng của trình duyệt.'
                 : 'Reads raw UTF-8 bytes directly without browser textarea newline conversion.'}
             </span>
+            {rawFileError && (
+              <span
+                id={`${baseId}-raw-txt-err`}
+                role="alert"
+                className="field-error"
+                data-testid="raw-file-read-error"
+              >
+                {rawFileError}
+              </span>
+            )}
           </div>
 
           {adapterMode === 'fixture' && mode !== 'mock' && (
@@ -1601,6 +1993,7 @@ export function WritingDesk({
               <button
                 type="button"
                 className="btn"
+                disabled={isSessionHydrating}
                 onClick={handleLoadSyntheticUnicodeFixture}
                 aria-describedby={`${baseId}-sample-unicode-micro`}
                 data-testid="load-unicode-crlf-sample-button"
@@ -1624,7 +2017,7 @@ export function WritingDesk({
               id={`${baseId}-cloud-consent`}
               name="cloud_text_consent"
               type="checkbox"
-              disabled={sessionLoading}
+              disabled={isSessionHydrating}
               checked={cloudConsent}
               onChange={(e) => setDefaultCloudConsent(e.target.checked)}
               aria-describedby={`${baseId}-consent-micro`}
@@ -1672,20 +2065,30 @@ export function WritingDesk({
               type="submit"
               className="btn btn-primary"
               disabled={
-                sessionLoading ||
+                isSessionHydrating ||
+                isRawFileReading ||
                 isCurrentDraftSubmitting ||
                 (mode === 'mock' && isMockBlockedByCapability) ||
                 isTaskCapabilityUnavailable ||
                 isTaskInitialGatePending
               }
-              aria-describedby={
-                isCurrentDraftSubmitting
-                  ? `${baseId}-submit-busy ${baseId}-submit-micro`
-                  : `${baseId}-submit-micro`
-              }
+              aria-describedby={[
+                isSessionHydrating ? `${baseId}-hydration-notice` : null,
+                isRawFileReading ? `${baseId}-raw-txt-reading` : null,
+                isCurrentDraftSubmitting ? `${baseId}-submit-busy` : null,
+                `${baseId}-submit-micro`,
+              ]
+                .filter(Boolean)
+                .join(' ')}
               data-testid="submit-essay-button"
             >
-              {isCurrentDraftSubmitting ? wCopy.submittingBtn : wCopy.submitBtn}
+              {isRawFileReading
+                ? locale === 'vi'
+                  ? 'Đang đọc tệp .txt…'
+                  : 'Reading .txt file…'
+                : isCurrentDraftSubmitting
+                  ? wCopy.submittingBtn
+                  : wCopy.submitBtn}
             </button>
             {isCurrentDraftSubmitting && (
               <span
@@ -1708,8 +2111,13 @@ export function WritingDesk({
             <button
               type="button"
               className="btn"
+              disabled={isSessionHydrating}
               onClick={() => {
+                if (isSessionHydratingRef.current) return;
+                draftRevisionRef.current += 1;
                 invalidatePendingFileRead();
+                setRawFileError(null);
+                setAnswerError(null);
                 if (rawTxtInputRef.current) {
                   rawTxtInputRef.current.value = '';
                 }

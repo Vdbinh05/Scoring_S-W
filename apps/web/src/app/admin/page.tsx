@@ -264,31 +264,62 @@ export default function AdminConsolePage() {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Provider ID</th>
-                <th scope="col">Modality</th>
-                <th scope="col">Status</th>
-                <th scope="col">Cloud Consent</th>
-                <th scope="col">BYOK Support</th>
-                <th scope="col">Reason</th>
+                <th scope="col">{locale === 'vi' ? 'Mã Provider' : 'Provider ID'}</th>
+                <th scope="col">{locale === 'vi' ? 'Phương thức' : 'Modality'}</th>
+                <th scope="col">{locale === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Đồng ý đám mây' : 'Cloud Consent'}
+                </th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Hỗ trợ BYOK' : 'BYOK Support'}
+                </th>
+                <th scope="col">{locale === 'vi' ? 'Chi tiết' : 'Reason'}</th>
               </tr>
             </thead>
             <tbody>
               {(capabilities?.providers ?? []).map((p) => (
                 <tr key={p.provider_id}>
-                  <th scope="row" data-label="Provider ID">
+                  <th
+                    scope="row"
+                    data-label={locale === 'vi' ? 'Mã Provider' : 'Provider ID'}
+                  >
                     {p.provider_id}
                   </th>
-                  <td data-label="Modality">{p.modality}</td>
-                  <td data-label="Status">
+                  <td data-label={locale === 'vi' ? 'Phương thức' : 'Modality'}>
+                    {p.modality}
+                  </td>
+                  <td data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}>
                     <strong>{p.status}</strong>
                   </td>
-                  <td data-label="Cloud Consent">
-                    {p.requires_cloud_consent ? 'Required' : 'Not required'}
+                  <td
+                    data-label={
+                      locale === 'vi' ? 'Đồng ý đám mây' : 'Cloud Consent'
+                    }
+                  >
+                    {p.requires_cloud_consent
+                      ? locale === 'vi'
+                        ? 'Bắt buộc'
+                        : 'Required'
+                      : locale === 'vi'
+                        ? 'Không bắt buộc'
+                        : 'Not required'}
                   </td>
-                  <td data-label="BYOK Support">
-                    {p.supports_byok ? 'Supported' : 'No'}
+                  <td
+                    data-label={
+                      locale === 'vi' ? 'Hỗ trợ BYOK' : 'BYOK Support'
+                    }
+                  >
+                    {p.supports_byok
+                      ? locale === 'vi'
+                        ? 'Có hỗ trợ'
+                        : 'Supported'
+                      : locale === 'vi'
+                        ? 'Không'
+                        : 'No'}
                   </td>
-                  <td data-label="Reason">{p.reason}</td>
+                  <td data-label={locale === 'vi' ? 'Chi tiết' : 'Reason'}>
+                    {p.reason}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -328,23 +359,38 @@ export default function AdminConsolePage() {
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">Display Name</th>
+                  <th scope="col">
+                    {locale === 'vi' ? 'Tên hiển thị' : 'Display Name'}
+                  </th>
                   <th scope="col">Email</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Default Locale</th>
+                  <th scope="col">{locale === 'vi' ? 'Vai trò' : 'Role'}</th>
+                  <th scope="col">
+                    {locale === 'vi' ? 'Ngôn ngữ mặc định' : 'Default Locale'}
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {SYNTHETIC_FIXTURE_ACCOUNTS.map((u) => (
                   <tr key={u.user_id}>
-                    <th scope="row" data-label="Display Name">
+                    <th
+                      scope="row"
+                      data-label={
+                        locale === 'vi' ? 'Tên hiển thị' : 'Display Name'
+                      }
+                    >
                       {u.display_name}
                     </th>
                     <td data-label="Email">{u.email}</td>
-                    <td data-label="Role">
+                    <td data-label={locale === 'vi' ? 'Vai trò' : 'Role'}>
                       <strong>{u.role}</strong>
                     </td>
-                    <td data-label="Default Locale">{u.locale}</td>
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Ngôn ngữ mặc định' : 'Default Locale'
+                      }
+                    >
+                      {u.locale}
+                    </td>
                   </tr>
                 ))}
               </tbody>

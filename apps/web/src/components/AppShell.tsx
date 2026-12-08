@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useId, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ThemeChoice, useLab } from '@/components/LabProvider';
@@ -49,6 +49,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const fixtureSelectId = `${baseId}-fixture-select`;
   const fixtureMicroId = `${baseId}-fixture-micro`;
   const navMicroId = `${baseId}-nav-micro`;
+  const mobileNavMicroId = `${baseId}-m-nav-micro`;
+  const mobileLangMicroId = `${baseId}-m-lang-micro`;
+  const mobileThemeMicroId = `${baseId}-m-theme-micro`;
+  const mobileLogoutMicroId = `${baseId}-m-logout-micro`;
 
   const navItems = [
     { href: '/', label: copy.nav.overview },
@@ -65,6 +69,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pathname,
     navItems.map((item) => item.href),
   );
+  const activeNavLabel =
+    navItems.find((item) => item.href === activeNavHref)?.label ??
+    copy.nav.overview;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const lockedTitle =
+      locale === 'vi'
+        ? 'Phiên làm việc đã khóa'
+        : 'Workspace Locked';
+    const currentTitle = sessionLocked ? lockedTitle : activeNavLabel;
+    document.title = `${currentTitle} | ${copy.appName}`;
+  }, [activeNavLabel, copy.appName, locale, sessionLocked]);
 
   const openMobileDrawer = () => {
     const dlg = mobileDrawerRef.current;
@@ -247,7 +264,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="dialog-inner">
           <h2 id={`${baseId}-drawer-title`}>{copy.appName}</h2>
-          <nav aria-label={`${copy.navLabel} Mobile`}>
+          <nav
+            aria-label={`${copy.navLabel} Mobile`}
+            aria-describedby={mobileNavMicroId}
+          >
             <ul className="nav-list" role="list">
               {navItems.map((item) => {
                 const isCurrent = activeNavHref === item.href;
@@ -257,7 +277,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       href={item.href}
                       className="nav-link"
                       aria-current={isCurrent ? 'page' : undefined}
-                      aria-describedby={navMicroId}
+                      aria-describedby={mobileNavMicroId}
                       onClick={closeMobileDrawer}
                     >
                       {item.label}
@@ -266,6 +286,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 );
               })}
             </ul>
+            <p id={mobileNavMicroId} className="microtext">
+              {locale === 'vi'
+                ? 'Chuyển trang giữ nguyên bản nháp đã lưu trên thiết bị.'
+                : 'Switching routes preserves your locally saved drafts.'}
+            </p>
           </nav>
 
           <div className="field-group">
@@ -276,11 +301,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               id={mobileLangSelectId}
               value={locale}
               onChange={(e) => setLocale(e.target.value as UiLocale)}
-              aria-describedby={langMicroId}
+              aria-describedby={mobileLangMicroId}
             >
               <option value="vi">Tiếng Việt + English</option>
               <option value="en">English Only</option>
             </select>
+            <span id={mobileLangMicroId} className="microtext">
+              {copy.controls.langMicrotext}
+            </span>
           </div>
 
           <div className="field-group">
@@ -291,13 +319,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               id={mobileThemeSelectId}
               value={theme}
               onChange={(e) => setTheme(e.target.value as ThemeChoice)}
-              aria-describedby={themeMicroId}
+              aria-describedby={mobileThemeMicroId}
             >
               <option value="system">{copy.controls.themeSystem}</option>
               <option value="light">{copy.controls.themeLight}</option>
               <option value="dark">{copy.controls.themeDark}</option>
             </select>
+            <span id={mobileThemeMicroId} className="microtext">
+              {copy.controls.themeMicrotext}
+            </span>
           </div>
+
+          {session ? (
+            <div
+              className="surface-box stack-sm"
+              data-testid="mobile-active-session-card"
+            >
+              <small>
+                {locale === 'vi' ? 'Tài khoản đang hoạt động:' : 'Active account:'}
+              </small>
+              <strong>{session.user.display_name}</strong>
+              <small>
+                {session.user.email}
+                {sessionRole !== 'unverified' ? ` (${sessionRole})` : ''}
+              </small>
+              <button
+                type="button"
+                className="btn"
+                disabled={logoutPending}
+                onClick={() => {
+                  closeMobileDrawer();
+                  void handleLogout();
+                }}
+                aria-describedby={mobileLogoutMicroId}
+                data-testid="mobile-logout-button"
+              >
+                {logoutPending
+                  ? locale === 'vi'
+                    ? 'Đang đăng xuất...'
+                    : 'Signing out...'
+                  : locale === 'vi'
+                    ? 'Đăng xuất'
+                    : 'Sign out'}
+              </button>
+              <span id={mobileLogoutMicroId} className="microtext">
+                {locale === 'vi'
+                  ? 'Chỉ xóa bản nháp cục bộ sau khi máy chủ xác nhận đã thu hồi phiên đăng nhập.'
+                  : 'Wipes local drafts for this account only after the server confirms session revocation.'}
+              </span>
+            </div>
+          ) : (
+            <div
+              className="surface-box stack-sm"
+              data-testid="mobile-guest-session-card"
+            >
+              <small>
+                {locale === 'vi'
+                  ? 'Chưa đăng nhập phiên mời (Invitation session).'
+                  : 'Not signed in to an invitation session.'}
+              </small>
+              <Link
+                href="/"
+                className="btn"
+                onClick={closeMobileDrawer}
+                aria-describedby={mobileNavMicroId}
+              >
+                {locale === 'vi' ? 'Đăng nhập tại Tổng quan' : 'Sign in on Overview'}
+              </Link>
+            </div>
+          )}
 
           <div className="stack-sm">
             <button

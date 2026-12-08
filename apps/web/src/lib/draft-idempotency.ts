@@ -703,6 +703,7 @@ export class ScopedDraftAutosaveScheduler {
 export interface DraftFileReadToken {
   readonly generation: number;
   readonly scope: DraftScope;
+  readonly authEpoch: number;
 }
 
 export class DraftFileReadCoordinator {
@@ -723,24 +724,77 @@ export class DraftFileReadCoordinator {
     return this.generation;
   }
 
-  beginRead(scope: DraftScope): DraftFileReadToken {
+  beginRead(scope: DraftScope, authEpoch = 0): DraftFileReadToken {
     this.generation += 1;
     return {
       generation: this.generation,
       scope: { ...scope },
+      authEpoch,
     };
   }
 
-  isCurrent(token: DraftFileReadToken, activeScope: DraftScope): boolean {
+  isCurrent(
+    token: DraftFileReadToken,
+    activeScope: DraftScope,
+    activeAuthEpoch = 0,
+  ): boolean {
     return (
       this.mounted &&
       token.generation === this.generation &&
+      token.authEpoch === activeAuthEpoch &&
       token.scope.userId === activeScope.userId &&
       token.scope.skill === activeScope.skill &&
       token.scope.task === activeScope.task &&
       token.scope.promptId === activeScope.promptId
     );
   }
+}
+
+export interface SubmitOperationIdentity {
+  readonly cancelEpoch: number;
+  readonly expectedDraftRevision: number;
+  readonly sessionResetEpoch: number;
+  readonly authEpoch: number;
+  readonly scope: DraftScope;
+  readonly dispatchGeneration?: number;
+}
+
+export interface CurrentDeskSubmitState {
+  readonly mounted: boolean;
+  readonly isSessionHydrating: boolean;
+  readonly cancelEpoch: number;
+  readonly draftRevision: number;
+  readonly sessionResetEpoch: number;
+  readonly authEpoch: number;
+  readonly scope: DraftScope;
+  readonly dispatchGeneration: number;
+}
+
+export function isSubmitOperationActive(
+  op: SubmitOperationIdentity,
+  current: CurrentDeskSubmitState,
+): boolean {
+  if (
+    !current.mounted ||
+    current.isSessionHydrating ||
+    op.cancelEpoch !== current.cancelEpoch ||
+    op.expectedDraftRevision !== current.draftRevision ||
+    op.sessionResetEpoch !== current.sessionResetEpoch ||
+    op.authEpoch !== current.authEpoch ||
+    op.scope.userId !== current.scope.userId ||
+    op.scope.skill !== current.scope.skill ||
+    op.scope.task !== current.scope.task ||
+    op.scope.promptId !== current.scope.promptId
+  ) {
+    return false;
+  }
+  if (
+    op.dispatchGeneration !== undefined &&
+    op.dispatchGeneration !== current.dispatchGeneration
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export class IdempotencyCoordinator {

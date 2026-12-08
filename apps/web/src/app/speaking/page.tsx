@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import Link from 'next/link';
 import { AssessmentCritiqueSheet } from '@/components/AssessmentCritiqueSheet';
 import { useLab } from '@/components/LabProvider';
 import { validateAudioUploadMetadataAndHeader } from '@/lib/audio-validation';
@@ -15,7 +16,10 @@ import {
   findFeatureCapability,
   isFeatureMockReady,
 } from '@/lib/contracts';
-import { formatMinutesSeconds } from '@/lib/draft-idempotency';
+import {
+  countWritingWords,
+  formatMinutesSeconds,
+} from '@/lib/draft-idempotency';
 import { SYNTHETIC_QUESTION_BANK } from '@/lib/i18n';
 import {
   type FakeRecorderHandle,
@@ -96,6 +100,7 @@ export default function SpeakingDeskPage() {
 
   const [mode, setMode] = useState<'daily' | 'mock'>('daily');
   const [part, setPart] = useState<'part1' | 'part2' | 'part3'>('part2');
+  const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
   const [captureSnapshot, setCaptureSnapshot] =
     useState<SpeakingCaptureSnapshot>({
       recorderState: 'idle',
@@ -118,6 +123,7 @@ export default function SpeakingDeskPage() {
   const [assessment, setAssessment] = useState<AssessmentResponse | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  const transcriptRef = useRef<HTMLTextAreaElement | null>(null);
   const recordStartMsRef = useRef<number>(0);
   const uploadTokenRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
@@ -197,15 +203,47 @@ export default function SpeakingDeskPage() {
       if (qMode === 'mock' || qMode === 'daily') {
         setMode(qMode);
       }
+      const qPart = qs.get('part');
+      if (qPart === 'part1' || qPart === 'part2' || qPart === 'part3') {
+        setPart(qPart);
+      }
+      const qPrompt = qs.get('prompt');
+      if (qPrompt) {
+        const matched = SYNTHETIC_QUESTION_BANK.find(
+          (p) => p.skill === 'speaking' && p.id === qPrompt,
+        );
+        if (
+          matched &&
+          (matched.task === 'part1' ||
+            matched.task === 'part2' ||
+            matched.task === 'part3')
+        ) {
+          setPart(matched.task);
+          setSelectedPromptId(matched.id);
+        }
+      }
     }
   }, []);
 
   const activePrompt = useMemo(
     () =>
+      (selectedPromptId
+        ? SYNTHETIC_QUESTION_BANK.find(
+            (p) =>
+              p.skill === 'speaking' &&
+              p.task === part &&
+              p.id === selectedPromptId,
+          )
+        : undefined) ??
       SYNTHETIC_QUESTION_BANK.find(
         (p) => p.skill === 'speaking' && p.task === part,
-      ) ?? SYNTHETIC_QUESTION_BANK[4],
-    [part],
+      ) ??
+      SYNTHETIC_QUESTION_BANK[4],
+    [part, selectedPromptId],
+  );
+  const transcriptWordCount = useMemo(
+    () => countWritingWords(transcript),
+    [transcript],
   );
 
   // FE-004: Immediately release mic tracks, revoke ObjectURLs, and invalidate pending getUserMedia / uploads
@@ -270,6 +308,10 @@ export default function SpeakingDeskPage() {
     'speaking_full',
   );
   const speakingMockReady = isFeatureMockReady(speakingCap);
+  const isLiveSpeakingUnavailable =
+    adapterMode === 'live' &&
+    capabilities !== null &&
+    (!speakingCap || speakingCap.status === 'unavailable');
   const azureProvider = capabilities?.providers.find(
     (p) => p.provider_id === 'azure-speech',
   );
@@ -300,9 +342,21 @@ export default function SpeakingDeskPage() {
           ? locale === 'vi'
             ? 'Trình duyệt hiện tại không hỗ trợ thu âm trực tiếp (MediaDevices/MediaRecorder). Bạn có thể tải tệp âm thanh thay thế hoặc luyện nội dung qua bản chép lời bên dưới.'
             : 'Direct microphone recording is unavailable in this browser context. Please use the audio file upload fallback or transcript practice below.'
-          : locale === 'vi'
-            ? `Không thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm hợp lệ (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện từ vựng/ngữ pháp qua bản chép lời.`
-            : `Could not access microphone (${reason}). You can upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) or practice lexical/grammatical criteria via transcript.`;
+          : reason === 'NotAllowedError' || reason === 'PermissionDeniedError'
+            ? locale === 'vi'
+              ? 'Trình duyệt đang chặn quyền Micro (NotAllowedError). Hãy mở biểu tượng quyền trang web trên thanh địa chỉ để cho phép Microphone rồi bấm Bắt đầu thu âm lại, hoặc tải tệp âm thanh (.webm, .ogg, .wav, .mp3, .m4a) bên dưới.'
+              : 'Browser microphone permission was denied (NotAllowedError). Allow Microphone access in your browser site permissions and retry, or upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) below.'
+            : reason === 'NotFoundError' || reason === 'DevicesNotFoundError'
+              ? locale === 'vi'
+                ? 'Không tìm thấy thiết bị Micro đầu vào (NotFoundError). Hãy cắm tai nghe có mic rồi thử lại, hoặc tải lên tệp ghi âm hợp lệ bên dưới.'
+                : 'No microphone input device was found (NotFoundError). Connect a microphone or headset and retry, or upload a valid recording file below.'
+              : reason === 'NotReadableError' || reason === 'TrackStartError'
+                ? locale === 'vi'
+                  ? 'Thiết bị Micro đang bị ứng dụng khác chiếm quyền (NotReadableError). Hãy đóng các ứng dụng gọi thoại khác rồi bấm thử lại, hoặc tải tệp ghi âm bên dưới.'
+                  : 'Microphone hardware is currently busy in another application (NotReadableError). Close other audio apps and retry, or upload a recording file below.'
+                : locale === 'vi'
+                  ? `Không thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm hợp lệ (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện từ vựng/ngữ pháp qua bản chép lời.`
+                  : `Could not access microphone (${reason}). You can upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) or practice lexical/grammatical criteria via transcript.`;
       setMediaError(msg);
       announceAssertive(msg);
     }
@@ -407,6 +461,7 @@ export default function SpeakingDeskPage() {
           ? 'Vui lòng nhập hoặc đối chiếu bản chép lời thô (raw transcript) của lượt nói để kiểm chứng trích dẫn tiêu chí FC, LR, GRA.'
           : 'Please provide the raw spoken transcript so FC, LR, and GRA quotes can be verified verbatim.';
       setTranscriptErr(msg);
+      transcriptRef.current?.focus();
       announceAssertive(msg);
       return;
     }
@@ -442,8 +497,8 @@ export default function SpeakingDeskPage() {
         transcript,
         hasVerifiedAudioBlob: Boolean(audioBlob),
         durationMs: Math.max(1500, recordingSeconds * 1000),
+        mode,
       });
-      result.versions.protocol = `sw-speaking-${mode}-v1`;
       setAssessment(result);
       if (session) {
         draftStore.appendUserHistory(session.user.user_id, {
@@ -453,7 +508,7 @@ export default function SpeakingDeskPage() {
           skill: 'speaking',
           task: part,
           mode,
-          protocol: result.versions.protocol,
+          protocol: result.versions.protocol ?? `sw-speaking-${mode}-v1`,
           promptTitle:
             locale === 'vi' ? activePrompt.titleVi : activePrompt.titleEn,
           rawPrompt: activePrompt.promptEn,
@@ -564,8 +619,11 @@ export default function SpeakingDeskPage() {
                   checked={part === p}
                   onChange={() => {
                     setPart(p);
+                    setSelectedPromptId(null);
                     setPrepRemainingSec(60);
                     setPrepRunning(false);
+                    setAssessment(null);
+                    setStatusMessage(null);
                   }}
                   aria-describedby={`${baseId}-part-micro`}
                   data-testid={`speaking-radio-${p}`}
@@ -587,6 +645,46 @@ export default function SpeakingDeskPage() {
           </span>
         </fieldset>
       </div>
+
+      {isLiveSpeakingUnavailable && (
+        <div
+          className="callout-box stack-sm"
+          role="status"
+          data-testid="speaking-capability-blocked-alert"
+        >
+          <p>
+            <strong>
+              {locale === 'vi'
+                ? 'Trạng thái trung thực (speaking.assessment = unavailable trên sw-api-v1): '
+                : 'Honest capability notice (speaking.assessment = unavailable in sw-api-v1): '}
+            </strong>
+            {speakingCap?.reason ??
+              (locale === 'vi'
+                ? 'Luồng chấm Speaking phía máy chủ hiện đang khóa trong phiên bản v1.'
+                : 'Server-side Speaking evaluation is feature-gated in backend v1.')}{' '}
+            {locale === 'vi'
+              ? 'Bạn vẫn có thể luyện bấm giờ chuẩn bị Part 2 (01:00), thu âm micro và tự nghe lại hoàn toàn cục bộ trên thiết bị mà không gửi âm thanh đi đâu.'
+              : 'You can still practice Part 1-3 prompts, run the Part 2 01:00 prep timer, record via microphone, and review local playback entirely on this device.'}
+          </p>
+          <div className="stack-sm">
+            <Link
+              href="/writing/task2"
+              className="btn"
+              aria-describedby={`${baseId}-spk-live-next-micro`}
+              data-testid="speaking-blocked-writing-link"
+            >
+              {locale === 'vi'
+                ? 'Mở bàn chấm Writing Task 2 đang hoạt động'
+                : 'Open active Writing Task 2 scoring desk'}
+            </Link>
+            <span id={`${baseId}-spk-live-next-micro`} className="microtext">
+              {locale === 'vi'
+                ? 'Writing Task 2 Daily hiện được máy chủ sw-api-v1 hỗ trợ chấm đủ 4 tiêu chí.'
+                : 'Writing Task 2 Daily is actively supported for 4-criterion rubric evaluation on sw-api-v1.'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {mode === 'mock' && capabilities !== null && !speakingMockReady && (
         <div
@@ -717,6 +815,20 @@ export default function SpeakingDeskPage() {
             <small>
               Mic tracks:{' '}
               <strong data-testid="mic-track-count">{activeTrackCount}</strong>
+            </small>{' '}
+            |{' '}
+            <small data-testid="speaking-part-target-window">
+              {part === 'part1'
+                ? locale === 'vi'
+                  ? 'Khung chuẩn Part 1: 20-30 giây / câu (tổng 4-5 phút)'
+                  : 'Part 1 target: 20-30s per question (4-5m total)'
+                : part === 'part2'
+                  ? locale === 'vi'
+                    ? 'Khung chuẩn Part 2: nói liên tục 01:00-02:00 (sau 01:00 chuẩn bị)'
+                    : 'Part 2 target: 01:00-02:00 continuous talk (after 01:00 prep)'
+                  : locale === 'vi'
+                    ? 'Khung chuẩn Part 3: 45-60 giây / câu thảo luận sâu (tổng 4-5 phút)'
+                    : 'Part 3 target: 45-60s abstract discussion turn (4-5m total)'}
             </small>
           </div>
         </div>
@@ -840,7 +952,11 @@ export default function SpeakingDeskPage() {
             type="file"
             accept="audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/mp4,.webm,.ogg,.wav,.mp3,.m4a"
             aria-invalid={mediaError ? 'true' : 'false'}
-            aria-describedby={`${baseId}-upload-micro`}
+            aria-describedby={
+              mediaError
+                ? `${baseId}-upload-micro ${baseId}-media-err`
+                : `${baseId}-upload-micro`
+            }
             onChange={(e) => void handleAudioFileUpload(e)}
             data-testid="speaking-audio-upload"
           />
@@ -853,6 +969,7 @@ export default function SpeakingDeskPage() {
 
         {mediaError && (
           <div
+            id={`${baseId}-media-err`}
             className="field-error"
             role="alert"
             data-testid="speaking-media-error"
@@ -869,13 +986,28 @@ export default function SpeakingDeskPage() {
         className="surface-box stack-md"
       >
         <div className="field-group">
-          <label htmlFor={`${baseId}-transcript`} className="field-label">
-            {locale === 'vi'
-              ? 'Bản chép lời thô (Raw Transcript) để kiểm chứng tiêu chí FC, LR, GRA *'
-              : 'Raw spoken transcript for FC, LR, and GRA verbatim verification *'}
-          </label>
+          <div
+            className="row-wrap"
+            style={{ justifyContent: 'space-between', alignItems: 'baseline' }}
+          >
+            <label htmlFor={`${baseId}-transcript`} className="field-label">
+              {locale === 'vi'
+                ? 'Bản chép lời thô (Raw Transcript) để kiểm chứng tiêu chí FC, LR, GRA *'
+                : 'Raw spoken transcript for FC, LR, and GRA verbatim verification *'}
+            </label>
+            <small
+              className="tabular-readout"
+              data-testid="speaking-transcript-word-count"
+            >
+              {locale === 'vi'
+                ? `Số từ chép lời: ${transcriptWordCount}`
+                : `Transcript words: ${transcriptWordCount}`}
+            </small>
+          </div>
           <textarea
+            ref={transcriptRef}
             id={`${baseId}-transcript`}
+            lang="en"
             rows={6}
             required
             value={transcript}
@@ -889,6 +1021,15 @@ export default function SpeakingDeskPage() {
               setTranscript(e.target.value);
               if (transcriptErr && e.target.value.trim().length >= 5) {
                 setTranscriptErr(null);
+              }
+            }}
+            onBlur={() => {
+              if (transcript.length > 0 && transcript.trim().length < 5) {
+                setTranscriptErr(
+                  locale === 'vi'
+                    ? 'Bản chép lời cần ít nhất 5 ký tự để kiểm chứng trích dẫn.'
+                    : 'Transcript must contain at least 5 characters for quote verification.',
+                );
               }
             }}
             data-testid="speaking-transcript-textarea"
@@ -947,6 +1088,7 @@ export default function SpeakingDeskPage() {
           <button
             type="submit"
             className="btn btn-primary"
+            disabled={isLiveSpeakingUnavailable}
             aria-describedby={`${baseId}-spk-submit-micro`}
             data-testid="submit-speaking-button"
           >
@@ -955,9 +1097,13 @@ export default function SpeakingDeskPage() {
               : 'Evaluate speaking response with available capabilities'}
           </button>
           <span id={`${baseId}-spk-submit-micro`} className="microtext">
-            {locale === 'vi'
-              ? 'Chỉ gửi khi bạn chủ động bấm nút; khi thiếu âm thanh/Azure, tiêu chí P và điểm tổng thể giữ giá trị null.'
-              : 'Transmits only on explicit click; without audio and Azure Speech, P and overall estimate remain null.'}
+            {isLiveSpeakingUnavailable
+              ? locale === 'vi'
+                ? 'Đang khóa nút gửi vì máy chủ Live sw-api-v1 chưa bật speaking.assessment; phần thu âm và nghe lại cục bộ phía trên vẫn hoạt động bình thường.'
+                : 'Disabled because the live sw-api-v1 server gates speaking.assessment; local microphone recording and playback above remain active.'
+              : locale === 'vi'
+                ? 'Chỉ gửi khi bạn chủ động bấm nút; khi thiếu âm thanh/Azure, tiêu chí P và điểm tổng thể giữ giá trị null.'
+                : 'Transmits only on explicit click; without audio and Azure Speech, P and overall estimate remain null.'}
           </span>
         </div>
       </form>
@@ -967,6 +1113,12 @@ export default function SpeakingDeskPage() {
           originalText={transcript}
           assessment={assessment}
           audioObjectUrl={audioUrl}
+          onPracticeAgain={() => {
+            transcriptRef.current?.focus();
+            if (typeof transcriptRef.current?.scrollIntoView === 'function') {
+              transcriptRef.current.scrollIntoView({ block: 'nearest' });
+            }
+          }}
         />
       )}
     </div>

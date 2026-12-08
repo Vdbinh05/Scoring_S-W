@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   DisputeDialog,
   type DisputeDialogTarget,
@@ -53,10 +54,14 @@ export function AssessmentCritiqueSheet({
   originalText,
   assessment,
   audioObjectUrl,
+  onPracticeAgain,
+  practiceAgainHref,
 }: {
   originalText: string;
   assessment: AssessmentResponse;
   audioObjectUrl?: string | null;
+  onPracticeAgain?: () => void;
+  practiceAgainHref?: string | null;
 }) {
   const { locale, announcePolite } = useLab();
   const copy = UI_COPY[locale].result;
@@ -130,6 +135,26 @@ export function AssessmentCritiqueSheet({
   };
 
   const clearHighlightMicroId = `${baseId}-clear-hl-micro`;
+  const practiceAgainMicroId = `${baseId}-practice-again-micro`;
+  const openBankMicroId = `${baseId}-open-bank-micro`;
+
+  const handlePracticeAgainClick = () => {
+    if (onPracticeAgain) {
+      onPracticeAgain();
+      return;
+    }
+    if (typeof document !== 'undefined') {
+      const deskEditor = document.querySelector<HTMLElement>(
+        '[data-testid="essay-editor-textarea"], [data-testid="speaking-transcript-textarea"]',
+      );
+      if (deskEditor) {
+        deskEditor.focus();
+        if (typeof deskEditor.scrollIntoView === 'function') {
+          deskEditor.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    }
+  };
 
   return (
     <section
@@ -174,6 +199,9 @@ export function AssessmentCritiqueSheet({
             <small>
               {copy.qualityLabel}:{' '}
               <strong data-testid="assessment-quality">{assessment.quality}</strong>
+            </small>
+            <small data-testid="assessment-quality-explanation">
+              {copy.qualityExplanations[assessment.quality]}
             </small>
             <small data-testid="assessment-versions">
               {copy.versionsLabel}: rubric={assessment.versions.rubric ?? 'null'} |
@@ -391,6 +419,15 @@ export function AssessmentCritiqueSheet({
                   <small lang="en">EN: {crit.rationale}</small>
                 )}
 
+                {crit.band === null &&
+                  validCritQuotes.length === 0 &&
+                  failedCritQuotes.length === 0 &&
+                  critAudioQuotes.length === 0 && (
+                    <small data-testid={`criterion-withheld-note-${crit.code}`}>
+                      {copy.criterionWithheldNote}
+                    </small>
+                  )}
+
                 {validCritQuotes.map((vq) => {
                   const qMicroId = `${baseId}-quote-micro-${vq.id}`;
                   const isActive = focusedEvidenceId === vq.id;
@@ -451,7 +488,9 @@ export function AssessmentCritiqueSheet({
                         <strong className="tabular-readout">{rangeLabel}</strong>
                       </small>
                       {aq.transcript_quote && (
-                        <blockquote>&quot;{aq.transcript_quote}&quot;</blockquote>
+                        <blockquote lang="en">
+                          &quot;{aq.transcript_quote}&quot;
+                        </blockquote>
                       )}
                       {audioObjectUrl && (
                         <>
@@ -506,6 +545,54 @@ export function AssessmentCritiqueSheet({
               </article>
             );
           })}
+        </div>
+      </div>
+
+      <div
+        className="surface-box stack-md"
+        data-testid="critique-next-steps-bar"
+      >
+        <h3>{copy.nextStepsHeading}</h3>
+        <div className="row-wrap">
+          <div className="stack-sm">
+            {practiceAgainHref ? (
+              <Link
+                href={practiceAgainHref}
+                className="btn btn-primary"
+                aria-describedby={practiceAgainMicroId}
+                data-testid="critique-practice-again-link"
+              >
+                {copy.practiceAgainBtn}
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handlePracticeAgainClick}
+                aria-describedby={practiceAgainMicroId}
+                data-testid="critique-practice-again-button"
+              >
+                {copy.practiceAgainBtn}
+              </button>
+            )}
+            <span id={practiceAgainMicroId} className="microtext">
+              {copy.practiceAgainMicro}
+            </span>
+          </div>
+
+          <div className="stack-sm">
+            <Link
+              href="/bank"
+              className="btn"
+              aria-describedby={openBankMicroId}
+              data-testid="critique-open-bank-link"
+            >
+              {copy.openBankBtn}
+            </Link>
+            <span id={openBankMicroId} className="microtext">
+              {copy.openBankMicro}
+            </span>
+          </div>
         </div>
       </div>
 

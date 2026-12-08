@@ -1,38 +1,42 @@
-# HANDOFF — Frontend Lane (`overnight/fe` — v2 `CHECKPOINT_WIP`)
+# HANDOFF: Frontend Lane (`overnight/fe` — Campaign 10 FE v3, Awaiting Codex Review)
 
 ## 1. Mục tiêu hiện tại
-Lưu tiến độ (`CHECKPOINT_WIP`, **không phải nghiệm thu**) gói FE v2 lên `overnight/fe` từ base `66b1d0ed8f54ddd0c28c9f137d048405121de398` bằng bản vá tích lũy `fe-v2.patch` (`D:\Code Web\sw-fix-05-20261207-2030\bundle-v2-05r\`, SHA-256 `d331ee77bec2c8bdc9535623b688abf5dd771da5dd4f70725244e3f396b28c3c`), giữ nguyên verdict kỹ thuật `FE_LOCAL_COMMIT=NEEDS_FIX` từ kiểm toán vòng 06 (`D:\Code Web\sw-audit-06-20261207\`). SHA commit mới ghi tại biên nhận ngoài repo, không tự tham chiếu trong file này.
+- Chốt phiên Chiến dịch 10 (Máy 2) và đẩy toàn bộ ứng viên FE v3 lên nhánh `origin/overnight/fe` từ base `FE: de5823f091deb5ad6ffd92f0f0aee21b590334aa` (`core.autocrlf=false`).
+- Đối chứng BE bất biến `BE: 5612d57169c0f65871a35ed79d80968bd81824f3` (`0` chỉnh sửa) và hợp đồng `sw-api-v1` (`openapi.json` SHA-256 `64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`, consumed BE pin `21852273f6404962325db940439e6792bb1adfe8`, `examples.lock.json` `30/30`).
+- **Trạng thái hiện tại**: `FE_LOCAL_CANDIDATE=PASS`, `TASK2_LOOPBACK=PASS` — **đang chờ Codex trên Máy 1 nghiệm thu độc lập** (chưa merge `main`, chưa deploy).
 
 ## 2. Vừa hoàn thành & Quyết định thiết kế
-- **Trạng thái kỹ thuật v2 (vòng 06, nguồn `D:\Code Web\sw-audit-06-20261207\evidence\fe\reviewer-result.md`)**:
-  - Giữ nguyên hợp đồng `sw-api-v1` (`openapi.json` SHA-256 `64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`, `examples.lock.json` 30/30) và kế thừa các sửa v1 + `FE-04B-01/02/03` (`DraftFileReadCoordinator`, `authEpoch` theo từng request, single-flight theo `(scope, intentHash)`).
-  - Đã `PASS` ở vòng 06 (fixture/stub loopback): `npm ci --offline`, `lint`, `typecheck`, `build` (0 chuỗi `127.0.0.1:8000` trong static assets), Vitest `33/33`, Chromium fixture `5/5`, 3 probe 05R (`6/6`, gồm `FE-04B-01/02/03`).
-  - **Bộ HTTP stub vòng 06**: **9 đạt / 1 lỗi** (tại ca nạp `.txt` sau reload, `playwright-http-stub.log`, exit 1); chạy riêng ca lỗi đạt `1/1` (`playwright-http-stub-focused.log`) **không xóa kết quả lỗi của lần chạy đầu**.
-- **Tích hợp & BE đối chứng**:
-  - BE v2 (`overnight/be`): `BE_LOCAL_COMMIT=RECOMMEND` chỉ cho Writing Task 2 Daily local fixture (vòng 06: `108 pass, 0 fail, 5 PG skip`; `BE-008`/`BE-010` chưa kiểm chứng PG runtime; `LIVE_PROVIDER=NOT_TESTED`, `IELTS_ACCURACY=not_measured`, `DEPLOY=NOT_TESTED`).
-  - Tích hợp vòng 06 (`D:\Code Web\sw-audit-06-20261207\evidence\integration\`): Chromium `19/19` (`browser-live-results.json`), learner `24/24` (`learner-retest-results.json`) trên SQLite + fixture. Ma trận 75 lượt mới và báo cáo tổng hợp vòng 06 còn thiếu (`75/75` thuộc vòng `05R`, không tính cho vòng 06).
-- **Lệnh commit checkpoint WIP**: `git commit -m "wip(fe): checkpoint Writing v2; FE-06-01 and FE-06-02 remain open"`.
+- **Điều phối Mode B**: thực thi tuần tự 4 chặng trong một Dynamic Workflow `run_workflow` duy nhất (`SWARM_STYLE` -> `BOOST_STYLE` -> `VERIFICATION` -> `HANDOFF`) trên Gemini 4 Carbon (High) (`inherit`), không mở bộ điều phối cấp cao thứ hai.
+- **Đóng `FE-06-01` (P1 -> `FIXED_RETESTED`)**:
+  - Định danh thao tác nộp `SubmitOperationIdentity` trước mọi `await` trong `WritingDesk.tsx` và `draft-idempotency.ts`; tách `cancelEpoch` khỏi `submitGeneration` để bảo toàn single-flight khi nhấp đúp.
+  - Bỏ hẳn nhánh fallback về `answerText` cũ khi đọc `.txt` bị hủy/lỗi; khóa nút nộp kèm thông báo `raw-file-reading-status` khi đang đọc tệp -> đảm bảo `0` HTTP POST và `0` bản ghi SQLite sau `Clear Draft`.
+- **Đóng `FE-06-02` (P2 -> `FIXED_RETESTED`)**:
+  - Khóa fail-closed toàn bộ 14 điều khiển nhập liệu khi `isSessionHydrating` (`sessionLoading || hydratedActorKey !== activeActorKey`) kèm thông báo `session-hydration-notice` (`role="status"` nối `aria-describedby`).
+  - Xóa bỏ `preHydrationEditRef` (cấm chuyển nháp `guest -> user`); gắn `authEpoch` vào `DraftFileReadCoordinator` để cô lập đổi tài khoản và đăng nhập lại cùng `user_id` (`0` rò rỉ nháp khách).
+- **Nâng cấp UX/A11y (`RES-01..05`) & Đóng `QA-03-ZOOM-01` (P2 -> `FIXED_RETESTED`)**:
+  - Thêm đăng xuất trong `<dialog>` di động, cập nhật `<title>` theo tuyến/ngôn ngữ, chống nháy form khách khi hydrate `/`, nối tiếp nháp và mở lại phiếu chấm từ lịch sử `/`, cảnh báo sớm cổng `speaking.assessment` trên `/speaking` kèm deep-link `?part=&prompt=` và hướng dẫn gỡ lỗi micro, mở dải khiếu nại `1.0..9.0`, tắt `spellCheck`/`autoCorrect` ở chế độ `Mock`, sửa sót tiếng Việt khi chọn `English Only` trên `/bank`.
+  - Sửa tràn ngang tại `320px` + `200%` phóng chữ trong `globals.css` (`minmax(0, 1fr)`, `fieldset { min-inline-size: 0 }`, `overflow-wrap: anywhere`, `table caption` block trong container query) giữ nguyên 100% token Anti-Slop.
+- **Tài liệu & Kiểm thử bàn giao trong repo cho Máy 1**:
+  - Báo cáo, bảng findings, hướng dẫn chạy local và các probe độc lập nằm tại `docs/lanes/fe/campaign-10/` (`REPORT-10.md`, `FINDINGS-10.json`, `RUN-LOCAL-M2.md`, `probes/`).
+  - Kiểm thử hồi quy cố định nằm tại `apps/web/tests/unit/remediation-06-lifecycle.test.ts`, `apps/web/tests/e2e/fixture.spec.ts` và `apps/web/tests/e2e/http-stub-offline.spec.ts`.
+- **Bằng chứng xác minh trên Máy 2 (`retest-cycle1`)**:
+  - Fast gates: `lint` `PASS`, `tsc --noEmit` `PASS`, Vitest `39/39` (`6/6`) `PASS`, `next build` `11/11` tuyến `PASS` (`0` chuỗi `127.0.0.1:8000` trong static bundle).
+  - Browser & A11y: Playwright `fixture_e2e` `5/5`, `http_stub_offline_e2e` `12/12`, probe đối kháng `11/11`, audit người học `268/268` trạng thái DOM và `148/148` lượt quét `axe-core` WCAG 2.1 AA (`0` vi phạm).
+  - Loopback BE thật (`real local HTTP+worker with fixture examiner`): FastAPI + SQLite outbox worker liên tục qua rewrite `/api/v1/*` đạt Journeys 1–6 + `20/20` vòng lặp ổn định (`0` dòng SQLite bị hủy/quá cỡ, giữ nguyên `\r\n` + Unicode NFD/emoji và điểm gốc sau khiếu nại `201`).
 
 ## 3. Lối cụt đã thử nhưng FAIL (Cấm lặp lại)
-- Không coi lượt chạy lại riêng lẻ `1/1` là đủ để xóa kết quả `9 pass / 1 fail` của bộ HTTP stub hoặc tuyên bố đạt gate.
-- Không clone/apply/xuất patch FE trên Windows với `core.autocrlf=true` (làm đổi LF sang CRLF và sai SHA-256 30 fixture `sw-api-v1-examples`); luôn dùng `-c core.autocrlf=false`.
-- Không khóa single-flight theo `DraftScope` bỏ qua `intentHash`, không gọi `AbortController.abort()` khi logout làm gãy kiểm chứng `401` trễ, và không xóa trắng `csrf_token` sau khi `login()` nhận token mới.
-- Không áp lại `fe-v2.patch` lên commit đã chứa nó; không tạo root `HANDOFF.md` ở nhánh FE (thuộc lane BE); không upload thư mục bằng chứng `D:\Code Web\sw-audit-06-20261207\`.
+- Không dùng `core.autocrlf=true` khi clone, apply hoặc xuất patch FE trên Windows (làm sai byte LF/CRLF của 30 fixture `examples.lock.json`); luôn truyền `-c core.autocrlf=false`.
+- Không fallback về `answerText` chụp trước `await` khi đọc `.txt` bị hủy/lỗi, không giữ `preHydrationEditRef` để chuyển nháp `guest -> user`, và không tăng `submitGeneration` trước bước kiểm tra single-flight.
+- Không dùng `grid-template-columns: 1fr` thiếu `minmax(0, 1fr)`, bỏ quên reset `fieldset { min-inline-size: 0 }` hoặc bỏ sót `table caption` trong `@container (max-width: 36rem)` (gây tràn ngang tại `320px` + `200%` zoom).
+- Không tái áp `fe-v1`/`fe-v2` patch lên nhánh đã chứa chúng; không dùng SQLite loopback để tuyên bố đạt concurrency PostgreSQL 16.
 
 ## 4. Bước tiếp theo ngay lập tức
-1. **Tuần sau khi quay lại**: checkout từ nhánh `overnight/fe` đã push (KHÔNG áp lại `fe-v2.patch`), đọc file handoff này, giữ nhánh BE v2 (`overnight/be`) làm đối chứng.
-2. Mở điểm bắt đầu `apps/web/src/components/WritingDesk.tsx`:
-   - **Sửa `FE-06-01` (P1) trước**: chặn đường `Submit` chụp `answerText` trước `await` rồi vẫn gửi POST khi đọc tệp bị `Clear` vô hiệu (`WritingDesk.tsx:907,909,1711`); phải đảm bảo `0` POST sau `Clear`.
-   - **Sửa `FE-06-02` (P2) tiếp theo**: xử lý chọn `.txt` lúc reload trước khi `/api/v1/auth/me` hoàn tất (`WritingDesk.tsx:576,582,813,825,1583`) sao cho tệp được nạp đúng tài khoản hoặc khóa chọn tệp kèm giải thích rõ đến khi auth sẵn sàng.
-3. Chạy lại hai probe vòng 06 (`evidence/fe/probe06-extra.cjs`, `evidence/fe/probe06-hydration.cjs` trong `D:\Code Web\sw-audit-06-20261207\`) và toàn bộ bộ Playwright HTTP stub (10/10), sau đó mới chạy lại tích hợp và ma trận 75 lượt mới.
+1. Trên Máy 1, pull nhánh `origin/overnight/fe` với `-c core.autocrlf=false` và đọc `docs/lanes/fe/HANDOFF.md` cùng `docs/lanes/fe/campaign-10/` (`REPORT-10.md`, `FINDINGS-10.json`, `RUN-LOCAL-M2.md`).
+2. Cho Codex nghiệm thu độc lập toàn bộ diff từ `de5823f091deb5ad6ffd92f0f0aee21b590334aa`, chạy lại các cổng chất lượng và bộ hồi quy đối chứng với nhánh BE bất biến `5612d57169c0f65871a35ed79d80968bd81824f3`.
+3. Chỉ quyết định merge hoặc mở giai đoạn BE/`sw-api-v2` sau khi có kết luận nghiệm thu độc lập từ Codex trên Máy 1.
 
 ## 5. Bug / Cảnh báo tồn đọng
-- **`FE-06-01` (P1 — MỞ, chặn `FE_LOCAL_COMMIT`)** tại `apps/web/src/components/WritingDesk.tsx:907,909,1711`:
-  - **Tái hiện**: có nháp sẵn, chọn `.txt` và giữ `File.arrayBuffer`, nhấn `Submit` rồi nhấn `Clear` trước lúc POST, sau đó nhả tệp.
-  - **Hiện tại / Mong đợi**: editor rỗng nhưng vẫn gửi `1` POST chứa nháp đã xóa; **phải là `0` POST**.
-  - **Probe**: `D:\Code Web\sw-audit-06-20261207\evidence\fe\probe06-extra.cjs` (exit 1).
-- **`FE-06-02` (P2 — MỞ, chặn `FE_LOCAL_COMMIT`)** tại `apps/web/src/components/WritingDesk.tsx:576,582,813,825,1583`:
-  - **Tái hiện**: reload, trì hoãn `auth/me`, chọn `.txt` trước khi xác định tài khoản (giữ `File.arrayBuffer`), để auth hydrate xong rồi nhả tệp.
-  - **Hiện tại / Mong đợi**: tệp mất im lặng (editor rỗng, draft không lưu tệp); **phải nạp đúng tài khoản hoặc khóa chọn tệp có giải thích đến khi sẵn sàng**.
-  - **Probe**: `D:\Code Web\sw-audit-06-20261207\evidence\fe\probe06-hydration.cjs` (exit 1).
-- **Cảnh báo khác**: `FE_LOCAL_COMMIT=NEEDS_FIX`; dữ liệu kiểm thử là giả lập (`synthetic_input; not an accuracy measurement`); `LIVE_PROVIDER=NOT_TESTED`, `IELTS_ACCURACY=not_measured`, `DEPLOY=NOT_TESTED`; không merge `main` và không deploy.
+- **Lỗi FE chặn phát hành**: `0` lỗi P0/P1/P2 mở (`FE-06-01`, `FE-06-02`, `QA-03-ZOOM-01` đều `FIXED_RETESTED`; 4 ghi chú P3 nhỏ không chặn release được lưu trong `docs/lanes/fe/campaign-10/FINDINGS-10.json`).
+- **Giới hạn kiểm chứng bắt buộc giữ nguyên**: `POSTGRES_CONCURRENCY=BLOCKED / NOT_TESTED` (`BE-008`/`BE-010` cần PostgreSQL 16 DSN riêng), `LIVE_PROVIDER=NOT_TESTED` (`0` cloud API key, không chạm `ws.itupd.io.vn`), `IELTS_ACCURACY=not_measured`, `DEPLOY=NOT_TESTED`.
+- **Phụ thuộc BE / `sw-api-v2` (`BE-OUTBOX-01..05`)**: chấm live Writing Task 1 (`writing.task1.scoring`), chấm live Speaking + vault BYOK Azure (`speaking.assessment`), hiệu chuẩn `Mock` (`calibrated`), `UserSummary.role` / `/api/v1/admin/providers` (`INT-004`, hiện `503`), và API lịch sử/xuất/xóa tài khoản phía server.
+- **Dữ liệu & thiết bị**: toàn bộ dữ liệu kiểm thử là giả lập (`synthetic_input; not an accuracy measurement`); micro vật lý, Safari/Firefox và screen reader hệ điều hành (NVDA/VoiceOver) là `NOT_TESTED`.

@@ -261,8 +261,22 @@ export default function AiConnectionsSettingsPage() {
                 spellCheck={false}
                 value={rawByokKey}
                 aria-invalid={byokError ? 'true' : 'false'}
-                aria-describedby={`${baseId}-key-micro`}
-                onChange={(e) => setRawByokKey(e.target.value)}
+                aria-describedby={
+                  byokError
+                    ? `${baseId}-key-micro ${baseId}-byok-err`
+                    : `${baseId}-key-micro`
+                }
+                onChange={(e) => {
+                  setRawByokKey(e.target.value);
+                  if (byokError && e.target.value.trim().length >= 16) {
+                    setByokError(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="byok-key-input"
               />
               <span id={`${baseId}-key-micro`} className="microtext">
@@ -274,7 +288,12 @@ export default function AiConnectionsSettingsPage() {
           </div>
 
           {byokError && (
-            <div className="field-error" role="alert" data-testid="byok-error">
+            <div
+              id={`${baseId}-byok-err`}
+              className="field-error"
+              role="alert"
+              data-testid="byok-error"
+            >
               {byokError}
             </div>
           )}
@@ -437,55 +456,81 @@ export default function AiConnectionsSettingsPage() {
             <thead>
               <tr>
                 <th scope="col">{locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}</th>
-                <th scope="col">Used</th>
-                <th scope="col">Reserved</th>
-                <th scope="col">Available</th>
-                <th scope="col">Verification</th>
-                <th scope="col">Reset Window</th>
+                <th scope="col">{locale === 'vi' ? 'Đã dùng' : 'Used'}</th>
+                <th scope="col">{locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}</th>
+                <th scope="col">{locale === 'vi' ? 'Khả dụng' : 'Available'}</th>
+                <th scope="col">{locale === 'vi' ? 'Mức xác minh' : 'Verification'}</th>
+                <th scope="col">{locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <th scope="row" data-label="Bucket">
+                <th
+                  scope="row"
+                  data-label={locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}
+                >
                   {locale === 'vi'
                     ? 'Hạn mức nhóm dùng chung (Shared)'
                     : 'Shared Cohort Pool'}
                 </th>
-                <td data-label="Used" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
+                  className="tabular-readout"
+                >
                   {adapterMode === 'fixture' ? quota.shared.used : 'unknown'}
                 </td>
-                <td data-label="Reserved" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}
+                  className="tabular-readout"
+                >
                   {adapterMode === 'fixture' ? quota.shared.reserved : 'unknown'}
                 </td>
-                <td data-label="Available" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
+                  className="tabular-readout"
+                >
                   {adapterMode === 'fixture' ? quota.shared.available : 'unknown'}
                 </td>
-                <td data-label="Verification">{quota.shared.verification}</td>
-                <td data-label="Reset Window">
+                <td data-label={locale === 'vi' ? 'Mức xác minh' : 'Verification'}>
+                  {quota.shared.verification}
+                </td>
+                <td data-label={locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}>
                   {quota.shared.resetAt ?? 'reset unknown'}
                 </td>
               </tr>
               <tr>
-                <th scope="row" data-label="Bucket">
+                <th
+                  scope="row"
+                  data-label={locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}
+                >
                   {locale === 'vi'
                     ? 'Khóa BYOK cá nhân (Personal)'
                     : 'Personal BYOK Key'}
                 </th>
-                <td data-label="Used" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
+                  className="tabular-readout"
+                >
                   {adapterMode === 'fixture' ? quota.personalByok.used : 'unknown'}
                 </td>
-                <td data-label="Reserved" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}
+                  className="tabular-readout"
+                >
                   {adapterMode === 'fixture'
                     ? quota.personalByok.reserved
                     : 'unknown'}
                 </td>
-                <td data-label="Available" className="tabular-readout">
+                <td
+                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
+                  className="tabular-readout"
+                >
                   {quota.personalByok.available ?? 'external billing (unknown)'}
                 </td>
-                <td data-label="Verification">
+                <td data-label={locale === 'vi' ? 'Mức xác minh' : 'Verification'}>
                   {quota.personalByok.verification}
                 </td>
-                <td data-label="Reset Window">
+                <td data-label={locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}>
                   {quota.personalByok.resetAt ?? 'reset unknown'}
                 </td>
               </tr>

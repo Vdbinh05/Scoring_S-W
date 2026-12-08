@@ -277,12 +277,14 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
       'synthetic_input; not an accuracy measurement. Temporary draft to clear.',
     );
     await page.reload();
+    await expect(editor).toBeEnabled();
     await expect(editor).toHaveValue(
       'synthetic_input; not an accuracy measurement. Temporary draft to clear.',
     );
     await editor.clear();
     expect(await editor.inputValue()).toBe('');
     await page.reload();
+    await expect(editor).toBeEnabled();
     await expect(editor).toHaveValue('');
 
     // FE-005 (CRLF + NFD + emoji after edit) & FE-001 wire consent.cloud_text === false
@@ -290,7 +292,9 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
       'synthetic_input; not an accuracy measurement\r\n' +
       'In Vie\u0323\u0302t Nam 🌍, public transit reduces congestion.\r\n' +
       'Second paragraph.';
-    await page.getByTestId('load-raw-txt-input').setInputFiles({
+    const rawFileInput = page.getByTestId('load-raw-txt-input');
+    await expect(rawFileInput).toBeEnabled();
+    await rawFileInput.setInputFiles({
       name: 'crlf-sample.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from(rawTxt, 'utf8'),
@@ -367,8 +371,12 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
       }),
     );
 
+    const seenSubmissionIdempKeys: string[] = [];
     await page.route('**/api/v1/submissions', async (route) => {
       subAttempt += 1;
+      seenSubmissionIdempKeys.push(
+        route.request().headers()['idempotency-key'] ?? '',
+      );
       if (subAttempt === 1) {
         // Malformed 200 OK body!
         return route.fulfill({
@@ -387,6 +395,27 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
               message: 'Payload exceeds 131072 bytes',
               retryable: false,
               request_id: 'req_big',
+            },
+          },
+        });
+      }
+      if (subAttempt === 3) {
+        // 429 rate_limited with Retry-After header exposed per BE main.py CORSMiddleware
+        const reqOrigin = route.request().headers()['origin'] ?? 'http://127.0.0.1:3221';
+        return route.fulfill({
+          status: 429,
+          headers: {
+            'Access-Control-Allow-Origin': reqOrigin,
+            'Access-Control-Allow-Credentials': 'true',
+            'Access-Control-Expose-Headers': 'X-Request-Id, Retry-After',
+            'Retry-After': '9',
+          },
+          json: {
+            error: {
+              code: 'rate_limited',
+              message: 'Provider quota burst window active',
+              retryable: true,
+              request_id: 'req_429_retry_hint',
             },
           },
         });
@@ -439,9 +468,15 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
       const assId = route.request().url().split('/').pop()!;
       const num = assId.split('-')[1];
       if (assGetCalls === 1) {
+        const reqOrigin = route.request().headers()['origin'] ?? 'http://127.0.0.1:3221';
         return route.fulfill({
           status: 409,
-          headers: { 'Retry-After': '1' },
+          headers: {
+            'Access-Control-Allow-Origin': reqOrigin,
+            'Access-Control-Allow-Credentials': 'true',
+            'Access-Control-Expose-Headers': 'X-Request-Id, Retry-After',
+            'Retry-After': '1',
+          },
           json: {
             error: {
               code: 'result_not_ready',
@@ -496,8 +531,19 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
     );
     await expect(editor).toHaveValue(essay);
 
-    // 3. Deferred config hold (missing_credentials) -> parks immediately (jobCalls === 1, no spin)
+    // 2b. 429 rate_limited + HTTP Retry-After header -> surfaces Retry-After: 9s hint and reuses identical Idempotency-Key
     await page.getByTestId('submit-essay-button').click();
+    await expect(page.getByTestId('submission-error-banner')).toContainText(
+      'rate_limited',
+    );
+    await expect(page.getByTestId('submission-error-banner')).toContainText(
+      'Retry-After: 9s',
+    );
+    await expect(editor).toHaveValue(essay);
+
+    // 3. Deferred config hold (missing_credentials) -> parks immediately (jobCalls === 1, no spin) and reuses same Idempotency-Key
+    await page.getByTestId('submit-essay-button').click();
+    expect(seenSubmissionIdempKeys[3]).toBe(seenSubmissionIdempKeys[2]);
     await expect(page.getByTestId('job-state-label')).toContainText('deferred');
     expect(jobCalls).toBe(1);
     await page.waitForTimeout(1600);
@@ -1300,7 +1346,9 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
     await releaseHeld('held-a1.txt');
     await expect(editor).toHaveValue('');
     await page.reload();
+    await expect(editor).toBeEnabled();
     await expect(editor).toHaveValue('');
+    await expect(fileInput).toBeEnabled();
 
     // (b) Hold A -> Select B -> Release B -> Release A -> B stays intact immediately AND after reload
     const textB = 'synthetic_input; not an accuracy measurement. Newer file B.';
@@ -1770,5 +1818,628 @@ test.describe('HTTP-Stub & Offline Browser Remediation Verification (Zero Live B
     subPosts[2]!.resolve(201, { submission_id: 'sub-B-1' });
     await expect(page.getByTestId('job-state-label')).toContainText('deferred');
     expect(assessmentSubIds).toEqual(['sub-B-1']);
+  });
+
+  test('FE-06-01 (P1): Clear Draft while Submit awaits held .txt read guarantees 0 POSTs (pointer, form requestSubmit, & keyboard paths), handles .txt read failure cleanly, and preserves valid upload/Draft B positive controls', async ({
+    context,
+  }) => {
+    const capturedSubmissions: Array<{
+      idempKey: string;
+      answer: string;
+    }> = [];
+    const capturedAssessments: string[] = [];
+
+    await context.route('**/api/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/v1/capabilities') {
+        return route.fulfill({
+          status: 200,
+          json: {
+            contract_version: 'sw-api-v1',
+            features: [
+              {
+                id: 'writing.task2.scoring',
+                skill: 'writing',
+                task: 'task2',
+                status: 'ready',
+                reason: 'Stub ready',
+                modes: ['daily', 'advanced'],
+              },
+            ],
+            providers: [
+              {
+                provider_id: 'deterministic-synthetic-stub',
+                modality: 'text',
+                status: 'experimental',
+                reason: 'Stub',
+                requires_cloud_consent: false,
+                supports_byok: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/v1/auth/me') {
+        return route.fulfill({
+          status: 200,
+          json: {
+            user: TEST_USER_A,
+            csrf_token: 'csrf_fe06_01',
+            expires_at: '2099-12-31T23:59:59Z',
+          },
+        });
+      }
+      if (url.pathname === '/api/v1/auth/csrf') {
+        return route.fulfill({
+          status: 200,
+          json: { csrf_token: 'csrf_fe06_01' },
+        });
+      }
+      if (url.pathname === '/api/v1/submissions') {
+        const body = route.request().postDataJSON() as { answer: string };
+        const idempKey = route.request().headers()['idempotency-key'] ?? '';
+        capturedSubmissions.push({ idempKey, answer: body.answer });
+        return route.fulfill({
+          status: 201,
+          json: { submission_id: `sub-fe0601-${capturedSubmissions.length}` },
+        });
+      }
+      if (
+        url.pathname === '/api/v1/assessments' &&
+        route.request().method() === 'POST'
+      ) {
+        const body = route.request().postDataJSON() as {
+          submission_id: string;
+        };
+        capturedAssessments.push(body.submission_id);
+        return route.fulfill({
+          status: 202,
+          json: {
+            assessment_id: `ass-${body.submission_id}`,
+            job_id: `job-${body.submission_id}`,
+          },
+        });
+      }
+      if (url.pathname.startsWith('/api/v1/jobs/job-')) {
+        const subId = url.pathname.replace('/api/v1/jobs/job-', '');
+        return route.fulfill({
+          status: 200,
+          json: {
+            job_id: `job-${subId}`,
+            assessment_id: `ass-${subId}`,
+            state: 'deferred',
+            reason_code: 'missing_credentials',
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await context.addInitScript(() => {
+      const original = File.prototype.arrayBuffer;
+      const held = new Map<
+        string,
+        { resolve: () => void; reject: (msg: string) => void }
+      >();
+      (
+        window as unknown as {
+          __fe0601HeldFiles: typeof held;
+        }
+      ).__fe0601HeldFiles = held;
+
+      File.prototype.arrayBuffer = function () {
+        if (!this.name.startsWith('held-')) {
+          return original.call(this);
+        }
+        const file = this;
+        return new Promise((res, rej) => {
+          held.set(file.name, {
+            resolve: () => {
+              held.delete(file.name);
+              original.call(file).then(res, rej);
+            },
+            reject: (msg: string) => {
+              held.delete(file.name);
+              rej(new DOMException(msg, 'NotReadableError'));
+            },
+          });
+        });
+      };
+    });
+
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/writing/task2');
+    await expect(page.getByTestId('active-session-card')).toBeVisible();
+
+    const editor = page.getByTestId('essay-editor-textarea');
+    const fileInput = page.getByTestId('load-raw-txt-input');
+    const submitBtn = page.getByTestId('submit-essay-button');
+    const clearBtn = page.getByTestId('clear-draft-button');
+
+    await expect(editor).toBeEnabled();
+    await expect(submitBtn).toBeEnabled();
+
+    // 1. Seed Draft A, attach held .txt, verify honest UI reading lock + status, trigger form submit, then pointer Clear Draft -> 0 POSTs!
+    const draftA =
+      'synthetic_input; not an accuracy measurement\r\nDraft A before Clear Draft cancellation.';
+    await editor.fill(draftA);
+
+    await fileInput.setInputFiles({
+      name: 'held-cancel-1.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(
+        'synthetic_input; not an accuracy measurement\r\nHeld replacement 1.',
+        'utf8',
+      ),
+    });
+    await page.waitForFunction(() =>
+      (
+        window as unknown as { __fe0601HeldFiles: Map<string, unknown> }
+      ).__fe0601HeldFiles.has('held-cancel-1.txt'),
+    );
+
+    await expect(submitBtn).toBeDisabled();
+    await expect(page.getByTestId('raw-file-reading-status')).toContainText(
+      /Đang đọc tệp \.txt|Reading \.txt file/,
+    );
+
+    // Exercise handler directly via programmatic form submit event while file read is held
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="submit-essay-button"]');
+      btn
+        ?.closest('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    // Clear Draft before releasing held file read
+    await clearBtn.click();
+    await expect(editor).toHaveValue('');
+
+    // Release held file read and settle render frames
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          __fe0601HeldFiles: Map<string, { resolve: () => void }>;
+        }
+      ).__fe0601HeldFiles
+        .get('held-cancel-1.txt')
+        ?.resolve();
+    });
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+
+    expect(capturedSubmissions).toHaveLength(0);
+    expect(capturedAssessments).toHaveLength(0);
+    await expect(editor).toHaveValue('');
+
+    // Reload: draft remains empty and 0 background POSTs occur
+    await page.reload();
+    await expect(editor).toBeEnabled();
+    await expect(editor).toHaveValue('');
+    expect(capturedSubmissions).toHaveLength(0);
+
+    // 2. Keyboard Clear Draft path: seed Draft A2, attach held .txt, trigger form submit, focus Clear Draft & press Enter -> 0 POSTs!
+    await editor.fill(draftA + ' Second pass.');
+    await fileInput.setInputFiles({
+      name: 'held-cancel-kbd.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(
+        'synthetic_input; not an accuracy measurement\r\nHeld keyboard cancel.',
+        'utf8',
+      ),
+    });
+    await page.waitForFunction(() =>
+      (
+        window as unknown as { __fe0601HeldFiles: Map<string, unknown> }
+      ).__fe0601HeldFiles.has('held-cancel-kbd.txt'),
+    );
+    await page.evaluate(() => {
+      document
+        .querySelector('[data-testid="submit-essay-button"]')
+        ?.closest('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await clearBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(editor).toHaveValue('');
+
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          __fe0601HeldFiles: Map<string, { resolve: () => void }>;
+        }
+      ).__fe0601HeldFiles
+        .get('held-cancel-kbd.txt')
+        ?.resolve();
+    });
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+    expect(capturedSubmissions).toHaveLength(0);
+
+    // 3. .txt read failure (file.arrayBuffer() throws): preserves existing Draft A3 intact, surfaces localized alert, and dispatches 0 POSTs!
+    const draftA3 =
+      'synthetic_input; not an accuracy measurement. Existing draft preserved on read error.';
+    await editor.fill(draftA3);
+    await fileInput.setInputFiles({
+      name: 'held-fail-read.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('unreadable', 'utf8'),
+    });
+    await page.waitForFunction(() =>
+      (
+        window as unknown as { __fe0601HeldFiles: Map<string, unknown> }
+      ).__fe0601HeldFiles.has('held-fail-read.txt'),
+    );
+    await page.evaluate(() => {
+      document
+        .querySelector('[data-testid="submit-essay-button"]')
+        ?.closest('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await page.evaluate(() => {
+      (
+        window as unknown as {
+          __fe0601HeldFiles: Map<string, { reject: (m: string) => void }>;
+        }
+      ).__fe0601HeldFiles
+        .get('held-fail-read.txt')
+        ?.reject('Simulated unreadable file');
+    });
+
+    await expect(page.getByTestId('raw-file-read-error')).toBeVisible();
+    await expect(fileInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(editor).toHaveValue(draftA3);
+    expect(capturedSubmissions).toHaveLength(0);
+
+    // 4. Positive control A: valid .txt upload (not cleared) submits exact CRLF + NFD + emoji once
+    await clearBtn.click();
+    await expect(editor).toHaveValue('');
+    const validUploadedTxt =
+      'synthetic_input; not an accuracy measurement\r\n' +
+      'Vie\u0323\u0302t Nam 🌍 valid .txt upload submitted without Clear Draft.';
+    await fileInput.setInputFiles({
+      name: 'valid-upload.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(validUploadedTxt, 'utf8'),
+    });
+    await expect(editor).toHaveValue(/submitted without Clear Draft\./);
+    await expect(submitBtn).toBeEnabled();
+    await submitBtn.click();
+    await expect(page.getByTestId('job-state-label')).toContainText('deferred');
+    expect(capturedSubmissions).toHaveLength(1);
+    expect(capturedSubmissions[0]!.answer).toBe(validUploadedTxt);
+
+    // 5. Positive control B: Clear Draft -> valid new Draft B submits once with fresh payload & rotated Idempotency-Key
+    await clearBtn.click();
+    await expect(editor).toHaveValue('');
+    const draftB =
+      'synthetic_input; not an accuracy measurement. Fresh Draft B after Clear Draft.';
+    await editor.fill(draftB);
+    await submitBtn.click();
+    await expect.poll(() => capturedSubmissions.length).toBe(2);
+    expect(capturedSubmissions[1]!.answer).toBe(draftB);
+    expect(capturedSubmissions[1]!.idempKey).not.toBe(
+      capturedSubmissions[0]!.idempKey,
+    );
+  });
+
+  test('FE-06-02 (P2): locks desk inputs with accessible bilingual status during /api/v1/auth/me hydration, delivers post-hydration .txt to exact user with zero guest leak, isolates account/epoch switches, and degrades safely on offline auth', async ({
+    context,
+  }) => {
+    const userB = {
+      user_id: '01939b10-4a00-7000-8000-000000000072',
+      email: 'learner2@example.invalid',
+      display_name: 'Learner Two',
+      locale: 'en' as const,
+    };
+
+    let activeAuthMode: 'userA' | 'userB' | 'offline_503' = 'userA';
+    let loginSeq = 0;
+    let holdAuthMe = false;
+    let releaseAuthMe: (() => void) | null = null;
+    let notifyAuthMeHeld: (() => void) | null = null;
+
+    const armAuthMeHold = () => {
+      holdAuthMe = true;
+      return new Promise<void>((res) => {
+        notifyAuthMeHeld = res;
+      });
+    };
+
+    await context.route('**/api/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/v1/capabilities') {
+        return route.fulfill({
+          status: 200,
+          json: {
+            contract_version: 'sw-api-v1',
+            features: [
+              {
+                id: 'writing.task2.scoring',
+                skill: 'writing',
+                task: 'task2',
+                status: 'ready',
+                reason: 'Stub ready',
+                modes: ['daily', 'advanced'],
+              },
+            ],
+            providers: [],
+          },
+        });
+      }
+      if (url.pathname === '/api/v1/auth/me') {
+        if (holdAuthMe) {
+          notifyAuthMeHeld?.();
+          notifyAuthMeHeld = null;
+          await new Promise<void>((res) => {
+            releaseAuthMe = () => {
+              holdAuthMe = false;
+              res();
+            };
+          });
+        }
+        if (activeAuthMode === 'offline_503') {
+          return route.fulfill({
+            status: 503,
+            json: {
+              error: {
+                code: 'service_unavailable',
+                message: 'Auth service unreachable',
+                retryable: true,
+                request_id: 'r_auth_503',
+              },
+            },
+          });
+        }
+        const user = activeAuthMode === 'userA' ? TEST_USER_A : userB;
+        return route.fulfill({
+          status: 200,
+          json: {
+            user,
+            csrf_token: `csrf_${activeAuthMode}_${loginSeq}`,
+            expires_at: '2099-12-31T23:59:59Z',
+          },
+        });
+      }
+      if (url.pathname === '/api/v1/auth/csrf') {
+        return route.fulfill({
+          status: 200,
+          json: { csrf_token: `csrf_${activeAuthMode}_${loginSeq}` },
+        });
+      }
+      if (url.pathname === '/api/v1/auth/logout') {
+        return route.fulfill({ status: 200, json: { status: 'logged_out' } });
+      }
+      if (url.pathname === '/api/v1/auth/login') {
+        loginSeq += 1;
+        const user = activeAuthMode === 'userA' ? TEST_USER_A : userB;
+        return route.fulfill({
+          status: 200,
+          json: {
+            user,
+            csrf_token: `csrf_login_${loginSeq}`,
+            expires_at: '2099-12-31T23:59:59Z',
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await context.addInitScript(() => {
+      const original = File.prototype.arrayBuffer;
+      const held = new Map<string, () => void>();
+      (
+        window as unknown as { __fe0602HeldReads: Map<string, () => void> }
+      ).__fe0602HeldReads = held;
+      File.prototype.arrayBuffer = function () {
+        if (!this.name.startsWith('held-')) {
+          return original.call(this);
+        }
+        const file = this;
+        return new Promise((res, rej) => {
+          held.set(file.name, () => {
+            held.delete(file.name);
+            original.call(file).then(res, rej);
+          });
+        });
+      };
+    });
+
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/writing/task2');
+    await expect(page.getByTestId('active-session-card')).toContainText(
+      TEST_USER_A.display_name,
+    );
+
+    const editor = page.getByTestId('essay-editor-textarea');
+    const fileInput = page.getByTestId('load-raw-txt-input');
+
+    // 1. Reload with delayed /api/v1/auth/me (Vietnamese locale) -> verify disabled controls, visible status banner, & aria-describedby linkage
+    const authHeldVi = armAuthMeHold();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await authHeldVi;
+
+    const hydrationNotice = page.getByTestId('session-hydration-notice');
+    await expect(hydrationNotice).toBeVisible();
+    await expect(hydrationNotice).toContainText('Đang khôi phục phiên làm việc');
+    await expect(fileInput).toBeDisabled();
+    await expect(editor).toBeDisabled();
+    await expect(page.getByTestId('prompt-select')).toBeDisabled();
+    await expect(page.getByTestId('prompt-textarea')).toBeDisabled();
+    await expect(page.getByTestId('clear-draft-button')).toBeDisabled();
+    await expect(page.getByTestId('submit-essay-button')).toBeDisabled();
+    await expect(page.getByTestId('cloud-consent-checkbox')).toBeDisabled();
+
+    const describedLinkage = await page.evaluate(() => {
+      const noticeId = document.querySelector(
+        '[data-testid="session-hydration-notice"]',
+      )?.id;
+      const inputDesc =
+        document
+          .querySelector('[data-testid="load-raw-txt-input"]')
+          ?.getAttribute('aria-describedby') ?? '';
+      const editorDesc =
+        document
+          .querySelector('[data-testid="essay-editor-textarea"]')
+          ?.getAttribute('aria-describedby') ?? '';
+      return {
+        hasNoticeId: Boolean(noticeId),
+        linkedToInput: Boolean(
+          noticeId && inputDesc.split(/\s+/).includes(noticeId),
+        ),
+        linkedToEditor: Boolean(
+          noticeId && editorDesc.split(/\s+/).includes(noticeId),
+        ),
+      };
+    });
+    expect(describedLinkage).toEqual({
+      hasNoticeId: true,
+      linkedToInput: true,
+      linkedToEditor: true,
+    });
+
+    // Switch UI locale to English while still hydrating -> verify bilingual "Restoring session" message, and verify handler guard blocks forced change
+    await page.getByTestId('locale-select').selectOption('en');
+    await expect(hydrationNotice).toContainText('Restoring session');
+
+    await page.evaluate(() => {
+      const inp = document.querySelector(
+        '[data-testid="load-raw-txt-input"]',
+      ) as HTMLInputElement | null;
+      if (inp) {
+        const dt = new DataTransfer();
+        dt.items.add(
+          new File(
+            ['synthetic_input; not an accuracy measurement\r\nPremature'],
+            'premature.txt',
+            { type: 'text/plain' },
+          ),
+        );
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    // Settle /api/v1/auth/me -> notice disappears, inputs enable, zero premature text migrated
+    (releaseAuthMe as (() => void) | null)?.();
+    await expect(hydrationNotice).toHaveCount(0);
+    await expect(fileInput).toBeEnabled();
+    await expect(editor).toBeEnabled();
+    await expect(editor).toHaveValue('');
+
+    // 2. Post-hydration valid .txt upload -> exact CRLF + NFD + emoji persisted to TEST_USER_A with zero guest pollution
+    const uploadedTxt =
+      'synthetic_input; not an accuracy measurement\r\n' +
+      'Vie\u0323\u0302t Nam 🌍 authenticated post-hydration upload.\r\n' +
+      'Third line CRLF.';
+    await fileInput.setInputFiles({
+      name: 'post-hydration.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(uploadedTxt, 'utf8'),
+    });
+    await expect(editor).toHaveValue(/Third line CRLF\./);
+
+    const storageAfterUpload = await page.evaluate((uidA) => {
+      const userRaw = localStorage.getItem(
+        `ielts_ai_lab:v1:draft:${encodeURIComponent(uidA)}:writing:task2:wt2-urban-transit-01`,
+      );
+      const guestRaw = localStorage.getItem(
+        'ielts_ai_lab:v1:draft:guest_device_only:writing:task2:wt2-urban-transit-01',
+      );
+      const legacyGuestRaw = localStorage.getItem(
+        'ielts_ai_lab:v1:draft:__guest__:writing:task2:wt2-urban-transit-01',
+      );
+      return {
+        userAnswer: userRaw
+          ? (JSON.parse(userRaw) as { answerText: string }).answerText
+          : null,
+        guestRaw,
+        legacyGuestRaw,
+      };
+    }, TEST_USER_A.user_id);
+    expect(storageAfterUpload.userAnswer).toBe(uploadedTxt);
+    expect(storageAfterUpload.guestRaw).toBeNull();
+    expect(storageAfterUpload.legacyGuestRaw).toBeNull();
+
+    await page.reload();
+    await expect(editor).toBeEnabled();
+    await expect(editor).toHaveValue(uploadedTxt.replace(/\r\n/g, '\n'));
+
+    // 3. Same-user_id new-epoch re-login mid-read isolation: hold file read in User B epoch 1 -> logout -> re-login same User B (epoch 2) -> release stale read -> 0 leak!
+    await page.getByTestId('logout-button').click();
+    await expect(page.getByTestId('guest-session-card')).toBeVisible();
+    activeAuthMode = 'userB';
+    await page.locator('nav:visible a[href="/"]').first().click();
+    await page.getByTestId('login-email-input').fill(userB.email);
+    await page.getByTestId('login-password-input').fill('Password-UserB-123!');
+    await page.getByTestId('login-submit-button').click();
+    await expect(page.getByTestId('active-session-card')).toContainText(
+      userB.display_name,
+    );
+
+    await page.locator('nav:visible a[href="/writing/task2"]').first().click();
+    await expect(fileInput).toBeEnabled();
+    await fileInput.setInputFiles({
+      name: 'held-same-user-old-epoch.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(
+        'synthetic_input; not an accuracy measurement\r\nStale epoch 1 file.',
+        'utf8',
+      ),
+    });
+    await page.waitForFunction(() =>
+      (
+        window as unknown as { __fe0602HeldReads: Map<string, unknown> }
+      ).__fe0602HeldReads.has('held-same-user-old-epoch.txt'),
+    );
+
+    // Logout User B (epoch 1) and re-login as the EXACT SAME User B (epoch 2)
+    await page.getByTestId('logout-button').click();
+    await expect(page.getByTestId('guest-session-card')).toBeVisible();
+    await page.locator('nav:visible a[href="/"]').first().click();
+    await page.getByTestId('login-email-input').fill(userB.email);
+    await page.getByTestId('login-password-input').fill('Password-UserB-123!');
+    await page.getByTestId('login-submit-button').click();
+    await expect(page.getByTestId('active-session-card')).toContainText(
+      userB.display_name,
+    );
+
+    await page.locator('nav:visible a[href="/writing/task2"]').first().click();
+    await expect(editor).toBeEnabled();
+    await expect(editor).toHaveValue('');
+
+    // Release epoch-1 held file read -> epoch-2 User B editor and storage MUST remain empty!
+    await page.evaluate(() => {
+      (
+        window as unknown as { __fe0602HeldReads: Map<string, () => void> }
+      ).__fe0602HeldReads
+        .get('held-same-user-old-epoch.txt')
+        ?.();
+    });
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+    await expect(editor).toHaveValue('');
+
+    // 4. /api/v1/auth/me failure (503) fallback -> unlocks cleanly into fail-closed guest local practice without hanging
+    activeAuthMode = 'offline_503';
+    await page.reload();
+    await expect(hydrationNotice).toHaveCount(0);
+    await expect(editor).toBeEnabled();
+    await expect(fileInput).toBeEnabled();
+    await expect(page.getByTestId('cloud-consent-checkbox')).not.toBeChecked();
   });
 });

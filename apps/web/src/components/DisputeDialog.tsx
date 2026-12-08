@@ -369,6 +369,11 @@ export function DisputeDialog({
                     );
                   }
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="dispute-reason-input"
               />
               <span id={reasonMicroId} className="microtext">
@@ -401,6 +406,14 @@ export function DisputeDialog({
                   {locale === 'vi' ? 'Không đính kèm mức band' : 'None specified'}
                 </option>
                 {[
+                  '1.0',
+                  '1.5',
+                  '2.0',
+                  '2.5',
+                  '3.0',
+                  '3.5',
+                  '4.0',
+                  '4.5',
                   '5.0',
                   '5.5',
                   '6.0',

@@ -278,8 +278,27 @@ export const UI_COPY = {
       overallNullExplanation:
         'Giá trị null nghĩa là hệ thống chủ động để trống ước lượng tổng hợp (ví dụ đang chờ người chấm kiểm tra hoặc thiếu tiêu chí âm thanh), hoàn toàn khác với điểm 0 và tuyệt đối không phải điểm IELTS Overall 4 kỹ năng.',
       overallNumericExplanation:
-        'Con số này chỉ phản ánh riêng một bài nộp hiện tại theo giao thức bên dưới, không đại diện cho điểm IELTS 4 kỹ năng hay chứng chỉ chính thức.',
+        'Con số này chỉ phản ánh riêng một bài nộp đơn lẻ hiện tại theo giao thức bên dưới (trong đề thi Writing thật, Task 2 có trọng số gấp đôi Task 1), không đại diện cho điểm IELTS Overall 4 kỹ năng hay chứng chỉ chính thức.',
       qualityLabel: 'Mức độ tin cậy kết quả',
+      qualityExplanations: {
+        provisional:
+          'Ước lượng sơ bộ dùng cho ôn tập nội bộ (provisional); chưa đối chiếu với tập bài mẫu hiệu chuẩn nhiều giám khảo.',
+        incomplete:
+          'Thiếu dữ liệu đầu vào bắt buộc (ví dụ thiếu âm thanh Azure Speech cho Phát âm hoặc thiếu ảnh biểu đồ rõ nét cho Task 1).',
+        needs_human_review:
+          'Cần người hướng dẫn kiểm tra lại thủ công trước khi rút ra kết luận học tập.',
+        calibrated:
+          'Đã đối chiếu theo giao thức hiệu chuẩn nội bộ trong phạm vi bài đơn lẻ (không thay thế kỳ thi IELTS chính thức).',
+      },
+      criterionWithheldNote:
+        'Tiêu chí này chủ động để trống (null, khác 0) và không gắn trích dẫn vì thiếu dữ liệu âm thanh hoặc đang chờ người chấm kiểm tra.',
+      nextStepsHeading: 'Bước ôn tập tiếp theo',
+      practiceAgainBtn: 'Luyện lại hoặc viết bản sửa trên bàn học',
+      practiceAgainMicro:
+        'Quay lại vùng soạn thảo hoặc thu âm để cải thiện bài làm theo nhận xét phía trên.',
+      openBankBtn: 'Lưu cụm từ vào Sổ từ vựng & chọn đề tiếp theo',
+      openBankMicro:
+        'Mở Ngân hàng đề & Sổ từ vựng cục bộ để ghi lại cấu trúc hữu ích hoặc đổi chủ đề luyện tập.',
       versionsLabel: 'Phiên bản Rubric / Giao thức / Model / Hiệu chuẩn',
       limitationsHeading: 'Giới hạn áp dụng bắt buộc lưu ý',
       evidenceSelectBtn: 'Đối chiếu đoạn trích trong bài gốc',
@@ -415,8 +434,27 @@ export const UI_COPY = {
       overallNullExplanation:
         'A null value means the overall estimate is intentionally withheld (for example pending human review or missing acoustic audio), which is strictly distinct from Band 0 and never represents a 4-skill IELTS Overall score.',
       overallNumericExplanation:
-        'This figure reflects only this single task submission under the listed protocol, never a 4-skill IELTS Overall score or official certificate.',
+        'This figure reflects only this single task submission under the listed protocol (in a full Writing exam, Task 2 carries twice the weight of Task 1) and never represents a 4-skill IELTS Overall score or official certificate.',
       qualityLabel: 'Assessment quality status',
+      qualityExplanations: {
+        provisional:
+          'Provisional practice estimate for study guidance; not yet anchored against a human-scored calibration cohort.',
+        incomplete:
+          'Incomplete evaluation due to missing required input (such as verified acoustic audio for Pronunciation or a legible Task 1 chart).',
+        needs_human_review:
+          'Flagged for human tutor review before drawing study conclusions.',
+        calibrated:
+          'Aligned to an internal single-task calibration protocol (still distinct from an official 4-skill IELTS certificate).',
+      },
+      criterionWithheldNote:
+        'This criterion is intentionally withheld (null, distinct from Band 0) with zero evidence spans because required audio or human review is absent.',
+      nextStepsHeading: 'Next study step',
+      practiceAgainBtn: 'Revise or practice again on desk',
+      practiceAgainMicro:
+        'Returns focus to the practice desk so you can apply the criterion feedback above.',
+      openBankBtn: 'Save collocations & pick next prompt in Question Bank',
+      openBankMicro:
+        'Opens the local Vocabulary Notebook and Synthetic Question Bank to record lexical notes or select a new topic.',
       versionsLabel: 'Rubric / Protocol / Model / Calibration versions',
       limitationsHeading: 'Mandatory scope limitations',
       evidenceSelectBtn: 'Highlight verbatim quote in submission',

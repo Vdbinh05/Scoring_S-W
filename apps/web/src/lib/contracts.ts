@@ -1,6 +1,6 @@
 /**
  * Runtime contract validators and HTTP error classifiers for canonical sw-api-v1.
- * Synced against BE OpenAPI 3.1.0 (consumed_be_sha: 9ad3ccdf4bfb9934ebf2175da7d78929208dc4d0).
+ * Synced against BE OpenAPI 3.1.0 (consumed_be_sha: 21852273f6404962325db940439e6792bb1adfe8).
  *
  * Key invariants:
  * - BandScoreOrNull allows half-bands in [1.0, 9.0] or explicit null (0 is strictly forbidden).

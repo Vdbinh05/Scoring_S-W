@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLab } from '@/components/LabProvider';
 import { SYNTHETIC_QUESTION_BANK } from '@/lib/i18n';
@@ -58,6 +58,8 @@ export default function QuestionBankVocabPage() {
   const [exportedTsvPreview, setExportedTsvPreview] = useState<string | null>(
     null,
   );
+  const vocabTermRef = useRef<HTMLInputElement | null>(null);
+  const vocabMeaningRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const savedVocab = draftStore.loadUserVocabItems(userId);
@@ -104,6 +106,11 @@ export default function QuestionBankVocabPage() {
           ? 'Vui lòng nhập từ vựng tiếng Anh và giải nghĩa tiếng Việt.'
           : 'Please enter both the English term and Vietnamese explanation.';
       setVocabErr(msg);
+      if (!newTerm.trim()) {
+        vocabTermRef.current?.focus();
+      } else {
+        vocabMeaningRef.current?.focus();
+      }
       announceAssertive(msg);
       return;
     }
@@ -274,8 +281,8 @@ export default function QuestionBankVocabPage() {
                 </label>
                 <span id={`${baseId}-fav-micro`} className="microtext">
                   {locale === 'vi'
-                    ? 'Trạng thái yêu thích lưu cục bộ trong phiên trình duyệt hiện tại.'
-                    : 'Favorites are stored locally in the active browser session.'}
+                    ? 'Giữ trạng thái lọc yêu thích tạm thời trong khung xem hiện tại (chưa bật đồng bộ đám mây).'
+                    : 'Holds favorite filter marks temporarily in the current view (cloud sync is not enabled in v1).'}
                 </span>
               </div>
             </div>
@@ -296,7 +303,7 @@ export default function QuestionBankVocabPage() {
               const openMicroId = `${baseId}-open-btn-${item.id}`;
               const destHref =
                 item.skill === 'speaking'
-                  ? '/speaking'
+                  ? `/speaking?part=${encodeURIComponent(item.task)}&prompt=${encodeURIComponent(item.id)}`
                   : item.task === 'task2'
                     ? '/writing/task2'
                     : '/writing';
@@ -322,9 +329,15 @@ export default function QuestionBankVocabPage() {
                   <p lang="en">
                     <strong>EN Prompt:</strong> {item.promptEn}
                   </p>
-                  <p>
-                    <strong>VI Giải thích:</strong> {item.guidanceVi}
-                  </p>
+                  {locale === 'vi' ? (
+                    <p>
+                      <strong>VI Giải thích:</strong> {item.guidanceVi}
+                    </p>
+                  ) : (
+                    <p lang="en">
+                      <strong>Practice guidance:</strong> {item.guidanceEn}
+                    </p>
+                  )}
                   <small>
                     Source: <strong>{item.sourceLabel}</strong> | License:{' '}
                     <strong>{item.licenseLabel}</strong>
@@ -367,8 +380,8 @@ export default function QuestionBankVocabPage() {
                       </button>
                       <span id={favMicroId} className="microtext">
                         {locale === 'vi'
-                          ? 'Nhãn trung thực: Lưu cục bộ trên trình duyệt (chưa có API đồng bộ đám mây).'
-                          : 'Honest label: Saved locally in browser (cloud sync route not enabled).'}
+                          ? 'Nhãn trung thực: Đánh dấu tạm thời trong khung xem hiện tại (chưa có API đồng bộ đám mây).'
+                          : 'Honest label: Marked temporarily in the current view (cloud sync route not enabled).'}
                       </span>
                     </div>
                   </div>
@@ -397,13 +410,30 @@ export default function QuestionBankVocabPage() {
                 {locale === 'vi' ? 'Từ / Cụm từ tiếng Anh *' : 'English Term *'}
               </label>
               <input
+                ref={vocabTermRef}
                 id={`${baseId}-v-term`}
                 type="text"
+                lang="en"
                 required
                 value={newTerm}
-                aria-invalid={vocabErr ? 'true' : 'false'}
-                aria-describedby={`${baseId}-v-term-m`}
-                onChange={(e) => setNewTerm(e.target.value)}
+                aria-invalid={vocabErr && !newTerm.trim() ? 'true' : 'false'}
+                aria-describedby={
+                  vocabErr
+                    ? `${baseId}-v-term-m ${baseId}-vocab-err`
+                    : `${baseId}-v-term-m`
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewTerm(val);
+                  if (vocabErr && val.trim() && newMeaningVi.trim()) {
+                    setVocabErr(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="vocab-term-input"
               />
               <span id={`${baseId}-v-term-m`} className="microtext">
@@ -442,13 +472,31 @@ export default function QuestionBankVocabPage() {
                   : 'Vietnamese Explanation *'}
               </label>
               <input
+                ref={vocabMeaningRef}
                 id={`${baseId}-v-vi`}
                 type="text"
                 required
                 value={newMeaningVi}
-                aria-invalid={vocabErr ? 'true' : 'false'}
-                aria-describedby={`${baseId}-v-vi-m`}
-                onChange={(e) => setNewMeaningVi(e.target.value)}
+                aria-invalid={
+                  vocabErr && !newMeaningVi.trim() ? 'true' : 'false'
+                }
+                aria-describedby={
+                  vocabErr
+                    ? `${baseId}-v-vi-m ${baseId}-vocab-err`
+                    : `${baseId}-v-vi-m`
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewMeaningVi(val);
+                  if (vocabErr && newTerm.trim() && val.trim()) {
+                    setVocabErr(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                  }
+                }}
                 data-testid="vocab-meaning-input"
               />
               <span id={`${baseId}-v-vi-m`} className="microtext">
@@ -480,7 +528,12 @@ export default function QuestionBankVocabPage() {
           </div>
 
           {vocabErr && (
-            <div className="field-error" role="alert">
+            <div
+              id={`${baseId}-vocab-err`}
+              className="field-error"
+              role="alert"
+              data-testid="vocab-form-error"
+            >
               {vocabErr}
             </div>
           )}
@@ -548,10 +601,14 @@ export default function QuestionBankVocabPage() {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Term (EN)</th>
-                <th scope="col">Collocation (EN)</th>
-                <th scope="col">Giải nghĩa (VI)</th>
-                <th scope="col">Action</th>
+                <th scope="col">{locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'}</th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Kết hợp từ (EN)' : 'Collocation (EN)'}
+                </th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Giải nghĩa (VI)' : 'Vietnamese Meaning'}
+                </th>
+                <th scope="col">{locale === 'vi' ? 'Thao tác' : 'Action'}</th>
               </tr>
             </thead>
             <tbody>
@@ -559,14 +616,29 @@ export default function QuestionBankVocabPage() {
                 const delMicro = `${baseId}-del-v-${v.id}`;
                 return (
                   <tr key={v.id}>
-                    <th scope="row" data-label="Term (EN)" lang="en">
+                    <th
+                      scope="row"
+                      data-label={locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'}
+                      lang="en"
+                    >
                       {v.term}
                     </th>
-                    <td data-label="Collocation (EN)" lang="en">
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Kết hợp từ (EN)' : 'Collocation (EN)'
+                      }
+                      lang="en"
+                    >
                       {v.collocationEn}
                     </td>
-                    <td data-label="Giải nghĩa (VI)">{v.meaningVi}</td>
-                    <td data-label="Action">
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Giải nghĩa (VI)' : 'Vietnamese Meaning'
+                      }
+                    >
+                      {v.meaningVi}
+                    </td>
+                    <td data-label={locale === 'vi' ? 'Thao tác' : 'Action'}>
                       <div className="stack-sm">
                         <button
                           type="button"
@@ -621,9 +693,13 @@ export default function QuestionBankVocabPage() {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Mode</th>
-                <th scope="col">Completed Count</th>
-                <th scope="col">Comparability Scope</th>
+                <th scope="col">{locale === 'vi' ? 'Chế độ' : 'Mode'}</th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Số bài hoàn tất' : 'Completed Count'}
+                </th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Phạm vi đối chiếu' : 'Comparability Scope'}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -631,13 +707,27 @@ export default function QuestionBankVocabPage() {
                 const count = userHistory.filter((h) => h.mode === m).length;
                 return (
                   <tr key={m}>
-                    <th scope="row" data-label="Mode">
+                    <th
+                      scope="row"
+                      data-label={locale === 'vi' ? 'Chế độ' : 'Mode'}
+                    >
                       {m.toUpperCase()}
                     </th>
-                    <td data-label="Completed Count" className="tabular-readout">
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Số bài hoàn tất' : 'Completed Count'
+                      }
+                      className="tabular-readout"
+                    >
                       {count}
                     </td>
-                    <td data-label="Comparability Scope">
+                    <td
+                      data-label={
+                        locale === 'vi'
+                          ? 'Phạm vi đối chiếu'
+                          : 'Comparability Scope'
+                      }
+                    >
                       {m === 'mock'
                         ? locale === 'vi'
                           ? 'Không gợi ý, bảo toàn model chuẩn thi thử'
