@@ -3,7 +3,19 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLab } from '@/components/LabProvider';
-import { SYNTHETIC_QUESTION_BANK } from '@/lib/i18n';
+import {
+  IconAlert,
+  IconBookmark,
+  IconFileText,
+  IconSpeaking,
+  IconWritingTask2,
+} from '@/components/StudioIcons';
+import {
+  SYNTHETIC_QUESTION_BANK,
+  type SyntheticPromptItem,
+  type UiLocale,
+} from '@/lib/i18n';
+import { buildWritingPracticeHref } from '@/lib/nav-utils';
 import { serializeSafeTsv } from '@/lib/tsv-export';
 
 interface VocabEntry {
@@ -23,7 +35,7 @@ const STARTER_VOCAB: readonly VocabEntry[] = [
     meaningVi: 'nhu cầu phát sinh thêm khi mở rộng làn đường giao thông',
     exampleEn:
       'Widening highways can trigger induced demand within a few years.',
-    sourceTag: 'Synthetic Study Note (Local)',
+    sourceTag: 'Study Note (Local)',
   },
   {
     id: 'voc-2',
@@ -32,9 +44,61 @@ const STARTER_VOCAB: readonly VocabEntry[] = [
     meaningVi: 'phân bổ ngân sách đô thị một cách công bằng',
     exampleEn:
       'Planners should allocate municipal budgets equitably across districts.',
-    sourceTag: 'Synthetic Study Note (Local)',
+    sourceTag: 'Study Note (Local)',
   },
 ];
+
+function formatSkillTaskBadge(item: SyntheticPromptItem): string {
+  switch (item.task) {
+    case 'task1':
+      return 'Writing · Task 1';
+    case 'task2':
+      return 'Writing · Task 2';
+    case 'part1':
+      return 'Speaking · Part 1';
+    case 'part2':
+      return 'Speaking · Part 2';
+    case 'part3':
+      return 'Speaking · Part 3';
+  }
+}
+
+function formatModuleBadge(
+  item: SyntheticPromptItem,
+  locale: UiLocale,
+): string | null {
+  if (item.skill !== 'writing') return null;
+  if (item.module === 'academic') return 'Academic';
+  return locale === 'vi' ? 'General Training' : 'General Training';
+}
+
+function stripPromptPrefix(rawPrompt: string): string {
+  return rawPrompt.replace(/^\[Synthetic Practice Item\]\s*/i, '');
+}
+
+function stripViGuidancePrefix(rawGuidance: string): string {
+  return rawGuidance.replace(
+    /^Gợi ý cấu trúc \(chỉ hiện ở chế độ Luyện tập\):\s*/i,
+    '',
+  );
+}
+
+function stripEnGuidancePrefix(rawGuidance: string): string {
+  return rawGuidance.replace(/^Practice tip \(hidden in Mock mode\):\s*/i, '');
+}
+
+function formatProtocolModeLabel(
+  mode: 'daily' | 'advanced' | 'mock',
+  locale: UiLocale,
+): string {
+  if (mode === 'daily') {
+    return locale === 'vi' ? 'Luyện hằng ngày · Daily' : 'Daily practice';
+  }
+  if (mode === 'advanced') {
+    return locale === 'vi' ? 'Phân tích sâu · Advanced' : 'In-depth review';
+  }
+  return locale === 'vi' ? 'Thi thử · Mock' : 'Exam Mock';
+}
 
 export default function QuestionBankVocabPage() {
   const { locale, session, draftStore, announcePolite, announceAssertive } =
@@ -98,6 +162,12 @@ export default function QuestionBankVocabPage() {
     );
   };
 
+  const resetPromptFilters = () => {
+    setQuery('');
+    setSkillFilter('all');
+    setOnlyFavorites(false);
+  };
+
   const handleAddVocab = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTerm.trim() || !newMeaningVi.trim()) {
@@ -122,7 +192,7 @@ export default function QuestionBankVocabPage() {
       collocationEn: newColloc.trim() || newTerm.trim(),
       meaningVi: newMeaningVi.trim(),
       exampleEn: newExampleEn.trim(),
-      sourceTag: 'Learner Local Notebook',
+      sourceTag: 'Personal Notebook',
     };
     const next = [entry, ...vocabList];
     setVocabList(next);
@@ -133,8 +203,8 @@ export default function QuestionBankVocabPage() {
     setNewExampleEn('');
     announcePolite(
       locale === 'vi'
-        ? 'Đã thêm mục từ vựng vào sổ cục bộ của tài khoản hiện tại.'
-        : 'Added vocabulary entry to your local account notebook.',
+        ? 'Đã lưu mục từ vựng vào sổ cá nhân trên thiết bị này.'
+        : 'Saved vocabulary entry to your personal notebook on this device.',
     );
   };
 
@@ -173,241 +243,407 @@ export default function QuestionBankVocabPage() {
 
     announcePolite(
       locale === 'vi'
-        ? 'Đã xuất tệp TSV an toàn chống thực thi công thức bảng tính.'
-        : 'Exported formula-injection-safe TSV file.',
+        ? 'Đã tải xuống tệp bảng từ vựng .tsv sẵn sàng cho Excel, Google Sheets hoặc Anki.'
+        : 'Downloaded spreadsheet-ready .tsv vocabulary file for Excel, Google Sheets, or Anki.',
     );
   };
 
   return (
-    <div className="stack-lg" data-testid="question-bank-page">
-      <header className="stack-sm">
+    <div
+      className="stack-lg"
+      style={{ width: '100%', maxWidth: '72rem', minInlineSize: 0 }}
+      data-testid="question-bank-page"
+    >
+      <header className="stack-xs">
         <h1>
           {locale === 'vi'
-            ? 'Ngân hàng đề Synthetic, Sổ từ vựng & Tiến độ theo bằng chứng'
-            : 'Synthetic Question Bank, Vocabulary Notebook & Evidence Progress'}
+            ? 'Ngân hàng đề & Sổ từ vựng cá nhân'
+            : 'Practice Prompt Bank & Personal Vocabulary'}
         </h1>
-        <p>
+        <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
           {locale === 'vi'
-            ? 'Mọi đề luyện tập đều gắn nhãn nguồn gốc và bản quyền rõ ràng (không lưu trữ trái phép đề thi có bản quyền). Các mục đánh dấu và sổ từ vựng hiện lưu cục bộ theo tài khoản trên trình duyệt.'
-            : 'Every prompt carries explicit source and license metadata (zero unlicensed copyrighted exam papers). Favorites and vocabulary notes operate locally per user.'}
+            ? 'Khám phá bộ đề Speaking & Writing biên soạn độc lập và lưu lại các cụm collocation đắt giá trên thiết bị của bạn.'
+            : 'Explore original Speaking and Writing practice prompts and curate natural collocations privately on this device.'}
         </p>
       </header>
 
-      {/* Question Bank Search & Filter */}
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-bank-h`}
-      >
-        <h2 id={`${baseId}-bank-h`}>
-          {locale === 'vi'
-            ? 'Tìm kiếm & lọc ngân hàng đề tự biên soạn (Synthetic)'
-            : 'Search & Filter Synthetic Prompt Bank'}
-        </h2>
+      {/* Prompt Discovery Toolbar & Card Grid */}
+      <section className="stack-md" aria-labelledby={`${baseId}-bank-h`}>
+        <div className="sheet-card stack-md">
+          <div className="row-between">
+            <div className="stack-xs">
+              <h2 id={`${baseId}-bank-h`}>
+                {locale === 'vi' ? 'Bộ đề luyện tập' : 'Practice Prompts'}
+              </h2>
+              <small>
+                {locale === 'vi'
+                  ? 'Chọn đề bài để mở trực tiếp bàn viết hoặc phòng luyện nói tương ứng.'
+                  : 'Select any prompt to launch its dedicated Writing desk or Speaking studio.'}
+              </small>
+            </div>
+            <span className="status-badge status-badge--spruce tabular-nums">
+              {locale === 'vi'
+                ? `${filteredPrompts.length} / ${SYNTHETIC_QUESTION_BANK.length} đề`
+                : `${filteredPrompts.length} of ${SYNTHETIC_QUESTION_BANK.length} prompts`}
+            </span>
+          </div>
 
-        <search>
-          <form
-            onSubmit={(e) => e.preventDefault()}
-            className="stack-md"
-            aria-labelledby={`${baseId}-bank-h`}
-          >
-            <div className="field-group">
-              <label htmlFor={`${baseId}-bank-q`} className="field-label">
+          <search>
+            <form
+              onSubmit={(e) => e.preventDefault()}
+              className="stack-md"
+              aria-labelledby={`${baseId}-bank-h`}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns:
+                    'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+                  gap: 'var(--space-3)',
+                  alignItems: 'end',
+                }}
+              >
+                <div className="field-group">
+                  <label htmlFor={`${baseId}-bank-q`} className="field-label">
+                    {locale === 'vi'
+                      ? 'Tìm theo chủ đề hoặc nội dung đề'
+                      : 'Search by topic or prompt keywords'}
+                  </label>
+                  <input
+                    id={`${baseId}-bank-q`}
+                    type="search"
+                    autoCorrect="off"
+                    placeholder={
+                      locale === 'vi'
+                        ? 'Ví dụ: giao thông, library, Part 2...'
+                        : 'e.g., transit, remote work, Part 2...'
+                    }
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    aria-invalid="false"
+                    aria-describedby={`${baseId}-q-micro`}
+                    data-testid="bank-search-input"
+                  />
+                  <span id={`${baseId}-q-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Lọc tức thì danh sách đề luyện tập theo từ khóa.'
+                      : 'Filters practice prompts immediately as you type.'}
+                  </span>
+                </div>
+
+                <div className="row-wrap" style={{ alignItems: 'center' }}>
+                  <fieldset aria-describedby={`${baseId}-sf-micro`}>
+                    <legend className="sr-only">
+                      {locale === 'vi' ? 'Lọc theo kỹ năng' : 'Filter by skill'}
+                    </legend>
+                    <div className="segmented-track">
+                      {(['all', 'writing', 'speaking'] as const).map((sk) => {
+                        const labelText =
+                          sk === 'all'
+                            ? locale === 'vi'
+                              ? 'Tất cả'
+                              : 'All'
+                            : sk === 'writing'
+                              ? 'Writing'
+                              : 'Speaking';
+                        return (
+                          <label key={sk} className="segmented-choice">
+                            <input
+                              type="radio"
+                              name="bank_skill_filter"
+                              value={sk}
+                              checked={skillFilter === sk}
+                              onChange={() => setSkillFilter(sk)}
+                              aria-describedby={`${baseId}-sf-micro`}
+                            />
+                            <span>{labelText}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <span id={`${baseId}-sf-micro`} className="sr-only">
+                      {locale === 'vi'
+                        ? 'Giới hạn trong hai kỹ năng Writing và Speaking.'
+                        : 'Filters prompts across Writing and Speaking.'}
+                    </span>
+                  </fieldset>
+
+                  <label
+                    className="choice-item"
+                    htmlFor={`${baseId}-fav-only`}
+                    style={{ minHeight: '2.5rem', paddingBlock: '0.375rem' }}
+                  >
+                    <input
+                      id={`${baseId}-fav-only`}
+                      type="checkbox"
+                      checked={onlyFavorites}
+                      onChange={(e) => setOnlyFavorites(e.target.checked)}
+                      aria-describedby={`${baseId}-fav-micro`}
+                      data-testid="bank-favorites-only-checkbox"
+                    />
+                    <IconBookmark size={16} />
+                    <span>
+                      {locale === 'vi' ? 'Đã đánh dấu' : 'Saved only'}
+                    </span>
+                  </label>
+                  <span id={`${baseId}-fav-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Chỉ hiển thị các đề bạn đã đánh dấu trong phiên xem hiện tại.'
+                      : 'Shows prompts bookmarked in your current browsing view.'}
+                  </span>
+                </div>
+              </div>
+            </form>
+          </search>
+        </div>
+
+        {filteredPrompts.length === 0 ? (
+          <div className="empty-state-sheet stack-sm">
+            <h3>
+              {locale === 'vi'
+                ? 'Không tìm thấy đề luyện tập phù hợp'
+                : 'No matching practice prompts'}
+            </h3>
+            <p className="field-hint">
+              {onlyFavorites
+                ? locale === 'vi'
+                  ? 'Bạn chưa đánh dấu đề nào trong bộ lọc hiện tại. Hãy bỏ lọc Đã đánh dấu hoặc xem lại toàn bộ danh sách.'
+                  : 'You have no saved prompts matching this filter yet. Reset the filter to browse all items.'
+                : locale === 'vi'
+                  ? 'Thử đổi từ khóa tìm kiếm hoặc chuyển bộ lọc kỹ năng về Tất cả.'
+                  : 'Try adjusting your search keywords or switching the skill filter back to All.'}
+            </p>
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={resetPromptFilters}
+                aria-describedby={`${baseId}-reset-filter-m`}
+              >
+                {locale === 'vi' ? 'Xem tất cả đề luyện' : 'Show all prompts'}
+              </button>
+              <span id={`${baseId}-reset-filter-m`} className="sr-only">
                 {locale === 'vi'
-                  ? 'Từ khóa chủ đề hoặc nội dung đề'
-                  : 'Search topic or prompt text'}
-              </label>
-              <input
-                id={`${baseId}-bank-q`}
-                type="search"
-                autoCorrect="off"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-invalid="false"
-                aria-describedby={`${baseId}-q-micro`}
-                data-testid="bank-search-input"
-              />
-              <span id={`${baseId}-q-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Lọc tức thì trên danh mục đề gốc an toàn bản quyền.'
-                  : 'Filters licensed synthetic items immediately.'}
+                  ? 'Đặt lại từ khóa và bộ lọc kỹ năng.'
+                  : 'Clears search text and resets skill filters.'}
               </span>
             </div>
-
-            <div className="row-wrap">
-              <fieldset
-                className="control-fieldset"
-                aria-describedby={`${baseId}-sf-micro`}
-              >
-                <legend>
-                  {locale === 'vi' ? 'Kỹ năng' : 'Skill filter'}
-                </legend>
-                <div className="choice-row">
-                  {(['all', 'writing', 'speaking'] as const).map((sk) => (
-                    <label key={sk} className="choice-item">
-                      <input
-                        type="radio"
-                        name="bank_skill_filter"
-                        value={sk}
-                        checked={skillFilter === sk}
-                        onChange={() => setSkillFilter(sk)}
-                        aria-describedby={`${baseId}-sf-micro`}
-                      />
-                      <span>{sk.toUpperCase()}</span>
-                    </label>
-                  ))}
-                </div>
-                <span id={`${baseId}-sf-micro`} className="microtext">
-                  {locale === 'vi'
-                    ? 'Chỉ gồm Writing và Speaking đúng phạm vi dự án.'
-                    : 'Scoped strictly to Writing and Speaking.'}
-                </span>
-              </fieldset>
-
-              <div className="field-group">
-                <label className="choice-item" htmlFor={`${baseId}-fav-only`}>
-                  <input
-                    id={`${baseId}-fav-only`}
-                    type="checkbox"
-                    checked={onlyFavorites}
-                    onChange={(e) => setOnlyFavorites(e.target.checked)}
-                    aria-describedby={`${baseId}-fav-micro`}
-                    data-testid="bank-favorites-only-checkbox"
-                  />
-                  <span>
-                    {locale === 'vi'
-                      ? 'Chỉ hiện đề đã đánh dấu yêu thích (lưu cục bộ)'
-                      : 'Show local favorites only'}
-                  </span>
-                </label>
-                <span id={`${baseId}-fav-micro`} className="microtext">
-                  {locale === 'vi'
-                    ? 'Giữ trạng thái lọc yêu thích tạm thời trong khung xem hiện tại (chưa bật đồng bộ đám mây).'
-                    : 'Holds favorite filter marks temporarily in the current view (cloud sync is not enabled in v1).'}
-                </span>
-              </div>
-            </div>
-          </form>
-        </search>
-
-        <div className="stack-md">
-          {filteredPrompts.length === 0 ? (
-            <div className="callout-box">
-              {locale === 'vi'
-                ? 'Không có đề nào khớp bộ lọc hiện tại.'
-                : 'No prompts match your current search filter.'}
-            </div>
-          ) : (
-            filteredPrompts.map((item) => {
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                'repeat(auto-fit, minmax(min(100%, 26rem), 1fr))',
+              gap: 'var(--space-4)',
+            }}
+          >
+            {filteredPrompts.map((item) => {
               const isFav = favoriteIds.includes(item.id);
               const favMicroId = `${baseId}-fav-btn-${item.id}`;
               const openMicroId = `${baseId}-open-btn-${item.id}`;
+              const moduleLabel = formatModuleBadge(item, locale);
               const destHref =
                 item.skill === 'speaking'
                   ? `/speaking?part=${encodeURIComponent(item.task)}&prompt=${encodeURIComponent(item.id)}`
-                  : item.task === 'task2'
-                    ? '/writing/task2'
-                    : '/writing';
+                  : buildWritingPracticeHref({
+                      task: item.task,
+                      module: item.module,
+                      promptId: item.id,
+                      mode: 'daily',
+                    });
 
               return (
                 <article
                   key={item.id}
-                  className="callout-box stack-sm"
+                  className="sheet-card"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 'var(--space-3)',
+                  }}
                   data-testid={`bank-item-${item.id}`}
                 >
-                  <div
-                    className="row-wrap"
-                    style={{ justifyContent: 'space-between' }}
-                  >
-                    <h3>
-                      {locale === 'vi' ? item.titleVi : item.titleEn} (
-                      {item.task.toUpperCase()})
-                    </h3>
-                    <small>
-                      <strong>{item.topicTag}</strong>
-                    </small>
+                  <div className="row-between" style={{ gap: 'var(--space-2)' }}>
+                    <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+                      <span className="status-badge status-badge--spruce">
+                        {item.skill === 'writing' ? (
+                          <IconWritingTask2 size={14} />
+                        ) : (
+                          <IconSpeaking size={14} />
+                        )}
+                        <span>{formatSkillTaskBadge(item)}</span>
+                      </span>
+                      {moduleLabel && (
+                        <span className="status-badge status-badge--neutral">
+                          {moduleLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span className="status-badge status-badge--info">
+                      {item.topicTag}
+                    </span>
                   </div>
-                  <p lang="en">
-                    <strong>EN Prompt:</strong> {item.promptEn}
-                  </p>
+
+                  <h3>{locale === 'vi' ? item.titleVi : item.titleEn}</h3>
+
+                  <blockquote
+                    className="folio-quote"
+                    lang="en"
+                    style={{ fontSize: 'var(--text-body)' }}
+                  >
+                    {stripPromptPrefix(item.promptEn)}
+                  </blockquote>
+
                   {locale === 'vi' ? (
-                    <p>
-                      <strong>VI Giải thích:</strong> {item.guidanceVi}
+                    <p
+                      className="field-hint"
+                      style={{ color: 'var(--fg-secondary)' }}
+                    >
+                      <strong>Gợi ý luyện tập:</strong>{' '}
+                      {stripViGuidancePrefix(item.guidanceVi)}
                     </p>
                   ) : (
-                    <p lang="en">
-                      <strong>Practice guidance:</strong> {item.guidanceEn}
+                    <p
+                      className="field-hint"
+                      lang="en"
+                      style={{ color: 'var(--fg-secondary)' }}
+                    >
+                      <strong>Practice guidance:</strong>{' '}
+                      {stripEnGuidancePrefix(item.guidanceEn)}
                     </p>
                   )}
-                  <small>
-                    Source: <strong>{item.sourceLabel}</strong> | License:{' '}
-                    <strong>{item.licenseLabel}</strong>
-                  </small>
 
-                  <div className="row-wrap">
-                    <div className="stack-sm">
+                  <div
+                    className="stack-sm"
+                    style={{
+                      marginBlockStart: 'auto',
+                      paddingBlockStart: 'var(--space-3)',
+                      borderBlockStart: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <small>
+                      {locale === 'vi'
+                        ? 'Đề luyện tập biên soạn độc lập · CC0'
+                        : 'Original practice prompt · CC0'}
+                    </small>
+
+                    <div
+                      className="row-wrap"
+                      style={{
+                        justifyContent: 'space-between',
+                        gap: 'var(--space-2)',
+                      }}
+                    >
                       <Link
                         href={destHref}
                         className="btn btn-primary"
                         aria-describedby={openMicroId}
                       >
                         {locale === 'vi'
-                          ? 'Mở bàn luyện cho đề này'
+                          ? 'Mở bàn luyện đề này'
                           : 'Open practice desk'}
                       </Link>
-                      <span id={openMicroId} className="microtext">
+                      <span id={openMicroId} className="sr-only">
                         {locale === 'vi'
-                          ? `Chuyển tới ${destHref} để làm bài.`
-                          : `Opens ${destHref} to practice this task.`}
+                          ? 'Mở không gian luyện tập tương ứng với đề bài đã chọn.'
+                          : 'Opens the dedicated study workspace for this prompt.'}
                       </span>
-                    </div>
 
-                    <div className="stack-sm">
                       <button
                         type="button"
-                        className="btn"
+                        className={isFav ? 'btn btn-soft' : 'btn btn-secondary'}
                         aria-pressed={isFav}
                         onClick={() => toggleFavorite(item.id)}
                         aria-describedby={favMicroId}
                         data-testid={`fav-toggle-${item.id}`}
                       >
-                        {isFav
-                          ? locale === 'vi'
-                            ? 'Bỏ đánh dấu yêu thích (Cục bộ)'
-                            : 'Remove local favorite'
-                          : locale === 'vi'
-                            ? 'Đánh dấu yêu thích (Cục bộ)'
-                            : 'Mark local favorite'}
+                        <IconBookmark size={16} />
+                        <span>
+                          {isFav
+                            ? locale === 'vi'
+                              ? 'Đã lưu đề'
+                              : 'Saved'
+                            : locale === 'vi'
+                              ? 'Lưu đề'
+                              : 'Save prompt'}
+                        </span>
                       </button>
-                      <span id={favMicroId} className="microtext">
+                      <span id={favMicroId} className="sr-only">
                         {locale === 'vi'
-                          ? 'Nhãn trung thực: Đánh dấu tạm thời trong khung xem hiện tại (chưa có API đồng bộ đám mây).'
-                          : 'Honest label: Marked temporarily in the current view (cloud sync route not enabled).'}
+                          ? 'Đánh dấu đề bài tạm thời trong phiên duyệt hiện tại trên thiết bị.'
+                          : 'Bookmarks this prompt locally in the current browsing view.'}
                       </span>
                     </div>
                   </div>
                 </article>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Vocabulary Notebook & Formula-Safe TSV Export */}
+      {/* Personal Vocabulary Notebook & Spreadsheet Export */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-voc-h`}
       >
-        <h2 id={`${baseId}-voc-h`}>
-          {locale === 'vi'
-            ? 'Sổ từ vựng cá nhân (Lưu cục bộ) & Xuất TSV an toàn bảng tính'
-            : 'Personal Vocabulary Notebook (Local) & Formula-Safe TSV Export'}
-        </h2>
+        <div className="row-between">
+          <div className="stack-xs">
+            <h2 id={`${baseId}-voc-h`}>
+              {locale === 'vi'
+                ? 'Sổ từ vựng & Collocation cá nhân'
+                : 'Personal Vocabulary & Collocation Notebook'}
+            </h2>
+            <small>
+              {locale === 'vi'
+                ? 'Lưu riêng cho tài khoản của bạn trên thiết bị này; sẵn sàng xuất bảng tính sạch cho Excel, Google Sheets hoặc thẻ ôn tập Anki.'
+                : 'Saved privately for your account on this device and ready to export cleanly into Excel, Google Sheets, or Anki flashcards.'}
+            </small>
+          </div>
 
-        <form onSubmit={handleAddVocab} noValidate className="stack-md">
-          <div className="row-wrap">
-            <div className="field-group" style={{ flex: '1 1 14rem' }}>
+          <div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleExportSafeTsv}
+              aria-describedby={`${baseId}-v-tsv-m`}
+              data-testid="export-safe-tsv-button"
+            >
+              <IconFileText size={16} />
+              <span>
+                {locale === 'vi'
+                  ? 'Xuất bảng từ vựng (.tsv)'
+                  : 'Export vocabulary (.tsv)'}
+              </span>
+            </button>
+            <span id={`${baseId}-v-tsv-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Tải tệp bảng tính .tsv an toàn để mở trực tiếp trên Excel, Google Sheets hoặc nhập vào Anki.'
+                : 'Downloads a clean, spreadsheet-safe .tsv file ready for Excel, Google Sheets, or Anki.'}
+            </span>
+          </div>
+        </div>
+
+        <form
+          onSubmit={handleAddVocab}
+          noValidate
+          className="parchment-card stack-md"
+          style={{ padding: 'var(--space-4)' }}
+        >
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                'repeat(auto-fit, minmax(min(100%, 24rem), 1fr))',
+              gap: 'var(--space-3)',
+            }}
+          >
+            <div className="field-group">
               <label htmlFor={`${baseId}-v-term`} className="field-label">
-                {locale === 'vi' ? 'Từ / Cụm từ tiếng Anh *' : 'English Term *'}
+                {locale === 'vi'
+                  ? 'Từ / Cụm từ tiếng Anh *'
+                  : 'English term *'}
               </label>
               <input
                 ref={vocabTermRef}
@@ -415,6 +651,7 @@ export default function QuestionBankVocabPage() {
                 type="text"
                 lang="en"
                 required
+                placeholder="urban sprawl"
                 value={newTerm}
                 aria-invalid={vocabErr && !newTerm.trim() ? 'true' : 'false'}
                 aria-describedby={
@@ -436,46 +673,53 @@ export default function QuestionBankVocabPage() {
                 }}
                 data-testid="vocab-term-input"
               />
-              <span id={`${baseId}-v-term-m`} className="microtext">
+              <span id={`${baseId}-v-term-m`} className="field-hint">
                 {locale === 'vi'
-                  ? 'Từ mục tiêu dùng trong bài viết hoặc nói tiếng Anh.'
-                  : 'Target English lexical item.'}
+                  ? 'Từ vựng trọng tâm cho bài viết hoặc nói.'
+                  : 'Target lexical phrase for Speaking or Writing.'}
               </span>
             </div>
 
-            <div className="field-group" style={{ flex: '1 1 16rem' }}>
+            <div className="field-group">
               <label htmlFor={`${baseId}-v-colloc`} className="field-label">
-                {locale === 'vi' ? 'Kết hợp từ (Collocation EN)' : 'Collocation (EN)'}
+                {locale === 'vi'
+                  ? 'Kết hợp từ tự nhiên (Collocation)'
+                  : 'Natural collocation (EN)'}
               </label>
               <input
                 id={`${baseId}-v-colloc`}
                 type="text"
+                lang="en"
+                placeholder="curb urban sprawl"
                 value={newColloc}
                 aria-invalid="false"
                 aria-describedby={`${baseId}-v-colloc-m`}
                 onChange={(e) => setNewColloc(e.target.value)}
                 data-testid="vocab-colloc-input"
               />
-              <span id={`${baseId}-v-colloc-m`} className="microtext">
+              <span id={`${baseId}-v-colloc-m`} className="field-hint">
                 {locale === 'vi'
-                  ? 'Ghi cả cụm động từ + danh từ để tránh ghép từ sai tự nhiên.'
-                  : 'Record natural verb/noun collocations.'}
+                  ? 'Ghi cả cụm động từ + danh từ đi kèm.'
+                  : 'Record verb and noun partnerships together.'}
               </span>
             </div>
-          </div>
 
-          <div className="row-wrap">
-            <div className="field-group" style={{ flex: '1 1 16rem' }}>
+            <div className="field-group">
               <label htmlFor={`${baseId}-v-vi`} className="field-label">
                 {locale === 'vi'
                   ? 'Giải nghĩa tiếng Việt *'
-                  : 'Vietnamese Explanation *'}
+                  : 'Vietnamese meaning *'}
               </label>
               <input
                 ref={vocabMeaningRef}
                 id={`${baseId}-v-vi`}
                 type="text"
                 required
+                placeholder={
+                  locale === 'vi'
+                    ? 'đô thị mở rộng thiếu quy hoạch'
+                    : 'unplanned urban expansion'
+                }
                 value={newMeaningVi}
                 aria-invalid={
                   vocabErr && !newMeaningVi.trim() ? 'true' : 'false'
@@ -499,30 +743,34 @@ export default function QuestionBankVocabPage() {
                 }}
                 data-testid="vocab-meaning-input"
               />
-              <span id={`${baseId}-v-vi-m`} className="microtext">
+              <span id={`${baseId}-v-vi-m`} className="field-hint">
                 {locale === 'vi'
-                  ? 'Giải thích sắc thái nghĩa bằng tiếng Việt rõ ràng.'
-                  : 'Clear nuance note in Vietnamese.'}
+                  ? 'Ghi rõ sắc thái nghĩa và ngữ cảnh dùng.'
+                  : 'Note meaning and register nuance clearly.'}
               </span>
             </div>
 
-            <div className="field-group" style={{ flex: '1 1 18rem' }}>
+            <div className="field-group">
               <label htmlFor={`${baseId}-v-ex`} className="field-label">
-                {locale === 'vi' ? 'Câu ví dụ tiếng Anh' : 'English Example Sentence'}
+                {locale === 'vi'
+                  ? 'Câu ví dụ áp dụng (EN)'
+                  : 'Example sentence (EN)'}
               </label>
               <input
                 id={`${baseId}-v-ex`}
                 type="text"
+                lang="en"
+                placeholder="Greenbelts help curb urban sprawl."
                 value={newExampleEn}
                 aria-invalid="false"
                 aria-describedby={`${baseId}-v-ex-m`}
                 onChange={(e) => setNewExampleEn(e.target.value)}
                 data-testid="vocab-example-input"
               />
-              <span id={`${baseId}-v-ex-m`} className="microtext">
+              <span id={`${baseId}-v-ex-m`} className="field-hint">
                 {locale === 'vi'
-                  ? 'Ví dụ câu hoàn chỉnh bằng tiếng Anh.'
-                  : 'Complete English sentence context.'}
+                  ? 'Đặt câu hoàn chỉnh để nhớ cách dùng trong bài.'
+                  : 'Write a full sentence to anchor exam usage.'}
               </span>
             </div>
           </div>
@@ -534,54 +782,41 @@ export default function QuestionBankVocabPage() {
               role="alert"
               data-testid="vocab-form-error"
             >
-              {vocabErr}
+              <IconAlert size={16} />
+              <span>{vocabErr}</span>
             </div>
           )}
 
-          <div className="row-wrap">
-            <div className="stack-sm">
+          <div className="row-between">
+            <small>
+              {locale === 'vi'
+                ? 'Sổ từ vựng được tách riêng theo tài khoản đang đăng nhập và tự dọn sạch khi đăng xuất.'
+                : 'Entries stay isolated to your active account on this browser and clear on sign-out.'}
+            </small>
+            <div>
               <button
                 type="submit"
                 className="btn btn-primary"
                 aria-describedby={`${baseId}-v-add-m`}
                 data-testid="vocab-add-button"
               >
-                {locale === 'vi' ? 'Lưu vào sổ từ vựng cục bộ' : 'Add to local notebook'}
+                {locale === 'vi' ? 'Lưu vào sổ từ vựng' : 'Add to notebook'}
               </button>
-              <span id={`${baseId}-v-add-m`} className="microtext">
+              <span id={`${baseId}-v-add-m`} className="sr-only">
                 {locale === 'vi'
-                  ? 'Tách riêng theo tài khoản đang đăng nhập và xóa khi đăng xuất.'
-                  : 'Isolated to the signed-in user and cleared on sign-out.'}
-              </span>
-            </div>
-
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                onClick={handleExportSafeTsv}
-                aria-describedby={`${baseId}-v-tsv-m`}
-                data-testid="export-safe-tsv-button"
-              >
-                {locale === 'vi'
-                  ? 'Xuất tệp TSV an toàn cho Excel / Sheets'
-                  : 'Export Spreadsheet-Safe TSV'}
-              </button>
-              <span id={`${baseId}-v-tsv-m`} className="microtext">
-                {locale === 'vi'
-                  ? 'Tự động vô hiệu hóa ký tự đầu dòng nguy hiểm (=, +, -, @) để chống Formula Injection.'
-                  : 'Neutralizes leading =, +, -, and @ characters against spreadsheet formula injection.'}
+                  ? 'Lưu mục từ vựng mới vào sổ cá nhân trên thiết bị này.'
+                  : 'Saves this lexical item to your local account notebook.'}
               </span>
             </div>
           </div>
         </form>
 
         {exportedTsvPreview !== null && (
-          <div className="callout-box stack-sm">
+          <div className="callout-banner callout-banner--info stack-xs">
             <strong>
               {locale === 'vi'
-                ? 'Nội dung TSV đã khử công thức (Sanitized TSV Output):'
-                : 'Sanitized TSV Output Preview:'}
+                ? 'Xem trước bảng từ vựng (.tsv sẵn sàng cho Excel, Google Sheets & Anki):'
+                : 'Spreadsheet-ready .tsv preview (Excel, Google Sheets & Anki):'}
             </strong>
             <pre data-testid="tsv-export-preview">{exportedTsvPreview}</pre>
           </div>
@@ -592,18 +827,28 @@ export default function QuestionBankVocabPage() {
           role="region"
           aria-labelledby={`${baseId}-voc-cap`}
           className="table-wrapper"
+          style={{
+            width: '100%',
+            maxInlineSize: '100%',
+            minInlineSize: 0,
+            overflowX: 'auto',
+          }}
         >
           <table className="data-table" data-testid="vocab-table">
             <caption id={`${baseId}-voc-cap`}>
               {locale === 'vi'
-                ? 'Danh mục từ vựng trong sổ cục bộ'
-                : 'Entries in your local vocabulary notebook'}
+                ? `Danh mục từ vựng đã lưu (${vocabList.length} mục)`
+                : `Saved vocabulary entries (${vocabList.length})`}
             </caption>
             <thead>
               <tr>
-                <th scope="col">{locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'}</th>
                 <th scope="col">
-                  {locale === 'vi' ? 'Kết hợp từ (EN)' : 'Collocation (EN)'}
+                  {locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'}
+                </th>
+                <th scope="col">
+                  {locale === 'vi'
+                    ? 'Collocation & Câu ví dụ'
+                    : 'Collocation & Example'}
                 </th>
                 <th scope="col">
                   {locale === 'vi' ? 'Giải nghĩa (VI)' : 'Vietnamese Meaning'}
@@ -612,93 +857,120 @@ export default function QuestionBankVocabPage() {
               </tr>
             </thead>
             <tbody>
-              {vocabList.map((v) => {
-                const delMicro = `${baseId}-del-v-${v.id}`;
-                return (
-                  <tr key={v.id}>
-                    <th
-                      scope="row"
-                      data-label={locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'}
-                      lang="en"
-                    >
-                      {v.term}
-                    </th>
-                    <td
-                      data-label={
-                        locale === 'vi' ? 'Kết hợp từ (EN)' : 'Collocation (EN)'
-                      }
-                      lang="en"
-                    >
-                      {v.collocationEn}
-                    </td>
-                    <td
-                      data-label={
-                        locale === 'vi' ? 'Giải nghĩa (VI)' : 'Vietnamese Meaning'
-                      }
-                    >
-                      {v.meaningVi}
-                    </td>
-                    <td data-label={locale === 'vi' ? 'Thao tác' : 'Action'}>
-                      <div className="stack-sm">
+              {vocabList.length === 0 ? (
+                <tr>
+                  <td colSpan={4}>
+                    {locale === 'vi'
+                      ? 'Sổ từ vựng đang trống. Hãy lưu cụm từ đầu tiên ở khung phía trên.'
+                      : 'Your vocabulary notebook is empty. Add your first phrase above.'}
+                  </td>
+                </tr>
+              ) : (
+                vocabList.map((v) => {
+                  const delMicro = `${baseId}-del-v-${v.id}`;
+                  return (
+                    <tr key={v.id}>
+                      <th
+                        scope="row"
+                        data-label={
+                          locale === 'vi' ? 'Từ vựng (EN)' : 'Term (EN)'
+                        }
+                        lang="en"
+                      >
+                        {v.term}
+                      </th>
+                      <td
+                        data-label={
+                          locale === 'vi'
+                            ? 'Collocation & Câu ví dụ'
+                            : 'Collocation & Example'
+                        }
+                        lang="en"
+                      >
+                        <div className="stack-xs">
+                          <span>{v.collocationEn}</span>
+                          {v.exampleEn && <small>{v.exampleEn}</small>}
+                        </div>
+                      </td>
+                      <td
+                        data-label={
+                          locale === 'vi'
+                            ? 'Giải nghĩa (VI)'
+                            : 'Vietnamese Meaning'
+                        }
+                      >
+                        {v.meaningVi}
+                      </td>
+                      <td
+                        data-label={locale === 'vi' ? 'Thao tác' : 'Action'}
+                      >
                         <button
                           type="button"
-                          className="btn"
+                          className="btn btn-ghost btn-sm"
                           onClick={() => handleDeleteVocab(v.id)}
                           aria-describedby={delMicro}
                         >
-                          {locale === 'vi' ? 'Xóa mục' : 'Remove'}
+                          {locale === 'vi' ? 'Xóa' : 'Remove'}
                         </button>
-                        <span id={delMicro} className="microtext">
+                        <span id={delMicro} className="sr-only">
                           {locale === 'vi'
-                            ? 'Gỡ khỏi sổ từ vựng cục bộ.'
-                            : 'Removes from local notebook.'}
+                            ? `Xóa mục ${v.term} khỏi sổ từ vựng trên thiết bị.`
+                            : `Removes ${v.term} from your local vocabulary notebook.`}
                         </span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </section>
 
-      {/* Honest Evidence-Based Progress Summary */}
+      {/* Protocol-Separated Completed Practice Summary */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-prog-h`}
       >
-        <h2 id={`${baseId}-prog-h`}>
-          {locale === 'vi'
-            ? 'Thống kê phiên luyện theo bằng chứng thật (Không gộp lệch giao thức)'
-            : 'Evidence-Scoped Progress Summary (Separated by Protocol)'}
-        </h2>
-        <p className="microtext">
-          {locale === 'vi'
-            ? 'Chỉ tổng hợp số bài đã chấm thật của phiên hiện tại theo từng chế độ riêng biệt; không tính trung bình cộng giả tạo qua các giao thức khác nhau.'
-            : 'Counts only completed assessments for the active account separated strictly by mode; never averages incomparable protocols.'}
-        </p>
+        <div className="stack-xs">
+          <h2 id={`${baseId}-prog-h`}>
+            {locale === 'vi'
+              ? 'Tổng hợp lượt chấm theo chế độ luyện tập'
+              : 'Completed Practice Sessions by Mode'}
+          </h2>
+          <small>
+            {locale === 'vi'
+              ? 'Thống kê trung thực các bài đã hoàn tất trên thiết bị này theo từng chế độ riêng biệt; không gộp chung điểm luyện tập với bài Thi thử Mock.'
+              : 'Counts completed assessments on this device separated by mode, keeping guided practice distinct from strict Exam Mock attempts.'}
+          </small>
+        </div>
 
         <div
           tabIndex={0}
           role="region"
           aria-labelledby={`${baseId}-prog-cap`}
           className="table-wrapper"
+          style={{
+            width: '100%',
+            maxInlineSize: '100%',
+            minInlineSize: 0,
+            overflowX: 'auto',
+          }}
         >
           <table className="data-table">
             <caption id={`${baseId}-prog-cap`}>
               {locale === 'vi'
-                ? 'Số bài đã hoàn thành theo chế độ giao thức'
-                : 'Completed submissions by protocol mode'}
+                ? 'Số bài đã hoàn thành theo từng chế độ'
+                : 'Completed assessments separated by practice mode'}
             </caption>
             <thead>
               <tr>
                 <th scope="col">{locale === 'vi' ? 'Chế độ' : 'Mode'}</th>
                 <th scope="col">
-                  {locale === 'vi' ? 'Số bài hoàn tất' : 'Completed Count'}
+                  {locale === 'vi' ? 'Bài đã chấm' : 'Completed'}
                 </th>
                 <th scope="col">
-                  {locale === 'vi' ? 'Phạm vi đối chiếu' : 'Comparability Scope'}
+                  {locale === 'vi' ? 'Nguyên tắc đối chiếu' : 'Study Scope'}
                 </th>
               </tr>
             </thead>
@@ -711,11 +983,19 @@ export default function QuestionBankVocabPage() {
                       scope="row"
                       data-label={locale === 'vi' ? 'Chế độ' : 'Mode'}
                     >
-                      {m.toUpperCase()}
+                      <span
+                        className={
+                          m === 'mock'
+                            ? 'status-badge status-badge--spruce'
+                            : 'status-badge status-badge--neutral'
+                        }
+                      >
+                        {formatProtocolModeLabel(m, locale)}
+                      </span>
                     </th>
                     <td
                       data-label={
-                        locale === 'vi' ? 'Số bài hoàn tất' : 'Completed Count'
+                        locale === 'vi' ? 'Bài đã chấm' : 'Completed'
                       }
                       className="tabular-readout"
                     >
@@ -723,18 +1003,16 @@ export default function QuestionBankVocabPage() {
                     </td>
                     <td
                       data-label={
-                        locale === 'vi'
-                          ? 'Phạm vi đối chiếu'
-                          : 'Comparability Scope'
+                        locale === 'vi' ? 'Nguyên tắc đối chiếu' : 'Study Scope'
                       }
                     >
                       {m === 'mock'
                         ? locale === 'vi'
-                          ? 'Không gợi ý, bảo toàn model chuẩn thi thử'
-                          : 'Zero hints, strict mock protocol'
+                          ? 'Không hiển thị gợi ý; giữ nguyên chuẩn chấm thi thử'
+                          : 'Hint-free exam sitting with strict scoring model preservation'
                         : locale === 'vi'
-                          ? 'Có hướng dẫn ôn tập; không gộp chung với Mock'
-                          : 'Guided practice; never merged into Mock metrics'}
+                          ? 'Có gợi ý ôn tập; thống kê độc lập với chế độ Thi thử'
+                          : 'Guided study mode tracked separately from Exam Mock'}
                     </td>
                   </tr>
                 );

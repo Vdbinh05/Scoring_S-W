@@ -32,7 +32,7 @@ export const SYNTHETIC_QUESTION_BANK: readonly SyntheticPromptItem[] = [
     promptEn:
       '[Synthetic Practice Item] Many municipal governments allocate most transport funding to widening urban highways, whereas others argue that electrified rail and bus rapid transit deserve priority. Discuss both views and give your own opinion. Write at least 250 words.',
     guidanceVi:
-      'Gợi ý cấu trúc (chỉ hiện ở chế độ Luyện tập): Nêu rõ quan điểm xuyên suốt, phân tích mặt lợi/hạn chế của hai hướng ngân sách và đưa ví dụ cụ thể.',
+      'Gợi ý cấu trúc (chỉ hiện ở chế độ Luyện tập): Nêu rõ quan điểm xuyên suốt, phân tích mặt lợi và giới hạn của cả hai hướng phân bổ ngân sách và đưa ví dụ cụ thể.',
     guidanceEn:
       'Practice tip (hidden in Mock mode): State a clear position throughout, examine the trade-offs of both budget priorities, and support main claims with concrete examples.',
     sourceLabel: 'IELTS AI Lab Original Synthetic Item',
@@ -148,8 +148,8 @@ export function localizeApiErrorMessage(
 ): string {
   if (error.code === 'payload_too_large') {
     return locale === 'vi'
-      ? 'Dung lượng bài nộp vượt quá giới hạn tối đa 128 KB của máy chủ (payload_too_large). Vui lòng rút gọn văn bản; bản nháp của bạn vẫn được giữ nguyên trên thiết bị.'
-      : 'Submission exceeds the server 128 KB maximum body limit (payload_too_large). Please shorten your text; your local draft remains safely preserved on this device.';
+      ? 'Bài nộp vượt quá giới hạn 64 KiB (65.536 byte) của máy chủ (payload_too_large). Bạn hãy rút gọn bớt nội dung rồi gửi lại nhé; bản nháp hiện tại vẫn được lưu an toàn trên thiết bị.'
+      : 'Your submission exceeds the 64 KiB (65,536 bytes) server limit (payload_too_large). Please shorten the text and try again; your local draft remains safely saved on this device.';
   }
   if (error.category === 'network_unreachable') {
     return locale === 'vi'
@@ -158,338 +158,410 @@ export function localizeApiErrorMessage(
   }
   if (error.category === 'invalid_json') {
     return locale === 'vi'
-      ? 'Máy chủ phản hồi định dạng không hợp lệ (invalid JSON). Bản nháp vẫn an toàn trên thiết bị.'
-      : 'Server returned an invalid JSON payload. Your local draft remains safe on this device.';
+      ? 'Máy chủ phản hồi dữ liệu chưa đúng định dạng (invalid JSON). Bản nháp của bạn vẫn được lưu an toàn trên thiết bị.'
+      : 'The server returned an unreadable response (invalid JSON). Your local draft remains safe on this device.';
   }
   if (error.category === 'unauthorized') {
     return locale === 'vi'
-      ? 'Phiên đăng nhập chưa xác thực hoặc đã hết hạn (401). Bản nháp của bạn vẫn giữ nguyên trên thiết bị.'
-      : 'Session is unauthenticated or expired (401). Your local draft remains preserved on this device.';
+      ? 'Phiên đăng nhập chưa xác thực hoặc đã hết hạn (401). Bản nháp của bạn vẫn được giữ an toàn trên thiết bị.'
+      : 'Your session has expired or is not signed in (401). Your local draft remains safely saved on this device.';
   }
   if (error.category === 'rate_limited') {
     return locale === 'vi'
-      ? 'Tạm chạm giới hạn tần suất (429). Vui lòng đợi hết thời gian chờ rồi nộp lại với cùng khóa chống trùng.'
-      : 'Rate limit reached (429). Please wait for the cooldown and retry safely with the same Idempotency-Key.';
+      ? 'Hệ thống đang nhận nhiều yêu cầu chấm cùng lúc (429). Bạn vui lòng đợi ít giây rồi bấm nộp lại; ứng dụng sẽ tự chống gửi trùng bài.'
+      : 'Too many requests right now (429). Please wait for the short cooldown and submit again safely without creating duplicates.';
   }
   if (error.category === 'provider_unavailable') {
     return locale === 'vi'
-      ? 'Dịch vụ chấm điểm hiện tạm ngưng (503). Bản nháp của bạn vẫn được bảo toàn cục bộ.'
-      : 'Scoring provider is temporarily unavailable (503). Your local draft remains preserved.';
+      ? 'Dịch vụ chấm điểm hiện tạm bận (503). Bản nháp của bạn vẫn được lưu an toàn trên thiết bị.'
+      : 'The scoring service is temporarily unavailable (503). Your local draft remains safely saved on this device.';
   }
   return error.message;
+}
+
+export function localizeCapabilityReason(
+  reason: string | null | undefined,
+  locale: UiLocale,
+): string {
+  if (!reason) return '';
+  if (locale !== 'vi') return reason;
+  const trimmed = reason.trim();
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized.includes('rubric calibration in progress') &&
+    normalized.includes('mock blocked')
+  ) {
+    return 'Đang hiệu chuẩn bộ tiêu chí chấm; chế độ Luyện hằng ngày và Phân tích sâu hoạt động bình thường, chế độ Thi thử tạm khóa.';
+  }
+  if (
+    normalized.includes('mock closed until verified calibration artifact')
+  ) {
+    return 'Chế độ Thi thử tạm đóng cho tới khi hoàn tất bộ chuẩn hiệu chuẩn đã xác minh.';
+  }
+  if (
+    normalized.includes('writing task 1 live scoring is feature-gated') ||
+    normalized.includes('task 1 live scoring gated')
+  ) {
+    return 'Chấm trực tiếp Writing Task 1 đang tạm khóa ở phiên bản v1; bạn vẫn có thể luyện viết và lưu nháp cục bộ.';
+  }
+  if (
+    normalized.includes('connect personal azure speech') ||
+    normalized.includes('pronunciation remains unscored') ||
+    normalized.includes('without azure speech')
+  ) {
+    return 'Chưa kết nối khóa Azure Speech cá nhân nên tiêu chí Phát âm tạm để trống và Thi thử Speaking tạm khóa.';
+  }
+  return trimmed;
 }
 
 export const UI_COPY = {
   vi: {
     appName: 'IELTS AI Lab',
-    appScopeNote: 'Bàn học luyện Speaking & Writing song ngữ (không phải bài thi 4 kỹ năng)',
+    appScopeNote: 'Không gian luyện IELTS Speaking & Writing cá nhân',
     skipToMain: 'Chuyển thẳng tới nội dung chính',
     navLabel: 'Điều hướng chính',
     openMenu: 'Mở trình đơn điều hướng',
     closeMenu: 'Đóng trình đơn',
+    navGroups: {
+      study: 'Không gian luyện tập',
+      system: 'Cấu hình & Hệ thống',
+    },
+    rail: {
+      collapse: 'Thu gọn thanh điều hướng',
+      expand: 'Mở rộng thanh điều hướng',
+    },
     nav: {
       overview: 'Tổng quan & Lịch sử',
       writingTask2: 'Writing Task 2',
       writingFull: 'Writing Task 1 & 2',
-      speaking: 'Speaking Part 1-3',
+      speaking: 'Phòng luyện Speaking',
       mock: 'Thi thử theo kỹ năng',
-      connections: 'Kết nối AI & Cài đặt',
+      connections: 'Kết nối & Quyền riêng tư',
       bank: 'Ngân hàng đề & Từ vựng',
       admin: 'Quản trị hệ thống',
     },
     controls: {
       langToggle: 'Ngôn ngữ giao diện',
-      langMicrotext: 'Đổi ngôn ngữ hiển thị hướng dẫn; bài làm gốc của bạn luôn giữ nguyên văn.',
-      themeLabel: 'Chế độ sáng tối',
-      themeSystem: 'Theo hệ thống',
-      themeLight: 'Nền sáng',
-      themeDark: 'Nền tối',
-      themeMicrotext: 'Áp dụng bảng 3 màu tương phản cao chuẩn WCAG AA cho cả ngày và đêm.',
+      langMicrotext:
+        'Đổi ngôn ngữ hiển thị hướng dẫn; bài làm tiếng Anh của bạn luôn giữ nguyên văn.',
+      themeLabel: 'Giao diện sáng tối',
+      themeSystem: 'Hệ thống',
+      themeLight: 'Sáng',
+      themeDark: 'Tối',
+      themeMicrotext:
+        'Chọn giao diện sáng hoặc tối dịu mắt cho phiên học dài.',
     },
     apiBanner: {
-      liveUnavailableTitle: 'Không kết nối được máy chủ chấm điểm (API unavailable)',
+      liveUnavailableTitle: 'Chưa kết nối được máy chủ chấm điểm (API unavailable)',
       liveUnavailableBody:
-        'Ứng dụng đang ở chế độ Live thật và không tự động chuyển sang dữ liệu giả. Bản nháp trên thiết bị vẫn an toàn; hãy kiểm tra dịch vụ API hoặc thử kết nối lại.',
-      fixtureActiveTitle: 'Chế độ Dev Fixture kiểm thử giao diện đang bật',
+        'Ứng dụng đang chạy chế độ kết nối trực tiếp và không tự chuyển sang điểm mẫu. Bản nháp trên thiết bị vẫn an toàn; bạn hãy kiểm tra dịch vụ API rồi thử lại.',
+      fixtureActiveTitle: 'Chế độ mô phỏng giao diện (Dev Fixture)',
       fixtureActiveBody:
-        'Kết quả trả về là dữ liệu giả lập tất định để kiểm tra hợp đồng sw-api-v1, không phải điểm giám khảo thật.',
-      retryCapabilities: 'Kiểm tra lại kết nối API',
-      retryCapabilitiesMicro: 'Gửi yêu cầu GET /api/v1/capabilities mà không xóa bản nháp hiện tại.',
+        'Đang dùng dữ liệu mẫu nội bộ để xem trước trải nghiệm sw-api-v1, không phải điểm chấm từ giám khảo thật.',
+      retryCapabilities: 'Thử kết nối lại',
+      retryCapabilitiesMicro:
+        'Kiểm tra lại trạng thái máy chủ mà không làm mất bản nháp hiện tại.',
     },
     draftStatus: {
-      unsaved: 'Chưa có thay đổi lưu cục bộ',
+      unsaved: 'Chưa có thay đổi mới',
       saved_local: 'Đã lưu trên thiết bị',
       unsynced: 'Chưa đồng bộ',
       submitted: 'Đã gửi',
     },
     writing: {
       pageTitleTask2: 'Bàn viết IELTS Writing Task 2',
-      pageTitleFull: 'Bàn viết IELTS Writing (Academic & General, Task 1 & Task 2)',
+      pageTitleFull: 'Bàn viết IELTS Writing Task 1 & Task 2',
       singleTaskScopeNotice:
-        'Lưu ý phạm vi: Kết quả chỉ ước lượng cho riêng một bài viết đơn lẻ này, không phải điểm Writing toàn bài thi hai task và không phải điểm IELTS Overall 4 kỹ năng.',
-      modeLegend: 'Chế độ luyện tập và giao thức chấm',
-      modeDaily: 'Daily (Luyện hằng ngày)',
-      modeAdvanced: 'Advanced (Phân tích sâu)',
-      modeMock: 'Mock (Mô phỏng phòng thi, không gợi ý)',
+        'Kết quả chỉ ước lượng riêng bài viết đơn lẻ này, không phải điểm Writing gộp 2 task hay IELTS Overall 4 kỹ năng.',
+      modeLegend: 'Chế độ luyện tập',
+      modeDaily: 'Luyện hằng ngày',
+      modeAdvanced: 'Phân tích sâu',
+      modeMock: 'Thi thử',
       modeMicrotext:
-        'Chế độ Mock ẩn toàn bộ gợi ý dàn ý và giữ nguyên yêu cầu model, không tự hạ cấp khi hết hạn mức.',
-      promptSelectLabel: 'Chọn đề bài tổng hợp (Synthetic)',
+        'Chế độ Thi thử ẩn toàn bộ gợi ý cấu trúc và giữ nguyên tiêu chuẩn chấm, không tự hạ cấp model khi hết hạn mức.',
+      promptSelectLabel: 'Chọn đề luyện tập (Biên soạn độc lập)',
       promptSelectMicro:
-        'Mỗi đề bài lưu bản nháp tách biệt theo tài khoản đang đăng nhập và tự xóa khi đăng xuất.',
-      customPromptLabel: 'Nội dung đề bài tiếng Anh (lưu nguyên văn)',
+        'Mỗi đề bài lưu bản nháp riêng cho tài khoản của bạn trên thiết bị này và tự xóa khi đăng xuất.',
+      customPromptLabel: 'Nội dung đề bài tiếng Anh',
       customPromptMicro:
-        'Đề bài gửi kèm bài viết để kiểm chứng mức độ bám sát yêu cầu (Task Response / Task Achievement).',
-      editorLabel: 'Bài viết của bạn (Plain text, giữ nguyên xuống dòng và ký tự gốc)',
+        'Đề bài gửi kèm bài viết để đối chiếu mức độ đáp ứng yêu cầu đề (Task Response / Task Achievement).',
+      editorLabel: 'Bài viết của bạn',
       editorMicro:
-        'Tự động lưu trên thiết bị cho riêng tài khoản này. Bài viết này không dùng phút Azure Speech.',
-      consentLabel: 'Tôi đồng ý gửi văn bản đề bài và bài viết này tới dịch vụ chấm điểm đã chọn để phân tích tiêu chí.',
+        'Tự động lưu trên thiết bị khi bạn gõ và giữ nguyên cách chia đoạn gốc.',
+      consentLabel:
+        'Tôi đồng ý gửi đề bài và bài viết này tới dịch vụ chấm điểm để phân tích 4 tiêu chí.',
       consentMicro:
-        'Bắt buộc xác nhận trước khi gửi qua nhà cung cấp đám mây; tắt tùy chọn này sẽ giữ bài ở trạng thái bản nháp cục bộ.',
-      submitBtn: 'Nộp bài viết để chấm 4 tiêu chí',
-      submittingBtn: 'Đang gửi bài đúng một lần...',
+        'Cần xác nhận trước khi gửi chấm; bỏ chọn sẽ giữ bài viết chỉ lưu cục bộ trên thiết bị.',
+      submitBtn: 'Nhận đánh giá 4 tiêu chí',
+      submittingBtn: 'Đang gửi bài viết...',
       submitMicro:
-        'Bài viết này không dùng phút Azure Speech. Nếu mạng chập chờn hoặc gặp mã 429, bấm nộp lại sẽ dùng cùng khóa chống trùng (Idempotency-Key).',
-      clearDraftBtn: 'Xóa bản nháp của đề này',
-      clearDraftMicro: 'Chỉ xóa bản nháp của đề hiện tại trên thiết bị này.',
-      wordCountLabel: 'Số từ hiện tại',
-      timerLabel: 'Thời gian làm bài',
-      pauseTimerBtn: 'Tạm dừng đồng hồ',
-      resumeTimerBtn: 'Tiếp tục đồng hồ',
-      timerMicro: 'Bộ đếm neo theo mốc thời gian thực, không bị đặt lại khi giao diện cập nhật.',
+        'Nếu mạng chập chờn hoặc tạm quá tải, bạn có thể bấm gửi lại an toàn mà không lo trùng bài.',
+      clearDraftBtn: 'Xóa bản nháp đề này',
+      clearDraftMicro: 'Chỉ xóa bản nháp của đề đang chọn trên thiết bị này.',
+      wordCountLabel: 'Số từ',
+      timerLabel: 'Thời gian',
+      pauseTimerBtn: 'Tạm dừng',
+      resumeTimerBtn: 'Tiếp tục',
+      timerMicro:
+        'Đồng hồ ghi nhận thời gian luyện tập thực tế để bạn tự căn nhịp làm bài.',
     },
     job: {
-      heading: 'Trạng thái xử lý bài chấm (Job Tracker)',
-      queued: 'Đang xếp hàng chờ xử lý (queued)',
-      processing: 'Đang phân tích tiêu chí và kiểm chứng trích dẫn (processing)',
-      succeeded: 'Đã hoàn tất kết quả chấm (succeeded)',
-      deferred: 'Tạm hoãn xử lý (deferred): Hệ thống đã dừng tự động hỏi lặp',
-      failed: 'Xử lý thất bại (failed)',
-      cancelled: 'Đã hủy yêu cầu (cancelled)',
-      manualPollBtn: 'Kiểm tra trạng thái ngay',
-      manualRetryDeferredBtn: 'Thử chạy lại job tạm hoãn',
+      heading: 'Tiến trình chấm bài',
+      queued: 'Đang chờ tới lượt chấm (queued)...',
+      processing: 'Đang phân tích 4 tiêu chí và đối chiếu trích dẫn (processing)...',
+      succeeded: 'Đã hoàn tất nhận xét (succeeded)',
+      deferred:
+        'Tạm chờ hạn mức chấm (deferred): Bài làm đã lưu an toàn, bạn có thể bấm chấm lại khi sẵn sàng.',
+      failed: 'Chưa hoàn tất lượt chấm (failed)',
+      cancelled: 'Đã hủy lượt chấm (cancelled)',
+      manualPollBtn: 'Kiểm tra lại trạng thái',
+      manualRetryDeferredBtn: 'Chấm lại bài đã lưu',
       jobMicro:
-        'Khi job ở trạng thái deferred, ứng dụng dừng tự động tải lại để bảo vệ hạn mức; bạn chủ động bấm thử lại khi sẵn sàng.',
+        'Khi tạm chờ hạn mức, ứng dụng không tự tải lại liên tục để bảo vệ lượt chấm của bạn.',
     },
     result: {
-      heading: 'Phiếu nhận xét 4 tiêu chí & Kiểm chứng nguyên văn',
-      submissionHeading: 'Bài làm gốc của bạn (chạm trích dẫn để đối chiếu đoạn gốc)',
-      overallLabel: 'Ước lượng phạm vi riêng bài đơn lẻ này',
-      overallNullBadge: 'Chưa gán điểm tổng hợp (null, khác 0)',
+      heading: 'Nhận xét chi tiết theo 4 tiêu chí IELTS',
+      submissionHeading: 'Bài làm gốc của bạn',
+      overallLabel: 'Ước lượng cho riêng bài này',
+      overallNullBadge: 'Chưa gán điểm tổng hợp',
       overallNullExplanation:
-        'Giá trị null nghĩa là hệ thống chủ động để trống ước lượng tổng hợp (ví dụ đang chờ người chấm kiểm tra hoặc thiếu tiêu chí âm thanh), hoàn toàn khác với điểm 0 và tuyệt đối không phải điểm IELTS Overall 4 kỹ năng.',
+        'Hệ thống chủ động để trống điểm tổng hợp khi chờ giáo viên xem lại hoặc chưa có dữ liệu âm thanh (hoàn toàn khác với mức 0 và không phải điểm IELTS Overall 4 kỹ năng).',
       overallNumericExplanation:
-        'Con số này chỉ phản ánh riêng một bài nộp đơn lẻ hiện tại theo giao thức bên dưới (trong đề thi Writing thật, Task 2 có trọng số gấp đôi Task 1), không đại diện cho điểm IELTS Overall 4 kỹ năng hay chứng chỉ chính thức.',
-      qualityLabel: 'Mức độ tin cậy kết quả',
+        'Mức điểm này chỉ ước lượng cho riêng bài đơn lẻ hiện tại (trong bài thi Writing thật, Task 2 có trọng số gấp đôi Task 1), không phải điểm IELTS Overall 4 kỹ năng.',
+      qualityLabel: 'Trạng thái đánh giá',
       qualityExplanations: {
         provisional:
-          'Ước lượng sơ bộ dùng cho ôn tập nội bộ (provisional); chưa đối chiếu với tập bài mẫu hiệu chuẩn nhiều giám khảo.',
+          'Ước lượng sơ bộ phục vụ tự luyện tập; chưa đối chiếu với hội đồng chấm mẫu nhiều giám khảo.',
         incomplete:
-          'Thiếu dữ liệu đầu vào bắt buộc (ví dụ thiếu âm thanh Azure Speech cho Phát âm hoặc thiếu ảnh biểu đồ rõ nét cho Task 1).',
+          'Chưa đủ dữ liệu đầu vào cho toàn bộ tiêu chí (ví dụ chưa bật âm thanh Azure Speech cho Phát âm hoặc thiếu ảnh biểu đồ rõ nét cho Task 1).',
         needs_human_review:
-          'Cần người hướng dẫn kiểm tra lại thủ công trước khi rút ra kết luận học tập.',
+          'Cần giáo viên hoặc người hướng dẫn xem lại trước khi chốt kết luận ôn tập.',
         calibrated:
-          'Đã đối chiếu theo giao thức hiệu chuẩn nội bộ trong phạm vi bài đơn lẻ (không thay thế kỳ thi IELTS chính thức).',
+          'Đã đối chiếu theo bộ tiêu chuẩn hiệu chuẩn nội bộ cho bài đơn lẻ (không thay thế chứng chỉ IELTS chính thức).',
       },
       criterionWithheldNote:
-        'Tiêu chí này chủ động để trống (null, khác 0) và không gắn trích dẫn vì thiếu dữ liệu âm thanh hoặc đang chờ người chấm kiểm tra.',
-      nextStepsHeading: 'Bước ôn tập tiếp theo',
-      practiceAgainBtn: 'Luyện lại hoặc viết bản sửa trên bàn học',
+        'Bạn có thể kết nối khóa Azure Speech cá nhân trong Cài đặt khi muốn chấm thêm Phát âm từ tệp ghi âm thật; mức để trống hoàn toàn khác với điểm 0.',
+      nextStepsHeading: 'Bước luyện tập tiếp theo',
+      practiceAgainBtn: 'Viết bản sửa trên bàn học',
+      practiceAgainSpeakingBtn: 'Luyện nói lại trên bàn học',
       practiceAgainMicro:
-        'Quay lại vùng soạn thảo hoặc thu âm để cải thiện bài làm theo nhận xét phía trên.',
-      openBankBtn: 'Lưu cụm từ vào Sổ từ vựng & chọn đề tiếp theo',
+        'Quay lại bàn luyện tập để cải thiện bài làm dựa trên gợi ý của từng tiêu chí.',
+      openBankBtn: 'Lưu cụm từ vào Sổ từ vựng & chọn đề mới',
       openBankMicro:
-        'Mở Ngân hàng đề & Sổ từ vựng cục bộ để ghi lại cấu trúc hữu ích hoặc đổi chủ đề luyện tập.',
-      versionsLabel: 'Phiên bản Rubric / Giao thức / Model / Hiệu chuẩn',
-      limitationsHeading: 'Giới hạn áp dụng bắt buộc lưu ý',
-      evidenceSelectBtn: 'Đối chiếu đoạn trích trong bài gốc',
+        'Mở Ngân hàng đề & Sổ từ vựng cá nhân để ghi chú collocation hữu ích.',
+      versionsLabel: 'Chi tiết phiên bản chấm',
+      limitationsHeading: 'Lưu ý phạm vi đánh giá',
+      evidenceSelectBtn: 'Xem câu này trong bài viết',
       evidenceSelectMicro:
-        'Tô sáng bằng nút văn bản an toàn theo vị trí Unicode code point gốc; từ chối tô sáng nếu trích dẫn không khớp.',
-      clearHighlightBtn: 'Bỏ chọn đoạn tô sáng',
-      clearHighlightMicro: 'Hiển thị lại toàn bộ bài làm ở trạng thái đọc bình thường.',
-      evidenceMismatchAlertTitle: 'Phát hiện lỗi trích dẫn không khớp bài gốc',
+        'Cuộn tới và tô sáng đúng câu trích dẫn trong bài gốc của bạn.',
+      clearHighlightBtn: 'Bỏ tô sáng',
+      clearHighlightMicro: 'Trở về chế độ đọc toàn bài bình thường.',
+      evidenceMismatchAlertTitle: 'Đã chặn trích dẫn chưa khớp nguyên văn',
       evidenceMismatchAlertBody:
-        'Hệ thống đã chặn việc tô sáng nhầm câu vì đoạn trích trả về không khớp chính xác vị trí ký tự Unicode trên bài nộp của bạn. Bạn có thể bấm Báo nhận xét sai ở tiêu chí này với phân loại lỗi quan sát được (observable_error).',
-      reportWrongBtn: 'Báo nhận xét sai',
+        'Một đoạn trích trả về không khớp chính xác với câu chữ trong bài nộp gốc nên hệ thống không tô sáng nhầm vị trí. Bạn có thể gửi phản hồi ở tiêu chí này (observable_error).',
+      reportWrongBtn: 'Phản hồi nhận xét chưa chuẩn',
       reportWrongMicro:
-        'Phản hồi của bạn không tự thay đổi kết quả hiện tại; mã biên nhận chỉ hiển thị khi máy chủ xác nhận lưu thành công.',
+        'Phản hồi giúp cải thiện chất lượng chấm và không tự động thay đổi điểm số hiện tại.',
     },
     dispute: {
-      dialogTitle: 'Báo nhận xét hoặc trích dẫn chưa chính xác',
-      referenceKindLegend: 'Căn cứ báo lỗi của bạn',
-      kindObservable: 'Lỗi kiểm chứng được trên bài (trích dẫn không tồn tại, lệch câu, sai quy tắc)',
-      kindHumanSame: 'Có điểm chấm của giáo viên / giám khảo trên chính bài nộp này',
-      kindSelfReport: 'Tự khai kết quả thi trước đây (tín hiệu tham khảo chưa xác minh)',
+      dialogTitle: 'Phản hồi nhận xét hoặc trích dẫn chưa chuẩn',
+      referenceKindLegend: 'Cơ sở phản hồi của bạn',
+      kindObservable:
+        'Lỗi quan sát được trên bài (trích dẫn lệch câu, thiếu ý đã viết, sai quy tắc đề)',
+      kindHumanSame: 'Có điểm chấm của giáo viên trên chính bài làm này',
+      kindSelfReport: 'Dựa trên điểm thi hoặc kết quả tự luyện trước đây',
       kindMicrotext:
-        'Tự khai band cũ được ghi nhận là phản hồi chưa xác minh (unverified_dispute) và không bao giờ dùng để ép tăng điểm bài này.',
-      reasonLabel: 'Tóm tắt ngắn lý do báo lỗi',
-      reasonMicro: 'Ví dụ: Trích dẫn không khớp nguyên văn hoặc thiếu ý đoạn hai.',
-      reportedBandLabel: 'Mức band đối chiếu (tùy chọn, từ 1.0 đến 9.0)',
-      reportedBandMicro: 'Chỉ dùng để ghi log điều tra sai lệch, không sửa điểm hiển thị.',
-      descriptionLabel: 'Mô tả chi tiết điểm chưa hợp lý',
-      descriptionMicro: 'Nêu rõ câu văn hoặc tiêu chí cần đội ngũ kiểm tra lại.',
-      submitBtn: 'Gửi biên nhận báo lỗi',
-      cancelBtn: 'Đóng hộp thoại',
+        'Điểm tự khai trước đây được ghi nhận là tín hiệu tham khảo (unverified_dispute) và không dùng để tự động nâng điểm bài này.',
+      reasonLabel: 'Tóm tắt điểm cần xem lại',
+      reasonMicro: 'Ví dụ: Trích dẫn đoạn 2 chưa khớp hoặc nhận xét bỏ sót luận điểm.',
+      reportedBandLabel: 'Mức band tham chiếu (tùy chọn, 1.0 đến 9.0)',
+      reportedBandMicro:
+        'Dùng cho việc đối chiếu chất lượng chấm, không tự động sửa điểm hiển thị.',
+      descriptionLabel: 'Mô tả cụ thể',
+      descriptionMicro:
+        'Ghi rõ câu văn hoặc tiêu chí bạn muốn đội ngũ chuyên môn kiểm tra lại.',
+      submitBtn: 'Gửi phản hồi',
+      cancelBtn: 'Đóng',
       submitMicro:
-        'Phản hồi của bạn không tự thay đổi kết quả. Chỉ hiện mã biên nhận khi API phản hồi mã 201.',
-      receiptConfirmedPrefix: 'Đã ghi nhận báo lỗi. Mã biên nhận từ máy chủ:',
+        'Mã biên nhận chỉ hiển thị sau khi máy chủ xác nhận đã lưu phản hồi (HTTP 201).',
+      receiptConfirmedPrefix: 'Đã ghi nhận phản hồi. Mã biên nhận:',
       blockedCapabilityMsg:
-        'Chức năng tiếp nhận khiếu nại (disputes.intake) hiện chưa sẵn sàng trên máy chủ nên chưa thể gửi báo cáo.',
+        'Cổng tiếp nhận phản hồi (disputes.intake) hiện tạm ngưng trên máy chủ nên chưa thể gửi lúc này.',
     },
   },
   en: {
     appName: 'IELTS AI Lab',
-    appScopeNote: 'Bilingual Speaking & Writing study desk (never a 4-skill IELTS exam service)',
+    appScopeNote: 'Personal IELTS Speaking & Writing Studio',
     skipToMain: 'Skip to main content',
-    navLabel: 'Primary',
+    navLabel: 'Primary navigation',
     openMenu: 'Open navigation menu',
     closeMenu: 'Close menu',
+    navGroups: {
+      study: 'Practice Studio',
+      system: 'Configuration & System',
+    },
+    rail: {
+      collapse: 'Collapse navigation rail',
+      expand: 'Expand navigation rail',
+    },
     nav: {
       overview: 'Overview & History',
       writingTask2: 'Writing Task 2',
       writingFull: 'Writing Task 1 & 2',
-      speaking: 'Speaking Parts 1-3',
-      mock: 'Skill Mock Check',
-      connections: 'AI Connections & Settings',
-      bank: 'Question Bank & Vocabulary',
-      admin: 'Admin Console',
+      speaking: 'Speaking Studio',
+      mock: 'Skill Mock',
+      connections: 'Connections & Privacy',
+      bank: 'Prompts & Vocabulary',
+      admin: 'System Admin',
     },
     controls: {
-      langToggle: 'Interface language',
-      langMicrotext: 'Switches UI guidance language while keeping your English submission text untouched.',
-      themeLabel: 'Color scheme',
-      themeSystem: 'System default',
-      themeLight: 'Light paper',
-      themeDark: 'Dark slate',
-      themeMicrotext: 'Applies the 3-token WCAG AA high-contrast palette across light and dark views.',
+      langToggle: 'Display language',
+      langMicrotext:
+        'Changes guidance language while keeping your English submission text untouched.',
+      themeLabel: 'Appearance',
+      themeSystem: 'System',
+      themeLight: 'Light',
+      themeDark: 'Dark',
+      themeMicrotext:
+        'Choose a comfortable light or dark appearance for long study sessions.',
     },
     apiBanner: {
-      liveUnavailableTitle: 'Scoring backend is unreachable (API unavailable)',
+      liveUnavailableTitle: 'Scoring server unreachable (API unavailable)',
       liveUnavailableBody:
-        'Live API mode is active and never silently falls back to fake scores. Your local draft stays safe on this device until the API is online.',
-      fixtureActiveTitle: 'Dev Fixture verification mode is active',
+        'Live API mode is active and never falls back to sample scores. Your local draft remains safe on this device while you reconnect.',
+      fixtureActiveTitle: 'Preview Fixture Mode Active',
       fixtureActiveBody:
-        'Responses come from the deterministic sw-api-v1 test fixture, not a live IELTS examiner.',
-      retryCapabilities: 'Retry API connection check',
-      retryCapabilitiesMicro: 'Calls GET /api/v1/capabilities without discarding your local draft.',
+        'Showing sample sw-api-v1 responses for studio preview, not a live examiner score.',
+      retryCapabilities: 'Retry connection',
+      retryCapabilitiesMicro:
+        'Checks server availability without affecting your local draft.',
     },
     draftStatus: {
-      unsaved: 'No local changes saved yet',
-      saved_local: 'Saved on this device (đã lưu trên thiết bị)',
-      unsynced: 'Pending sync (chưa đồng bộ)',
-      submitted: 'Submitted (đã gửi)',
+      unsaved: 'No recent edits',
+      saved_local: 'Saved on this device',
+      unsynced: 'Saved locally (retry ready)',
+      submitted: 'Submitted',
     },
     writing: {
-      pageTitleTask2: 'IELTS Writing Task 2 Study Desk',
-      pageTitleFull: 'IELTS Writing Study Desk (Academic & General, Task 1 & Task 2)',
+      pageTitleTask2: 'IELTS Writing Task 2 Studio',
+      pageTitleFull: 'IELTS Writing Task 1 & Task 2 Studio',
       singleTaskScopeNotice:
-        'Scope notice: Results estimate only this single submitted task, never a full two-task IELTS Writing band and never a 4-skill IELTS Overall score.',
-      modeLegend: 'Practice mode and scoring protocol',
-      modeDaily: 'Daily (Guided practice)',
-      modeAdvanced: 'Advanced (Detailed rubric critique)',
-      modeMock: 'Mock (Exam conditions, zero hints)',
+        'Results estimate only this single submitted task, never a combined two-task Writing band or a 4-skill IELTS Overall score.',
+      modeLegend: 'Practice mode',
+      modeDaily: 'Daily',
+      modeAdvanced: 'In-depth',
+      modeMock: 'Exam Mock',
       modeMicrotext:
-        'Mock mode hides all structural hints and preserves strict protocol rules without silent model downgrades.',
-      promptSelectLabel: 'Select synthetic practice prompt',
+        'Exam Mock hides structural tips and preserves strict scoring standards without silent model downgrades.',
+      promptSelectLabel: 'Choose a practice prompt',
       promptSelectMicro:
-        'Drafts are strictly isolated per signed-in user and prompt, and wiped automatically upon sign-out.',
-      customPromptLabel: 'English task prompt (stored verbatim)',
+        'Drafts are saved privately per account and prompt on this device, and cleared on sign-out.',
+      customPromptLabel: 'English task prompt',
       customPromptMicro:
-        'Submitted alongside your response to verify Task Response or Task Achievement.',
-      editorLabel: 'Your essay response (plain text, exact line breaks preserved)',
+        'Sent alongside your essay to evaluate Task Response or Task Achievement.',
+      editorLabel: 'Your essay',
       editorMicro:
-        'Autosaved locally for the active account only. This writing submission uses zero Azure Speech minutes.',
-      consentLabel: 'I consent to sending this prompt and essay text to the selected scoring provider for rubric evaluation.',
+        'Autosaved locally as you type with your exact paragraph breaks preserved.',
+      consentLabel:
+        'I agree to send this prompt and essay to the scoring service for 4-criterion feedback.',
       consentMicro:
-        'Required before external provider submission; unchecking keeps your essay local only.',
-      submitBtn: 'Submit essay for 4-criterion critique',
-      submittingBtn: 'Submitting once safely...',
+        'Required before cloud scoring; unchecking keeps your draft saved locally only.',
+      submitBtn: 'Get 4-criterion feedback',
+      submittingBtn: 'Submitting your essay...',
       submitMicro:
-        'This writing submission uses zero Azure Speech minutes. Retries after network drops or HTTP 429 reuse the exact same Idempotency-Key.',
+        'If your connection drops or hits a short cooldown, retrying submits safely without creating duplicates.',
       clearDraftBtn: 'Clear draft for this prompt',
-      clearDraftMicro: 'Removes only the current prompt draft for your account on this device.',
-      wordCountLabel: 'Word count',
-      timerLabel: 'Elapsed study time',
-      pauseTimerBtn: 'Pause timer',
-      resumeTimerBtn: 'Resume timer',
-      timerMicro: 'Anchored to elapsed timestamps so UI re-renders never reset your clock.',
+      clearDraftMicro:
+        'Removes only the current prompt draft for your account on this device.',
+      wordCountLabel: 'Words',
+      timerLabel: 'Elapsed time',
+      pauseTimerBtn: 'Pause',
+      resumeTimerBtn: 'Resume',
+      timerMicro:
+        'Tracks your active writing time calmly without resetting on screen updates.',
     },
     job: {
-      heading: 'Assessment Job Status Tracker',
-      queued: 'Queued for rubric worker (queued)',
-      processing: 'Evaluating criteria and verifying quotes (processing)',
-      succeeded: 'Assessment ready (succeeded)',
-      deferred: 'Deferred (deferred): automatic polling has stopped',
-      failed: 'Job failed (failed)',
-      cancelled: 'Job cancelled (cancelled)',
-      manualPollBtn: 'Refresh job status now',
-      manualRetryDeferredBtn: 'Deliberately retry deferred job',
+      heading: 'Feedback Progress',
+      queued: 'In queue for rubric review (queued)...',
+      processing: 'Reviewing 4 criteria and verifying quotes (processing)...',
+      succeeded: 'Feedback ready (succeeded)',
+      deferred:
+        'Paused to protect quota (deferred): Your submission is saved safely so you can retry whenever ready.',
+      failed: 'Review could not complete (failed)',
+      cancelled: 'Review cancelled (cancelled)',
+      manualPollBtn: 'Check status now',
+      manualRetryDeferredBtn: 'Retry saved submission',
       jobMicro:
-        'Deferred jobs stop auto-polling immediately to protect quota; click retry deliberately when ready.',
+        'Paused submissions wait calmly for your manual retry to protect your quota.',
     },
     result: {
-      heading: '4-Criterion Critique Sheet & Verbatim Quote Verification',
-      submissionHeading: 'Your Verbatim Submission (select a quote to locate exact clause)',
-      overallLabel: 'Single-task scoped estimate',
-      overallNullBadge: 'Withheld / Not estimated (null, distinct from 0)',
+      heading: '4-Criterion IELTS Feedback',
+      submissionHeading: 'Your Original Submission',
+      overallLabel: 'Estimate for this single task',
+      overallNullBadge: 'Overall band not assigned',
       overallNullExplanation:
-        'A null value means the overall estimate is intentionally withheld (for example pending human review or missing acoustic audio), which is strictly distinct from Band 0 and never represents a 4-skill IELTS Overall score.',
+        'The overall estimate is intentionally left blank pending tutor review or acoustic audio (distinct from Band 0 and never a 4-skill IELTS Overall score).',
       overallNumericExplanation:
-        'This figure reflects only this single task submission under the listed protocol (in a full Writing exam, Task 2 carries twice the weight of Task 1) and never represents a 4-skill IELTS Overall score or official certificate.',
-      qualityLabel: 'Assessment quality status',
+        'This estimate reflects only this single task submission (in a full Writing test, Task 2 carries twice the weight of Task 1) and never represents a 4-skill IELTS Overall score.',
+      qualityLabel: 'Evaluation status',
       qualityExplanations: {
         provisional:
-          'Provisional practice estimate for study guidance; not yet anchored against a human-scored calibration cohort.',
+          'Provisional study estimate for personal practice; not yet anchored to a multi-examiner calibration panel.',
         incomplete:
-          'Incomplete evaluation due to missing required input (such as verified acoustic audio for Pronunciation or a legible Task 1 chart).',
+          'Some required inputs were absent (such as verified Azure Speech audio for Pronunciation or a clear Task 1 chart image).',
         needs_human_review:
-          'Flagged for human tutor review before drawing study conclusions.',
+          'Recommended for tutor review before drawing final study conclusions.',
         calibrated:
-          'Aligned to an internal single-task calibration protocol (still distinct from an official 4-skill IELTS certificate).',
+          'Aligned to our internal single-task calibration benchmark (distinct from an official IELTS certificate).',
       },
       criterionWithheldNote:
-        'This criterion is intentionally withheld (null, distinct from Band 0) with zero evidence spans because required audio or human review is absent.',
-      nextStepsHeading: 'Next study step',
-      practiceAgainBtn: 'Revise or practice again on desk',
+        'Connect an optional personal Azure Speech key in Settings whenever you want acoustic Pronunciation feedback on recorded audio; an unscored blank is distinct from Band 0.',
+      nextStepsHeading: 'Next revision step',
+      practiceAgainBtn: 'Revise on study desk',
+      practiceAgainSpeakingBtn: 'Practice speaking again',
       practiceAgainMicro:
-        'Returns focus to the practice desk so you can apply the criterion feedback above.',
-      openBankBtn: 'Save collocations & pick next prompt in Question Bank',
+        'Return to the workspace to apply the criterion suggestions above.',
+      openBankBtn: 'Save phrases to Vocabulary & browse prompts',
       openBankMicro:
-        'Opens the local Vocabulary Notebook and Synthetic Question Bank to record lexical notes or select a new topic.',
-      versionsLabel: 'Rubric / Protocol / Model / Calibration versions',
-      limitationsHeading: 'Mandatory scope limitations',
-      evidenceSelectBtn: 'Highlight verbatim quote in submission',
+        'Open your personal Vocabulary Notebook and practice prompt bank.',
+      versionsLabel: 'Scoring version details',
+      limitationsHeading: 'Evaluation scope notes',
+      evidenceSelectBtn: 'Locate in your submission',
       evidenceSelectMicro:
-        'Highlights safe React text nodes via 0-based Unicode code points; blocks wrong highlights on mismatch.',
-      clearHighlightBtn: 'Clear active highlight',
-      clearHighlightMicro: 'Restores plain reading view across your submission.',
-      evidenceMismatchAlertTitle: 'Unverified quote mismatch blocked',
+        'Scrolls to and highlights this exact clause in your original response.',
+      clearHighlightBtn: 'Clear highlight',
+      clearHighlightMicro: 'Returns your submission to normal reading view.',
+      evidenceMismatchAlertTitle: 'Unverified quote highlight blocked',
       evidenceMismatchAlertBody:
-        'Highlighting was refused because the returned quote did not match the exact Unicode code-point span in your raw submission. You can report this criterion using observable_error.',
-      reportWrongBtn: 'Report inaccurate feedback',
+        'A returned quote did not match your original text verbatim, so highlighting was safely skipped. You can flag this criterion using observable_error.',
+      reportWrongBtn: 'Flag inaccurate feedback',
       reportWrongMicro:
-        'Your report does not automatically change the score; a receipt ID appears only after HTTP 201 confirmation.',
+        'Helps improve rubric accuracy without automatically altering the displayed band.',
     },
     dispute: {
-      dialogTitle: 'Report Inaccurate Criterion Feedback or Quote',
-      referenceKindLegend: 'Basis for your report',
-      kindObservable: 'Observable defect (fabricated quote, offset mismatch, rule error)',
-      kindHumanSame: 'Human tutor/examiner score on this exact submission',
-      kindSelfReport: 'Self-reported prior test band (unverified learner signal)',
+      dialogTitle: 'Flag Inaccurate Feedback or Quote',
+      referenceKindLegend: 'Basis for your feedback',
+      kindObservable:
+        'Observable issue in this review (quote mismatch, overlooked paragraph, task rule error)',
+      kindHumanSame: 'Tutor or examiner score on this exact submission',
+      kindSelfReport: 'Prior exam or practice band (reference signal)',
       kindMicrotext:
-        'Self-reported prior bands are logged as unverified_dispute and never force or inflate the displayed band.',
-      reasonLabel: 'Short reason code or summary',
-      reasonMicro: 'Example: Quote mismatch on paragraph two or overlooked counter-argument.',
-      reportedBandLabel: 'Reference band if applicable (optional, 1.0 to 9.0)',
-      reportedBandMicro: 'Logged for calibration review only; never overwrites model output.',
-      descriptionLabel: 'Detailed explanation',
-      descriptionMicro: 'Describe the specific sentence or rubric descriptor issue for review.',
-      submitBtn: 'Submit dispute report',
-      cancelBtn: 'Close dialog',
+        'Self-reported prior bands are logged as unverified_dispute and never automatically alter the displayed score.',
+      reasonLabel: 'Short summary',
+      reasonMicro: 'Example: Quote mismatch in paragraph two or overlooked counter-argument.',
+      reportedBandLabel: 'Reference band (optional, 1.0 to 9.0)',
+      reportedBandMicro:
+        'Logged for quality calibration only; does not overwrite the current band.',
+      descriptionLabel: 'Specific details',
+      descriptionMicro:
+        'Point out the sentence or criterion rationale that looks inaccurate.',
+      submitBtn: 'Send feedback',
+      cancelBtn: 'Close',
       submitMicro:
-        'Your report does not automatically change the score. Receipt ID is shown only upon confirmed HTTP 201.',
-      receiptConfirmedPrefix: 'Dispute recorded. Confirmed server receipt ID:',
+        'A receipt ID is shown only after confirmed server storage (HTTP 201).',
+      receiptConfirmedPrefix: 'Feedback recorded. Server receipt ID:',
       blockedCapabilityMsg:
-        'Dispute intake (disputes.intake) is currently unavailable on the backend, so this report could not be sent.',
+        'Feedback intake (disputes.intake) is currently unavailable on the server, so this report could not be sent.',
     },
   },
 } as const;

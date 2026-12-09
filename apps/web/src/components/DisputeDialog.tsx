@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useLab } from '@/components/LabProvider';
+import { IconAlert, IconCheck, IconClose } from '@/components/StudioIcons';
 import {
   type BandScoreOrNull,
   type CreateDisputeResponse,
@@ -19,6 +20,26 @@ export interface DisputeDialogTarget {
   defaultEvidenceId?: string | null;
   defaultReason?: string;
 }
+
+const CANONICAL_HALF_BANDS = [
+  '1.0',
+  '1.5',
+  '2.0',
+  '2.5',
+  '3.0',
+  '3.5',
+  '4.0',
+  '4.5',
+  '5.0',
+  '5.5',
+  '6.0',
+  '6.5',
+  '7.0',
+  '7.5',
+  '8.0',
+  '8.5',
+  '9.0',
+] as const;
 
 export function DisputeDialog({
   target,
@@ -39,12 +60,15 @@ export function DisputeDialog({
   const copy = UI_COPY[locale].dispute;
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const firstInvalidRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const firstInvalidRef = useRef<
+    HTMLInputElement | HTMLTextAreaElement | null
+  >(null);
   const reasonInputRef = useRef<HTMLInputElement | null>(null);
   const descInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const baseId = useId();
   const titleId = `${baseId}-title`;
+  const closeTopMicroId = `${baseId}-close-top-micro`;
   const kindMicroId = `${baseId}-kind-micro`;
   const reasonId = `${baseId}-reason`;
   const reasonMicroId = `${baseId}-reason-micro`;
@@ -114,8 +138,8 @@ export function DisputeDialog({
     if (reason.trim().length < 3) {
       const msg =
         locale === 'vi'
-          ? 'Vui lòng nhập tóm tắt lý do báo lỗi (ít nhất 3 ký tự).'
-          : 'Please enter a short reason (at least 3 characters).';
+          ? 'Vui lòng nhập tóm tắt điểm cần xem lại (ít nhất 3 ký tự).'
+          : 'Please enter a short summary (at least 3 characters).';
       setReasonErr(msg);
       firstInvalidRef.current = reasonInputRef.current;
       valid = false;
@@ -130,7 +154,7 @@ export function DisputeDialog({
       if (!check.ok) {
         const msg =
           locale === 'vi'
-            ? 'Band đối chiếu phải từ 1.0 đến 9.0 theo bước 0.5 (không dùng 0).'
+            ? 'Mức band tham chiếu phải từ 1.0 đến 9.0 theo bước 0.5 (không dùng 0).'
             : 'Reference band must be between 1.0 and 9.0 in 0.5 steps (never 0).';
         setBandErr(msg);
         valid = false;
@@ -177,8 +201,8 @@ export function DisputeDialog({
       firstInvalidRef.current?.focus();
       announceAssertive(
         locale === 'vi'
-          ? 'Biểu mẫu báo lỗi còn trường chưa hợp lệ.'
-          : 'Please fix the highlighted dispute form fields.',
+          ? 'Biểu mẫu phản hồi còn trường chưa hợp lệ.'
+          : 'Please check the highlighted feedback form fields.',
       );
       return;
     }
@@ -218,7 +242,10 @@ export function DisputeDialog({
     }
 
     if (!res.ok) {
-      if (res.error.category === 'capability_blocked' || res.error.category === 'provider_unavailable') {
+      if (
+        res.error.category === 'capability_blocked' ||
+        res.error.category === 'provider_unavailable'
+      ) {
         setSubmitError({
           kind: 'blocked',
           message: `${copy.blockedCapabilityMsg} (${res.error.code})`,
@@ -249,34 +276,103 @@ export function DisputeDialog({
       data-testid="dispute-dialog"
     >
       <div className="dialog-inner">
-        <h2 id={titleId}>
-          {copy.dialogTitle} {target ? `(${target.criterion})` : ''}
-        </h2>
+        <div className="dialog-header">
+          <div className="stack-xs">
+            <h2 id={titleId}>
+              {copy.dialogTitle} {target ? `(${target.criterion})` : ''}
+            </h2>
+          </div>
+          <button
+            type="button"
+            className="rail-icon-btn"
+            aria-label={
+              locale === 'vi' ? 'Đóng hộp thoại' : 'Close feedback dialog'
+            }
+            aria-describedby={closeTopMicroId}
+            onClick={() => dialogRef.current?.close()}
+          >
+            <IconClose size={18} />
+          </button>
+          <span id={closeTopMicroId} className="sr-only">
+            {locale === 'vi'
+              ? 'Đóng hộp thoại phản hồi và quay lại thẻ tiêu chí.'
+              : 'Closes the feedback dialog and returns focus to the criterion card.'}
+          </span>
+        </div>
 
         {isCapabilityBlocked && (
-          <div className="callout-box" data-testid="dispute-capability-blocked">
-            <strong>
-              {locale === 'vi' ? 'Chưa hỗ trợ gửi:' : 'Capability unavailable:'}
-            </strong>{' '}
-            {copy.blockedCapabilityMsg} ({disputeCap?.reason})
+          <div
+            className="callout-banner callout-banner--warning stack-xs"
+            data-testid="dispute-capability-blocked"
+          >
+            <strong
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+              }}
+            >
+              <IconAlert size={16} />
+              <span>
+                {locale === 'vi'
+                  ? 'Tạm ngưng tiếp nhận phản hồi'
+                  : 'Feedback intake unavailable'}
+              </span>
+            </strong>
+            <p style={{ fontSize: 'var(--text-caption)' }}>
+              {copy.blockedCapabilityMsg}
+              {disputeCap?.reason ? ` (${disputeCap.reason})` : ''}
+            </p>
           </div>
         )}
 
         {confirmedReceipt ? (
-          <div className="callout-box stack-sm" data-testid="dispute-receipt-box">
-            <strong>{copy.receiptConfirmedPrefix}</strong>
-            <p className="tabular-readout" data-testid="dispute-receipt-id">
-              {confirmedReceipt.dispute_id}
-            </p>
-            <small>
-              {locale === 'vi' ? 'Trạng thái:' : 'Status:'}{' '}
-              <strong>{confirmedReceipt.status}</strong>
-              {confirmedReceipt.classification
-                ? ` (${confirmedReceipt.classification})`
-                : ''}
-            </small>
-            <p className="microtext">{copy.submitMicro}</p>
-            <div className="stack-sm">
+          <div className="stack-md">
+            <div
+              className="callout-banner callout-banner--success stack-sm"
+              data-testid="dispute-receipt-box"
+            >
+              <div
+                className="row-wrap"
+                style={{ gap: 'var(--space-2)', alignItems: 'center' }}
+              >
+                <IconCheck size={18} />
+                <strong>{copy.receiptConfirmedPrefix}</strong>
+              </div>
+
+              <p
+                className="tabular-readout"
+                style={{ fontSize: 'var(--text-heading)' }}
+                data-testid="dispute-receipt-id"
+              >
+                {confirmedReceipt.dispute_id}
+              </p>
+
+              <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+                <span className="status-badge status-badge--calibrated">
+                  {locale === 'vi' ? 'Trạng thái:' : 'Status:'}{' '}
+                  {confirmedReceipt.status}
+                </span>
+                {confirmedReceipt.classification && (
+                  <span className="status-badge status-badge--neutral">
+                    {confirmedReceipt.classification}
+                  </span>
+                )}
+              </div>
+
+              <p style={{ fontSize: 'var(--text-caption)' }}>
+                {copy.submitMicro}
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                paddingBlockStart: 'var(--space-2)',
+                borderBlockStart: '1px solid var(--border-hairline)',
+              }}
+            >
               <button
                 type="button"
                 className="btn btn-primary"
@@ -287,7 +383,7 @@ export function DisputeDialog({
               >
                 {copy.cancelBtn}
               </button>
-              <span id={cancelMicroId} className="microtext">
+              <span id={cancelMicroId} className="sr-only">
                 {locale === 'vi'
                   ? 'Đóng hộp thoại và giữ nguyên điểm hiển thị ban đầu trên phiếu nhận xét.'
                   : 'Closes the dialog while leaving the displayed assessment bands unchanged.'}
@@ -295,10 +391,16 @@ export function DisputeDialog({
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate>
-            <fieldset className="control-fieldset" aria-describedby={kindMicroId}>
-              <legend>{copy.referenceKindLegend}</legend>
-              <div className="stack-sm">
+          <form
+            className="stack-md"
+            onSubmit={(e) => void handleSubmit(e)}
+            noValidate
+          >
+            <fieldset className="stack-xs" aria-describedby={kindMicroId}>
+              <legend className="field-label">
+                {copy.referenceKindLegend}
+              </legend>
+              <div className="stack-xs">
                 <label className="choice-item">
                   <input
                     type="radio"
@@ -333,7 +435,7 @@ export function DisputeDialog({
                   <span>{copy.kindSelfReport}</span>
                 </label>
               </div>
-              <span id={kindMicroId} className="microtext">
+              <span id={kindMicroId} className="field-hint">
                 {copy.kindMicrotext}
               </span>
             </fieldset>
@@ -364,8 +466,8 @@ export function DisputeDialog({
                   if (reason.length > 0 && reason.trim().length < 3) {
                     setReasonErr(
                       locale === 'vi'
-                        ? 'Lý do cần ít nhất 3 ký tự.'
-                        : 'Reason must be at least 3 characters.',
+                        ? 'Tóm tắt cần ít nhất 3 ký tự.'
+                        : 'Summary must be at least 3 characters.',
                     );
                   }
                 }}
@@ -376,12 +478,13 @@ export function DisputeDialog({
                 }}
                 data-testid="dispute-reason-input"
               />
-              <span id={reasonMicroId} className="microtext">
+              <span id={reasonMicroId} className="field-hint">
                 {copy.reasonMicro}
               </span>
               {reasonErr && (
                 <span id={reasonErrId} className="field-error">
-                  {reasonErr}
+                  <IconAlert size={16} />
+                  <span>{reasonErr}</span>
                 </span>
               )}
             </div>
@@ -395,7 +498,9 @@ export function DisputeDialog({
                 name="reported_band"
                 value={reportedBandRaw}
                 aria-invalid={bandErr ? 'true' : 'false'}
-                aria-describedby={bandErr ? `${bandMicroId} ${bandErrId}` : bandMicroId}
+                aria-describedby={
+                  bandErr ? `${bandMicroId} ${bandErrId}` : bandMicroId
+                }
                 onChange={(e) => {
                   setReportedBandRaw(e.target.value);
                   setBandErr(null);
@@ -403,38 +508,23 @@ export function DisputeDialog({
                 data-testid="dispute-band-select"
               >
                 <option value="">
-                  {locale === 'vi' ? 'Không đính kèm mức band' : 'None specified'}
+                  {locale === 'vi'
+                    ? 'Không đính kèm mức band'
+                    : 'None specified'}
                 </option>
-                {[
-                  '1.0',
-                  '1.5',
-                  '2.0',
-                  '2.5',
-                  '3.0',
-                  '3.5',
-                  '4.0',
-                  '4.5',
-                  '5.0',
-                  '5.5',
-                  '6.0',
-                  '6.5',
-                  '7.0',
-                  '7.5',
-                  '8.0',
-                  '8.5',
-                  '9.0',
-                ].map((b) => (
+                {CANONICAL_HALF_BANDS.map((b) => (
                   <option key={b} value={b}>
                     Band {b}
                   </option>
                 ))}
               </select>
-              <span id={bandMicroId} className="microtext">
+              <span id={bandMicroId} className="field-hint">
                 {copy.reportedBandMicro}
               </span>
               {bandErr && (
                 <span id={bandErrId} className="field-error">
-                  {bandErr}
+                  <IconAlert size={16} />
+                  <span>{bandErr}</span>
                 </span>
               )}
             </div>
@@ -471,12 +561,13 @@ export function DisputeDialog({
                 }}
                 data-testid="dispute-description-input"
               />
-              <span id={descMicroId} className="microtext">
+              <span id={descMicroId} className="field-hint">
                 {copy.descriptionMicro}
               </span>
               {descErr && (
                 <span id={descErrId} className="field-error">
-                  {descErr}
+                  <IconAlert size={16} />
+                  <span>{descErr}</span>
                 </span>
               )}
             </div>
@@ -486,59 +577,65 @@ export function DisputeDialog({
                 className="field-error"
                 data-testid={`dispute-error-${submitError.kind}`}
               >
-                <strong>
-                  {submitError.kind === 'duplicate'
-                    ? locale === 'vi'
-                      ? 'Báo cáo trùng lặp (409): '
-                      : 'Duplicate report (409): '
-                    : submitError.kind === 'blocked'
+                <IconAlert size={16} />
+                <div>
+                  <strong>
+                    {submitError.kind === 'duplicate'
                       ? locale === 'vi'
-                        ? 'Chưa hỗ trợ gửi: '
-                        : 'Capability unavailable: '
-                      : locale === 'vi'
-                        ? 'Lỗi gửi báo cáo: '
-                        : 'Submission error: '}
-                </strong>
-                {submitError.message}
+                        ? 'Phản hồi trùng lặp (409): '
+                        : 'Duplicate report (409): '
+                      : submitError.kind === 'blocked'
+                        ? locale === 'vi'
+                          ? 'Chưa hỗ trợ gửi: '
+                          : 'Capability unavailable: '
+                        : locale === 'vi'
+                          ? 'Chưa gửi được phản hồi: '
+                          : 'Submission error: '}
+                  </strong>
+                  {submitError.message}
+                </div>
               </div>
             )}
 
-            <div className="row-wrap" style={{ marginTop: '1rem' }}>
-              <div className="stack-sm">
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submitting || isCapabilityBlocked}
-                  aria-describedby={submitMicroId}
-                  data-testid="dispute-submit-button"
-                >
-                  {submitting
-                    ? locale === 'vi'
-                      ? 'Đang gửi...'
-                      : 'Sending...'
-                    : copy.submitBtn}
-                </button>
-                <span id={submitMicroId} className="microtext">
-                  {copy.submitMicro}
-                </span>
-              </div>
+            <div
+              className="row-wrap"
+              style={{
+                justifyContent: 'flex-end',
+                paddingBlockStart: 'var(--space-3)',
+                borderBlockStart: '1px solid var(--border-hairline)',
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => dialogRef.current?.close()}
+                aria-describedby={cancelMicroId}
+                data-testid="dispute-cancel-button"
+              >
+                {copy.cancelBtn}
+              </button>
+              <span id={cancelMicroId} className="sr-only">
+                {locale === 'vi'
+                  ? 'Hủy thao tác phản hồi và quay lại thẻ tiêu chí.'
+                  : 'Cancels this report and returns focus to the criterion card.'}
+              </span>
 
-              <div className="stack-sm">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => dialogRef.current?.close()}
-                  aria-describedby={cancelMicroId}
-                  data-testid="dispute-cancel-button"
-                >
-                  {copy.cancelBtn}
-                </button>
-                <span id={cancelMicroId} className="microtext">
-                  {locale === 'vi'
-                    ? 'Hủy thao tác báo lỗi và quay lại phiếu nhận xét.'
-                    : 'Cancels this report and returns focus to the criterion card.'}
-                </span>
-              </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting || isCapabilityBlocked}
+                aria-describedby={submitMicroId}
+                data-testid="dispute-submit-button"
+              >
+                {submitting
+                  ? locale === 'vi'
+                    ? 'Đang gửi...'
+                    : 'Sending...'
+                  : copy.submitBtn}
+              </button>
+              <span id={submitMicroId} className="sr-only">
+                {copy.submitMicro}
+              </span>
             </div>
           </form>
         )}

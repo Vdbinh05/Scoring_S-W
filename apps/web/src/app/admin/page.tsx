@@ -3,9 +3,20 @@
 import React, { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { useLab } from '@/components/LabProvider';
+import {
+  IconAdmin,
+  IconClock,
+  IconInfo,
+} from '@/components/StudioIcons';
 import { CONSUMED_CONTRACT_META } from '@/contracts/openapi-types.generated';
 import { type AdminAccessProbeResult } from '@/lib/api-client';
 import { SYNTHETIC_FIXTURE_ACCOUNTS } from '@/lib/fixture-engine';
+
+function providerStatusBadgeClass(status: string): string {
+  if (status === 'ready') return 'status-badge status-badge--success';
+  if (status === 'experimental') return 'status-badge status-badge--warning';
+  return 'status-badge status-badge--neutral';
+}
 
 export default function AdminConsolePage() {
   const {
@@ -44,19 +55,33 @@ export default function AdminConsolePage() {
 
   if (sessionLoading) {
     return (
-      <div className="stack-lg" data-testid="admin-probe-loading">
-        <header className="surface-box stack-md">
-          <h1>
-            {locale === 'vi'
-              ? 'Đang xác minh phiên đăng nhập...'
-              : 'Verifying Active Session...'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? 'Hệ thống giữ trạng thái khóa (fail-closed) cho tới khi xác thực xong với máy chủ.'
-              : 'Admin surfaces remain fail-closed while session authentication completes.'}
-          </p>
-        </header>
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-probe-loading"
+      >
+        <section className="sheet-card stack-md" role="status">
+          <div>
+            <span className="status-badge status-badge--info">
+              <IconClock size={14} />
+              <span>
+                {locale === 'vi' ? 'Đang kiểm tra phiên' : 'Verifying session'}
+              </span>
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Đang xác minh phiên làm việc...'
+                : 'Verifying Active Session...'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? 'Bảng quản trị giữ trạng thái khóa an toàn trong khi đối chiếu phiên đăng nhập với máy chủ.'
+                : 'System administration remains safely locked while session authentication completes.'}
+            </p>
+          </div>
+        </section>
       </div>
     );
   }
@@ -64,19 +89,36 @@ export default function AdminConsolePage() {
   // INT-004: Unauthenticated guest sees honest sign-in requirement (never a fabricated HTTP 403 badge)
   if (!session) {
     return (
-      <div className="stack-lg" data-testid="admin-auth-required">
-        <header className="callout-box stack-md" role="status">
-          <h1>
-            {locale === 'vi'
-              ? 'Yêu cầu đăng nhập phiên mời (Chưa xác thực tài khoản)'
-              : 'Sign-In Required (Unauthenticated Session)'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? 'Bạn cần đăng nhập bằng tài khoản được cấp quyền Quản trị để máy chủ kiểm tra phân quyền RBAC thực tế.'
-              : 'Sign in with an authorized account on Overview so the backend can verify RBAC permissions.'}
-          </p>
-          <div className="stack-sm">
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-auth-required"
+      >
+        <section
+          className="sheet-card folio-accent-rule stack-md"
+          role="status"
+        >
+          <div>
+            <span className="status-badge status-badge--info">
+              <IconAdmin size={14} />
+              <span>
+                {locale === 'vi' ? 'Cần đăng nhập' : 'Sign-in required'}
+              </span>
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Đăng nhập để kiểm tra quyền Quản trị'
+                : 'Sign In Required for System Admin'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? 'Vui lòng đăng nhập bằng tài khoản được cấp quyền trên trang Tổng quan để máy chủ xác minh phân quyền thực tế.'
+                : 'Please sign in with an authorized account on Overview so the server can verify administrator permissions.'}
+            </p>
+          </div>
+          <div>
             <Link
               href="/"
               className="btn btn-primary"
@@ -87,13 +129,13 @@ export default function AdminConsolePage() {
                 ? 'Đăng nhập tại Tổng quan'
                 : 'Sign in on Overview'}
             </Link>
-            <span id={`${baseId}-signin-m`} className="microtext">
+            <span id={`${baseId}-signin-m`} className="sr-only">
               {locale === 'vi'
-                ? 'Không bao giờ đoán quyền quản trị từ tiền tố địa chỉ email ở phía trình duyệt.'
-                : 'Admin privileges are never inferred from client-side email prefixes.'}
+                ? 'Quyền quản trị luôn do máy chủ xác thực, không bao giờ suy đoán từ địa chỉ email.'
+                : 'Administrator privileges are verified strictly by the server, never inferred from email prefixes.'}
             </span>
           </div>
-        </header>
+        </section>
       </div>
     );
   }
@@ -105,71 +147,115 @@ export default function AdminConsolePage() {
 
   if (resolvedProbe === 'loading') {
     return (
-      <div className="stack-lg" data-testid="admin-probe-loading">
-        <header className="surface-box stack-md">
-          <h1>
-            {locale === 'vi'
-              ? 'Đang kiểm tra phân quyền Quản trị với máy chủ...'
-              : 'Verifying Admin Authorization with Backend...'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? 'Đang đối chiếu quyền truy cập thực tế qua endpoint quản trị của máy chủ.'
-              : 'Checking server-enforced RBAC authorization.'}
-          </p>
-        </header>
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-probe-loading"
+      >
+        <section className="sheet-card stack-md" role="status">
+          <div>
+            <span className="status-badge status-badge--info">
+              <IconClock size={14} />
+              <span>
+                {locale === 'vi'
+                  ? 'Đang đối chiếu phân quyền'
+                  : 'Checking authorization'}
+              </span>
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Đang xác minh quyền Quản trị với máy chủ...'
+                : 'Verifying Administrator Access...'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? 'Đang kiểm tra phân quyền truy cập trực tiếp từ dịch vụ quản trị.'
+                : 'Checking server-enforced role authorization.'}
+            </p>
+          </div>
+        </section>
       </div>
     );
   }
 
   if (resolvedProbe.status === 'unauthenticated') {
     return (
-      <div className="stack-lg" data-testid="admin-auth-required">
-        <header className="callout-box stack-md" role="alert">
-          <h1>
-            {locale === 'vi'
-              ? 'Phiên đăng nhập đã hết hạn (Mã 401 Unauthenticated)'
-              : 'Session Expired (HTTP 401 Unauthenticated)'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? 'Máy chủ từ chối xác thực phiên hiện tại. Vui lòng đăng nhập lại trên trang Tổng quan.'
-              : 'The server rejected the current session cookie. Please sign in again on Overview.'}
-          </p>
-          <div className="stack-sm">
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-auth-required"
+      >
+        <section
+          className="sheet-card folio-accent-rule stack-md"
+          role="alert"
+        >
+          <div>
+            <span className="status-badge status-badge--warning">
+              {locale === 'vi' ? 'HTTP 401 · Hết hạn phiên' : 'HTTP 401 · Session expired'}
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Phiên đăng nhập đã hết hạn'
+                : 'Session Expired (HTTP 401)'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? 'Phiên làm việc hiện tại không còn hiệu lực trên máy chủ. Bạn hãy đăng nhập lại tại trang Tổng quan.'
+                : 'Your current session cookie is no longer active on the server. Please sign in again on Overview.'}
+            </p>
+          </div>
+          <div>
             <Link
               href="/"
               className="btn btn-primary"
               aria-describedby={`${baseId}-reauth-m`}
+              data-testid="admin-signin-return-overview"
             >
               {locale === 'vi' ? 'Quay về Tổng quan' : 'Return to Overview'}
             </Link>
-            <span id={`${baseId}-reauth-m`} className="microtext">
+            <span id={`${baseId}-reauth-m`} className="sr-only">
               {locale === 'vi'
-                ? 'Chuyển về màn hình đăng nhập phiên mời.'
-                : 'Returns to the invitation sign-in panel.'}
+                ? 'Mở màn hình đăng nhập phiên mời tại Tổng quan.'
+                : 'Returns to the Overview sign-in card.'}
             </span>
           </div>
-        </header>
+        </section>
       </div>
     );
   }
 
   if (resolvedProbe.status === 'forbidden') {
     return (
-      <div className="stack-lg" data-testid="admin-403-forbidden">
-        <header className="callout-box stack-md" role="alert">
-          <h1>
-            {locale === 'vi'
-              ? 'Truy cập bị từ chối: Mã 403 Forbidden (Máy chủ từ chối quyền Quản trị)'
-              : 'Access Denied: HTTP 403 Forbidden (Server Rejected Admin Role)'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? 'Máy chủ xác nhận tài khoản hiện tại không có quyền quản trị phòng luyện (Admin). Giao diện tuyệt đối không suy đoán quyền từ tên email.'
-              : 'The backend confirmed your active session does not hold the Admin role. Client email prefixes never grant admin access.'}
-          </p>
-          <div className="stack-sm">
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-403-forbidden"
+      >
+        <section className="sheet-card stack-md" role="alert">
+          <div>
+            <span className="status-badge status-badge--warning">
+              {locale === 'vi'
+                ? 'HTTP 403 · Tài khoản học viên'
+                : 'HTTP 403 · Learner Account'}
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Trang này chỉ dành cho Quản trị viên hệ thống'
+                : 'Administrator Role Required (HTTP 403)'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? 'Tài khoản hiện tại của bạn thuộc nhóm học viên nên không mở bảng cấu hình kỹ thuật này. Không gian luyện Writing, Speaking và các bản nháp cá nhân của bạn vẫn hoạt động bình thường.'
+                : 'Your signed-in account has learner permissions and does not include access to this operational console. Your Writing, Speaking, and local study drafts remain unaffected.'}
+            </p>
+          </div>
+          <div>
             <Link
               href="/"
               className="btn btn-primary"
@@ -177,35 +263,51 @@ export default function AdminConsolePage() {
               data-testid="admin-403-return-overview"
             >
               {locale === 'vi'
-                ? 'Quay về Tổng quan / Chuyển tài khoản'
-                : 'Return to Overview / Switch Account'}
+                ? 'Quay về Tổng quan học tập'
+                : 'Return to Overview'}
             </Link>
-            <span id={`${baseId}-back-m`} className="microtext">
+            <span id={`${baseId}-back-m`} className="sr-only">
               {locale === 'vi'
-                ? 'Trong môi trường Dev Fixture, bạn có thể chọn tài khoản có vai trò Admin trên trang Tổng quan để kiểm thử.'
-                : 'In Dev Fixture mode, switch to an Admin-role account on Overview to inspect this surface.'}
+                ? 'Quay về trang Tổng quan; trong chế độ Dev Fixture bạn có thể chuyển sang tài khoản Admin để xem trang này.'
+                : 'Returns to Overview; in Dev Fixture mode you can switch to the Admin fixture account to inspect this view.'}
             </span>
           </div>
-        </header>
+        </section>
       </div>
     );
   }
 
   if (resolvedProbe.status === 'unverified_gate') {
     return (
-      <div className="stack-lg" data-testid="admin-role-unverified-gate">
-        <header className="callout-box stack-md" role="status">
-          <h1>
-            {locale === 'vi'
-              ? 'Bảng Quản trị đang khóa an toàn (Capability Disabled / Chưa mở trường Role trong sw-api-v1)'
-              : 'Admin Console Fail-Closed (Backend Capability Gated in sw-api-v1)'}
-          </h1>
-          <p>
-            {locale === 'vi'
-              ? `Máy chủ phản hồi mã '${resolvedProbe.error.code}' (HTTP ${resolvedProbe.error.httpStatus ?? 'N/A'}): route quản trị chưa bật trong v1 và UserSummary của sw-api-v1 không trả về trường role, nên giao diện giữ chế độ khóa an toàn thay vì đoán quyền qua email.`
-              : `Backend returned '${resolvedProbe.error.code}' (HTTP ${resolvedProbe.error.httpStatus ?? 'N/A'}): admin endpoints are gated in v1 and sw-api-v1 UserSummary omits role, so this console remains fail-closed rather than guessing from email prefixes.`}
-          </p>
-          <div className="stack-sm">
+      <div
+        className="stack-lg"
+        style={{ width: '100%', maxWidth: '42rem', minInlineSize: 0 }}
+        data-testid="admin-role-unverified-gate"
+      >
+        <section className="sheet-card stack-md" role="status">
+          <div>
+            <span className="status-badge status-badge--info">
+              <IconInfo size={14} />
+              <span>
+                {locale === 'vi'
+                  ? 'Đang khóa an toàn · sw-api-v1'
+                  : 'Safely Gated · sw-api-v1'}
+              </span>
+            </span>
+          </div>
+          <div className="stack-xs">
+            <h1>
+              {locale === 'vi'
+                ? 'Bảng Quản trị hiện đang tạm khóa trên máy chủ'
+                : 'Admin Console Currently Gated on Backend'}
+            </h1>
+            <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
+              {locale === 'vi'
+                ? `Máy chủ phản hồi mã '${resolvedProbe.error.code}' (HTTP ${resolvedProbe.error.httpStatus ?? 'N/A'}): cổng quản trị chưa mở trong phiên bản sw-api-v1 hiện tại nên giao diện giữ trạng thái khóa an toàn thay vì suy đoán quyền qua email.`
+                : `Backend returned '${resolvedProbe.error.code}' (HTTP ${resolvedProbe.error.httpStatus ?? 'N/A'}): admin endpoints are gated in sw-api-v1, so this surface stays safely closed rather than guessing permissions from email addresses.`}
+            </p>
+          </div>
+          <div>
             <Link
               href="/"
               className="btn btn-primary"
@@ -213,115 +315,198 @@ export default function AdminConsolePage() {
             >
               {locale === 'vi' ? 'Quay về Tổng quan' : 'Return to Overview'}
             </Link>
-            <span id={`${baseId}-gate-m`} className="microtext">
+            <span id={`${baseId}-gate-m`} className="sr-only">
               {locale === 'vi'
-                ? 'Sẵn sàng mở tự động khi hợp đồng API bổ sung trường role hoặc bật route admin.'
-                : 'Unlocks automatically once backend admin capability responds 200 OK.'}
+                ? 'Tự động mở khi endpoint quản trị trên máy chủ trả về 200 OK.'
+                : 'Unlocks automatically once the backend admin endpoint responds 200 OK.'}
             </span>
           </div>
-        </header>
+        </section>
       </div>
     );
   }
 
   return (
-    <div className="stack-lg" data-testid="admin-console-authorized">
-      <header className="stack-sm">
-        <h1>
+    <div
+      className="stack-lg"
+      style={{ width: '100%', maxWidth: '72rem', minInlineSize: 0 }}
+      data-testid="admin-console-authorized"
+    >
+      <header className="stack-xs">
+        <div className="row-between">
+          <h1>
+            {locale === 'vi'
+              ? 'Quản trị hệ thống & Kiểm định hợp đồng API'
+              : 'System Administration & Contract Registry'}
+          </h1>
+          <span className="status-badge status-badge--spruce">
+            <IconAdmin size={14} />
+            <span>
+              {locale === 'vi' ? 'Phiên Quản trị đã xác thực' : 'Verified Admin'}
+            </span>
+          </span>
+        </div>
+        <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
           {locale === 'vi'
-            ? 'Bảng điều hành Quản trị & Kiểm định giao thức (Admin Console)'
-            : 'Admin Console & Protocol Verification Registry'}
-        </h1>
-        <p>
-          {locale === 'vi'
-            ? 'Nguyên tắc trung thực: Tuyệt đối không hiển thị số liệu giả lập về độ chính xác AI, % CPU, biểu đồ người dùng hay hạn mức demo. Mọi bảng bên dưới phản ánh đúng hợp đồng sw-api-v1 và capability thực tế.'
-            : 'Zero-slop integrity rule: No fabricated accuracy percentages, fake CPU gauges, demo user charts, or synthetic quota widgets are rendered here. All panels reflect real sw-api-v1 contract and capability states.'}
+            ? 'Hiển thị trực tiếp danh mục dịch vụ chấm, phân quyền nhóm người dùng kiểm thử và mã băm hợp đồng sw-api-v1 thực tế mà không chèn biểu đồ hay số liệu vận hành giả định.'
+            : 'Displays live sw-api-v1 provider declarations, cohort role scope, and contract checksums without synthetic telemetry gauges.'}
         </p>
       </header>
 
       {/* 1. Provider & Feature Capability Matrix */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-prov-h`}
       >
-        <h2 id={`${baseId}-prov-h`}>
-          {locale === 'vi'
-            ? 'Trạng thái Provider & Hạn mức từ /api/v1/capabilities'
-            : 'Provider & Capability Matrix (/api/v1/capabilities)'}
-        </h2>
+        <div className="stack-xs">
+          <h2 id={`${baseId}-prov-h`}>
+            {locale === 'vi'
+              ? 'Danh mục nhà cung cấp mô hình (/api/v1/capabilities)'
+              : 'Registered Provider Matrix (/api/v1/capabilities)'}
+          </h2>
+          <small>
+            {locale === 'vi'
+              ? 'Phản ánh cấu hình dịch vụ hiện hành từ máy chủ mà không bao giờ tiết lộ khóa bí mật.'
+              : 'Reflects active backend provider declarations with zero secret exposure.'}
+          </small>
+        </div>
 
         <div
           tabIndex={0}
           role="region"
           aria-labelledby={`${baseId}-prov-cap`}
           className="table-wrapper"
+          style={{
+            width: '100%',
+            maxInlineSize: '100%',
+            minInlineSize: 0,
+            overflowX: 'auto',
+          }}
         >
           <table className="data-table" data-testid="admin-providers-table">
             <caption id={`${baseId}-prov-cap`}>
               {locale === 'vi'
-                ? 'Các nhà cung cấp mô hình được khai báo (không bao giờ lộ khóa bí mật)'
-                : 'Registered model providers (sanitized, zero secrets exposed)'}
+                ? 'Trạng thái các dịch vụ mô hình đã đăng ký'
+                : 'Registered model providers and capability flags'}
             </caption>
             <thead>
               <tr>
-                <th scope="col">{locale === 'vi' ? 'Mã Provider' : 'Provider ID'}</th>
-                <th scope="col">{locale === 'vi' ? 'Phương thức' : 'Modality'}</th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Mã Provider' : 'Provider ID'}
+                </th>
+                <th scope="col">
+                  {locale === 'vi' ? 'Phương thức' : 'Modality'}
+                </th>
                 <th scope="col">{locale === 'vi' ? 'Trạng thái' : 'Status'}</th>
                 <th scope="col">
                   {locale === 'vi' ? 'Đồng ý đám mây' : 'Cloud Consent'}
                 </th>
                 <th scope="col">
-                  {locale === 'vi' ? 'Hỗ trợ BYOK' : 'BYOK Support'}
+                  {locale === 'vi' ? 'Khóa cá nhân' : 'BYOK Support'}
                 </th>
-                <th scope="col">{locale === 'vi' ? 'Chi tiết' : 'Reason'}</th>
+                <th scope="col">{locale === 'vi' ? 'Ghi chú' : 'Reason'}</th>
               </tr>
             </thead>
             <tbody>
-              {(capabilities?.providers ?? []).map((p) => (
-                <tr key={p.provider_id}>
-                  <th
-                    scope="row"
-                    data-label={locale === 'vi' ? 'Mã Provider' : 'Provider ID'}
-                  >
-                    {p.provider_id}
-                  </th>
-                  <td data-label={locale === 'vi' ? 'Phương thức' : 'Modality'}>
-                    {p.modality}
-                  </td>
-                  <td data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}>
-                    <strong>{p.status}</strong>
-                  </td>
-                  <td
-                    data-label={
-                      locale === 'vi' ? 'Đồng ý đám mây' : 'Cloud Consent'
-                    }
-                  >
-                    {p.requires_cloud_consent
-                      ? locale === 'vi'
-                        ? 'Bắt buộc'
-                        : 'Required'
-                      : locale === 'vi'
-                        ? 'Không bắt buộc'
-                        : 'Not required'}
-                  </td>
-                  <td
-                    data-label={
-                      locale === 'vi' ? 'Hỗ trợ BYOK' : 'BYOK Support'
-                    }
-                  >
-                    {p.supports_byok
-                      ? locale === 'vi'
-                        ? 'Có hỗ trợ'
-                        : 'Supported'
-                      : locale === 'vi'
-                        ? 'Không'
-                        : 'No'}
-                  </td>
-                  <td data-label={locale === 'vi' ? 'Chi tiết' : 'Reason'}>
-                    {p.reason}
+              {(capabilities?.providers ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    {locale === 'vi'
+                      ? 'Máy chủ hiện chưa khai báo nhà cung cấp nào trong /api/v1/capabilities.'
+                      : 'No providers are currently declared by /api/v1/capabilities.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                (capabilities?.providers ?? []).map((p) => (
+                  <tr key={p.provider_id}>
+                    <th
+                      scope="row"
+                      data-label={
+                        locale === 'vi' ? 'Mã Provider' : 'Provider ID'
+                      }
+                      style={{
+                        whiteSpace: 'nowrap',
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      {p.provider_id}
+                    </th>
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Phương thức' : 'Modality'
+                      }
+                      style={{
+                        whiteSpace: 'nowrap',
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      {p.modality}
+                    </td>
+                    <td
+                      data-label={locale === 'vi' ? 'Trạng thái' : 'Status'}
+                      style={{
+                        whiteSpace: 'nowrap',
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      <span
+                        className={providerStatusBadgeClass(p.status)}
+                        style={{ whiteSpace: 'nowrap' }}
+                      >
+                        {p.status}
+                      </span>
+                    </td>
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Đồng ý đám mây' : 'Cloud Consent'
+                      }
+                      style={{
+                        whiteSpace: 'nowrap',
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      {p.requires_cloud_consent
+                        ? locale === 'vi'
+                          ? 'Bắt buộc'
+                          : 'Required'
+                        : locale === 'vi'
+                          ? 'Không bắt buộc'
+                          : 'Not required'}
+                    </td>
+                    <td
+                      data-label={
+                        locale === 'vi' ? 'Khóa cá nhân' : 'BYOK Support'
+                      }
+                      style={{
+                        whiteSpace: 'nowrap',
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      {p.supports_byok
+                        ? locale === 'vi'
+                          ? 'Có hỗ trợ'
+                          : 'Supported'
+                        : locale === 'vi'
+                          ? 'Không'
+                          : 'No'}
+                    </td>
+                    <td
+                      data-label={locale === 'vi' ? 'Ghi chú' : 'Reason'}
+                      style={{
+                        wordBreak: 'normal',
+                        overflowWrap: 'normal',
+                      }}
+                    >
+                      {p.reason}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -329,19 +514,27 @@ export default function AdminConsolePage() {
 
       {/* 2. Cohort User & Role Scope */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-role-h`}
       >
-        <h2 id={`${baseId}-role-h`}>
-          {locale === 'vi'
-            ? 'Phân quyền thành viên phòng luyện (User & Role Scope)'
-            : 'Invitation Cohort User & Role Scope'}
-        </h2>
-        {adapterMode === 'live' ? (
-          <div className="callout-box">
+        <div className="stack-xs">
+          <h2 id={`${baseId}-role-h`}>
             {locale === 'vi'
-              ? 'Trạng thái trung thực: Route liệt kê danh sách người dùng phía máy chủ (/api/v1/admin/users) chưa nằm trong giao kèo tối thiểu sw-api-v1. Đang xác thực phiên quản trị: '
-              : 'Honest capability status: Backend user listing (/api/v1/admin/users) is outside the minimal sw-api-v1 contract. Active admin session: '}
+              ? 'Phạm vi tài khoản & Vai trò phòng luyện'
+              : 'Cohort Accounts & Role Scope'}
+          </h2>
+          <small>
+            {locale === 'vi'
+              ? 'Kiểm tra tách biệt quyền sở hữu dữ liệu giữa học viên và quản trị viên.'
+              : 'Verifies role boundaries and per-account resource isolation.'}
+          </small>
+        </div>
+
+        {adapterMode === 'live' ? (
+          <div className="callout-banner callout-banner--info">
+            {locale === 'vi'
+              ? 'Cổng liệt kê danh sách thành viên (/api/v1/admin/users) nằm ngoài phạm vi tối thiểu của hợp đồng sw-api-v1. Đang xác thực phiên quản trị: '
+              : 'User directory listing (/api/v1/admin/users) is outside the minimal sw-api-v1 contract. Active verified admin session: '}
             <strong>{session.user.email}</strong>
           </div>
         ) : (
@@ -354,8 +547,8 @@ export default function AdminConsolePage() {
             <table className="data-table">
               <caption id={`${baseId}-role-cap`}>
                 {locale === 'vi'
-                  ? 'Các tài khoản Synthetic cấu hình sẵn trong môi trường kiểm thử'
-                  : 'Configured synthetic fixture accounts for RBAC and BOLA verification'}
+                  ? 'Tài khoản cấu hình sẵn trong môi trường Dev Fixture'
+                  : 'Preconfigured Dev Fixture accounts for RBAC and BOLA checks'}
               </caption>
               <thead>
                 <tr>
@@ -365,7 +558,7 @@ export default function AdminConsolePage() {
                   <th scope="col">Email</th>
                   <th scope="col">{locale === 'vi' ? 'Vai trò' : 'Role'}</th>
                   <th scope="col">
-                    {locale === 'vi' ? 'Ngôn ngữ mặc định' : 'Default Locale'}
+                    {locale === 'vi' ? 'Ngôn ngữ' : 'Default Locale'}
                   </th>
                 </tr>
               </thead>
@@ -377,19 +570,37 @@ export default function AdminConsolePage() {
                       data-label={
                         locale === 'vi' ? 'Tên hiển thị' : 'Display Name'
                       }
+                      style={{ whiteSpace: 'nowrap' }}
                     >
                       {u.display_name}
                     </th>
-                    <td data-label="Email">{u.email}</td>
-                    <td data-label={locale === 'vi' ? 'Vai trò' : 'Role'}>
-                      <strong>{u.role}</strong>
+                    <td
+                      data-label="Email"
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      {u.email}
+                    </td>
+                    <td
+                      data-label={locale === 'vi' ? 'Vai trò' : 'Role'}
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      <span
+                        className={
+                          u.role === 'admin'
+                            ? 'status-badge status-badge--spruce'
+                            : 'status-badge status-badge--neutral'
+                        }
+                      >
+                        {u.role}
+                      </span>
                     </td>
                     <td
                       data-label={
-                        locale === 'vi' ? 'Ngôn ngữ mặc định' : 'Default Locale'
+                        locale === 'vi' ? 'Ngôn ngữ' : 'Default Locale'
                       }
+                      style={{ whiteSpace: 'nowrap' }}
                     >
-                      {u.locale}
+                      {u.locale.toUpperCase()}
                     </td>
                   </tr>
                 ))}
@@ -401,66 +612,89 @@ export default function AdminConsolePage() {
 
       {/* 3. Protocol, Queue & Consumed OpenAPI Pin */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-proto-h`}
       >
-        <h2 id={`${baseId}-proto-h`}>
-          {locale === 'vi'
-            ? 'Sổ đăng ký Giao thức, Hàng đợi & Mã băm Hợp đồng (Protocol & Queue)'
-            : 'Protocol Pin, Queue Semantics & Consumed Contract Checksum'}
-        </h2>
-        <div className="callout-box stack-sm" data-testid="admin-contract-pin">
+        <div className="stack-xs">
+          <h2 id={`${baseId}-proto-h`}>
+            {locale === 'vi'
+              ? 'Định danh Hợp đồng API & Cơ chế Hàng đợi'
+              : 'Contract Checksum & Queue Semantics'}
+          </h2>
+          <small>
+            {locale === 'vi'
+              ? 'Đối chiếu mã khóa hợp đồng OpenAPI 3.1.0 đang gắn kết với giao diện web.'
+              : 'Verifies the locked OpenAPI 3.1.0 contract checksum consumed by this frontend.'}
+          </small>
+        </div>
+
+        <div
+          className="parchment-card folio-accent-rule stack-sm"
+          style={{ padding: 'var(--space-4)' }}
+          data-testid="admin-contract-pin"
+        >
           <p>
-            Contract ID: <strong>{CONSUMED_CONTRACT_META.contract_id}</strong> (OpenAPI{' '}
-            {CONSUMED_CONTRACT_META.openapi_version})
+            Contract ID: <strong>{CONSUMED_CONTRACT_META.contract_id}</strong>{' '}
+            (OpenAPI {CONSUMED_CONTRACT_META.openapi_version})
           </p>
           <p>
-            Consumed BE SHA: <code>{CONSUMED_CONTRACT_META.consumed_be_sha}</code>
+            Consumed BE SHA:{' '}
+            <code>{CONSUMED_CONTRACT_META.consumed_be_sha}</code>
           </p>
           <p>
-            OpenAPI SHA-256: <code>{CONSUMED_CONTRACT_META.openapi_sha256}</code>
+            OpenAPI SHA-256:{' '}
+            <code>{CONSUMED_CONTRACT_META.openapi_sha256}</code>
           </p>
           <p>
-            Queue Telemetry:{' '}
-            <strong>
+            {locale === 'vi' ? 'Cơ chế hàng đợi:' : 'Queue inspection:'}{' '}
+            <span>
               {locale === 'vi'
-                ? 'Không hiển thị số đếm giả; từng job được tra cứu trực tiếp qua GET /api/v1/jobs/{job_id} theo quyền sở hữu.'
-                : 'No synthetic queue depth metrics; individual jobs are queried via owner-scoped GET /api/v1/jobs/{job_id}.'}
-            </strong>
+                ? 'Không hiển thị bộ đếm hàng đợi tổng hợp; từng tiến trình chấm được truy vấn theo đúng quyền sở hữu qua GET /api/v1/jobs/{job_id}.'
+                : 'Global queue depth counters are omitted; individual jobs are queried strictly per owner via GET /api/v1/jobs/{job_id}.'}
+            </span>
           </p>
         </div>
       </section>
 
-      {/* 4. Benchmark Lab Gate */}
+      {/* 4. Honest Capability-Gated Benchmark Lab */}
       <section
-        className="surface-box stack-md"
+        className="sheet-card stack-md"
         aria-labelledby={`${baseId}-bench-h`}
         data-testid="admin-benchmark-lab"
       >
-        <h2 id={`${baseId}-bench-h`}>
+        <div className="row-between">
+          <h2 id={`${baseId}-bench-h`}>
+            {locale === 'vi'
+              ? 'Phòng kiểm chuẩn mô hình (Benchmark Lab)'
+              : 'Model Calibration & Benchmark Lab'}
+          </h2>
+          <span className="status-badge status-badge--warning">
+            {locale === 'vi'
+              ? 'Chưa mở · Capability Gated'
+              : 'Capability Gated'}
+          </span>
+        </div>
+
+        <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
           {locale === 'vi'
-            ? 'Phòng kiểm chuẩn mô hình (Benchmark Lab - Capability Blocked)'
-            : 'Benchmark Lab (Capability-Gated Calibration Surface)'}
-        </h2>
-        <p>
-          {locale === 'vi'
-            ? 'Trạng thái hiện tại: Chưa kích hoạt chạy đo độ chính xác (capability_blocked). Theo quy tắc học thuật của dự án, bài nộp synthetic và người học giả lập chỉ dùng để kiểm thử phần mềm và tuyệt đối không được dùng để công bố độ chính xác (accuracy / QWK / MAE) của mô hình chấm IELTS.'
-            : 'Current status: Calibration run is capability-blocked until a licensed, human-scored benchmark cohort is mounted on the backend. Per project policy, synthetic learner submissions test software behavior only and never measure scoring accuracy.'}
+            ? 'Chức năng chạy kiểm chuẩn độ chính xác hiện đang đóng cho tới khi máy chủ gắn bộ dữ liệu chấm mẫu có bản quyền của hội đồng giám khảo. Các bài nộp mẫu trong môi trường phát triển chỉ dùng để kiểm chứng luồng phần mềm, không dùng để đo độ chính xác chấm thi IELTS.'
+            : 'Calibration runs remain gated until a licensed, human-scored benchmark dataset is mounted on the backend. Synthetic development fixtures verify software behavior only and never measure scoring accuracy.'}
         </p>
-        <div className="stack-sm">
+
+        <div>
           <Link
             href="/writing/task2"
-            className="btn"
+            className="btn btn-secondary"
             aria-describedby={`${baseId}-bench-m`}
           >
             {locale === 'vi'
-              ? 'Mở bàn viết để kiểm tra luồng hợp đồng'
-              : 'Open Writing Desk for contract verification'}
+              ? 'Mở bàn viết Task 2 để kiểm tra luồng chấm'
+              : 'Open Writing Task 2 Desk'}
           </Link>
-          <span id={`${baseId}-bench-m`} className="microtext">
+          <span id={`${baseId}-bench-m`} className="sr-only">
             {locale === 'vi'
-              ? 'Không có nút chạy benchmark giả trên dữ liệu mẫu.'
-              : 'Zero fake benchmark run buttons or fabricated QWK charts.'}
+              ? 'Chuyển sang bàn viết để kiểm tra luồng gửi bài theo hợp đồng sw-api-v1.'
+              : 'Opens the Writing workspace to verify end-to-end contract submission flow.'}
           </span>
         </div>
       </section>

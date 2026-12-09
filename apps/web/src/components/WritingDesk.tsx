@@ -13,6 +13,15 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AssessmentCritiqueSheet } from '@/components/AssessmentCritiqueSheet';
 import { useLab } from '@/components/LabProvider';
 import {
+  IconAlert,
+  IconCheck,
+  IconClock,
+  IconFileText,
+  IconInfo,
+  IconRefresh,
+  IconUpload,
+} from '@/components/StudioIcons';
+import {
   AssessmentPollController,
   type BoundAssessmentContext,
 } from '@/lib/assessment-poll-controller';
@@ -438,6 +447,8 @@ export function WritingDesk({
   const lastProcessedUrlKeyRef = useRef<string | null>(null);
   const pendingRawFileLoadRef = useRef<PendingRawFileLoadEntry | null>(null);
   const rawTxtInputRef = useRef<HTMLInputElement | null>(null);
+  const [isRawFileInputFocused, setIsRawFileInputFocused] =
+    useState<boolean>(false);
   const [isRawFileReading, setIsRawFileReading] = useState<boolean>(false);
   const [rawFileError, setRawFileError] = useState<string | null>(null);
   const [submittedAnswerSnapshot, setSubmittedAnswerSnapshot] =
@@ -1664,54 +1675,674 @@ export function WritingDesk({
     moduleKind === 'academic' &&
     (!chartInfo || !chartInfo.readable);
 
+  const wordTarget = taskKind === 'task1' ? 150 : 250;
+  const targetMinutes = taskKind === 'task1' ? 20 : 40;
+  const wordProgressRatio = Math.min(1, wordCount / wordTarget);
+  const isWordTargetReached = wordCount >= wordTarget;
+
+  const effectiveModule: WritingModuleKind =
+    activeBankItem?.module === 'general' || activeBankItem?.module === 'academic'
+      ? activeBankItem.module
+      : moduleKind;
+
+  const taskMetadataChipText =
+    taskKind === 'task2'
+      ? locale === 'vi'
+        ? 'Task 2 · x2 trọng số · 250+ từ · ~40p'
+        : 'Task 2 · 2x weight · 250+ words · ~40m'
+      : effectiveModule === 'academic'
+        ? locale === 'vi'
+          ? 'Academic Task 1 · Biểu đồ · 150+ từ · ~20p'
+          : 'Academic Task 1 · Chart · 150+ words · ~20m'
+        : locale === 'vi'
+          ? 'General Task 1 · Thư · 150+ từ · ~20p'
+          : 'General Task 1 · Letter · 150+ words · ~20m';
+
+  const modePillLabels =
+    locale === 'vi'
+      ? {
+          daily: 'Luyện hằng ngày',
+          advanced: 'Phân tích sâu',
+          mock: 'Thi thử',
+        }
+      : {
+          daily: 'Daily',
+          advanced: 'Advanced',
+          mock: 'Mock',
+        };
+
+  const promptRows = Math.max(
+    9,
+    Math.min(
+      15,
+      promptText
+        .split(/\r?\n/)
+        .reduce(
+          (sum, line) => sum + Math.max(1, Math.ceil(line.length / 31)),
+          0,
+        ) + 1,
+    ),
+  );
+
+  const conciseGuidanceText = activeBankItem
+    ? locale === 'vi'
+      ? activeBankItem.guidanceVi.replace(
+          /^Gợi ý cấu trúc\s*\([^)]*\):\s*/i,
+          '',
+        )
+      : activeBankItem.guidanceEn.replace(/^Practice tip\s*\([^)]*\):\s*/i, '')
+    : '';
+
+  const draftDotColor =
+    draftStatus === 'saved_local' || draftStatus === 'submitted'
+      ? 'var(--accent-primary)'
+      : draftStatus === 'unsynced'
+        ? 'var(--status-warning-border)'
+        : 'var(--border-control)';
+
+  const jobBannerClassName =
+    boundAttempt?.job?.state === 'deferred'
+      ? 'callout-banner callout-banner--warning stack-md'
+      : boundAttempt?.job?.state === 'failed' ||
+          boundAttempt?.job?.state === 'cancelled'
+        ? 'callout-banner callout-banner--danger stack-md'
+        : boundAttempt?.job?.state === 'succeeded'
+          ? 'callout-banner callout-banner--success stack-md'
+          : 'callout-banner callout-banner--info stack-md';
+
+  const activeJobStep =
+    boundAttempt?.job?.state === 'succeeded'
+      ? 3
+      : boundAttempt?.job?.state === 'queued'
+        ? 1
+        : 2;
+
   return (
-    <div className="stack-lg">
+    <div className="stack-sm" style={{ minInlineSize: 0 }}>
       <Suspense fallback={null}>
         <WritingDestinationSearchObserver onUrlChange={handleObservedUrlChange} />
       </Suspense>
-      <header className="stack-sm">
-        <h1>{fixedTask ? wCopy.pageTitleTask2 : wCopy.pageTitleFull}</h1>
-        <p data-testid="single-task-scope-banner">{wCopy.singleTaskScopeNotice}</p>
+
+      {/* Operate-Mode Studio Header */}
+      <header className="stack-xs" style={{ minInlineSize: 0 }}>
+        <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+          <h1>{fixedTask ? wCopy.pageTitleTask2 : wCopy.pageTitleFull}</h1>
+          {fixedTask === 'task2' && !isInvalidDestination && (
+            <span className="status-badge status-badge--spruce">
+              {effectiveModule === 'general' ? 'General Training' : 'Academic'}
+            </span>
+          )}
+        </div>
+        <p
+          className="field-hint"
+          style={{ fontSize: 'var(--text-micro)', lineHeight: 1.4 }}
+          data-testid="single-task-scope-banner"
+        >
+          {wCopy.singleTaskScopeNotice}
+        </p>
       </header>
 
-      <form onSubmit={(e) => void handleSubmitEssay(e)} noValidate className="stack-md">
+      <form
+        onSubmit={(e) => void handleSubmitEssay(e)}
+        noValidate
+        className="stack-sm"
+        style={{ minInlineSize: 0 }}
+      >
+        {/* Segmented Configuration Bar & Single Deduplicated Live Metrics Strip */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) min(var(--space-3), 3vw)',
+            backgroundColor: 'var(--bg-rail)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-card)',
+            minInlineSize: 0,
+            maxInlineSize: '100%',
+          }}
+        >
+          <div
+            className="row-wrap"
+            style={{
+              gap: 'var(--space-2)',
+              minInlineSize: 0,
+              maxInlineSize: '100%',
+            }}
+          >
+            {!fixedTask && (
+              <>
+                <fieldset
+                  aria-describedby={`${baseId}-module-micro`}
+                  style={{ minInlineSize: 0, maxInlineSize: '100%' }}
+                >
+                  <legend className="sr-only">
+                    {locale === 'vi' ? 'Hình thức thi (Module)' : 'IELTS Module'}
+                  </legend>
+                  <div className="segmented-control">
+                    <label
+                      className="segmented-pill segmented-choice"
+                      style={{
+                        padding: '0.25rem 0.5625rem',
+                        gap: '0.375rem',
+                        minHeight: '2.125rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="writing_module"
+                        value="academic"
+                        disabled={isSessionHydrating}
+                        checked={!isInvalidDestination && moduleKind === 'academic'}
+                        onChange={() => {
+                          if (isSessionHydratingRef.current) return;
+                          const wasInvalid = destinationState.status === 'invalid';
+                          const nextPrompt = pickDefaultWritingPrompt(
+                            taskKind,
+                            'academic',
+                          );
+                          pendingUrlModeOverrideRef.current = {
+                            hasOverride: false,
+                            mode: null,
+                          };
+                          draftRevisionRef.current += 1;
+                          chartInspectGenRef.current += 1;
+                          invalidatePendingFileRead();
+                          setRawFileError(null);
+                          setAnswerError(null);
+                          setChartInfo(null);
+                          if (wasInvalid) {
+                            lastHydratedScopeKeyRef.current = '';
+                            replaceInvalidUrlWithValidDestination(
+                              `?task=${taskKind}&module=academic&prompt=${encodeURIComponent(nextPrompt.id)}`,
+                            );
+                            setDestinationState((prev) => ({
+                              status: 'valid',
+                              error: null,
+                              navSeq: prev.navSeq + 1,
+                            }));
+                          }
+                          setModuleKind('academic');
+                          setSelectedPromptId(nextPrompt.id);
+                        }}
+                        aria-describedby={`${baseId}-module-micro`}
+                      />
+                      <span>Academic</span>
+                    </label>
+                    <label
+                      className="segmented-pill segmented-choice"
+                      style={{
+                        padding: '0.25rem 0.5625rem',
+                        gap: '0.375rem',
+                        minHeight: '2.125rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="writing_module"
+                        value="general"
+                        disabled={isSessionHydrating}
+                        checked={!isInvalidDestination && moduleKind === 'general'}
+                        onChange={() => {
+                          if (isSessionHydratingRef.current) return;
+                          const wasInvalid = destinationState.status === 'invalid';
+                          const nextPrompt = pickDefaultWritingPrompt(
+                            taskKind,
+                            'general',
+                          );
+                          pendingUrlModeOverrideRef.current = {
+                            hasOverride: false,
+                            mode: null,
+                          };
+                          draftRevisionRef.current += 1;
+                          chartInspectGenRef.current += 1;
+                          invalidatePendingFileRead();
+                          setRawFileError(null);
+                          setAnswerError(null);
+                          setChartInfo(null);
+                          if (wasInvalid) {
+                            lastHydratedScopeKeyRef.current = '';
+                            replaceInvalidUrlWithValidDestination(
+                              `?task=${taskKind}&module=general&prompt=${encodeURIComponent(nextPrompt.id)}`,
+                            );
+                            setDestinationState((prev) => ({
+                              status: 'valid',
+                              error: null,
+                              navSeq: prev.navSeq + 1,
+                            }));
+                          }
+                          setModuleKind('general');
+                          setSelectedPromptId(nextPrompt.id);
+                        }}
+                        aria-describedby={`${baseId}-module-micro`}
+                      />
+                      <span>General Training</span>
+                    </label>
+                  </div>
+                  <span id={`${baseId}-module-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Academic Task 1 yêu cầu mô tả biểu đồ/quy trình; General Task 1 viết thư tình huống.'
+                      : 'Academic Task 1 summarizes visual data; General Training Task 1 writes a situational letter.'}
+                  </span>
+                </fieldset>
+
+                <fieldset
+                  aria-describedby={`${baseId}-task-micro`}
+                  style={{ minInlineSize: 0, maxInlineSize: '100%' }}
+                >
+                  <legend className="sr-only">
+                    {locale === 'vi'
+                      ? 'Chọn phần bài viết (Task)'
+                      : 'Select Task'}
+                  </legend>
+                  <div className="segmented-control">
+                    <label
+                      className="segmented-pill segmented-choice"
+                      style={{
+                        padding: '0.25rem 0.5625rem',
+                        gap: '0.375rem',
+                        minHeight: '2.125rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="writing_task"
+                        value="task1"
+                        disabled={isSessionHydrating}
+                        checked={!isInvalidDestination && taskKind === 'task1'}
+                        onChange={() => {
+                          if (isSessionHydratingRef.current) return;
+                          const wasInvalid = destinationState.status === 'invalid';
+                          const nextPrompt = pickDefaultWritingPrompt(
+                            'task1',
+                            moduleKind,
+                          );
+                          pendingUrlModeOverrideRef.current = {
+                            hasOverride: false,
+                            mode: null,
+                          };
+                          draftRevisionRef.current += 1;
+                          chartInspectGenRef.current += 1;
+                          invalidatePendingFileRead();
+                          setRawFileError(null);
+                          setAnswerError(null);
+                          setChartInfo(null);
+                          if (wasInvalid) {
+                            lastHydratedScopeKeyRef.current = '';
+                            replaceInvalidUrlWithValidDestination(
+                              `?task=task1&module=${moduleKind}&prompt=${encodeURIComponent(nextPrompt.id)}`,
+                            );
+                            setDestinationState((prev) => ({
+                              status: 'valid',
+                              error: null,
+                              navSeq: prev.navSeq + 1,
+                            }));
+                          }
+                          setTaskKind('task1');
+                          setSelectedPromptId(nextPrompt.id);
+                        }}
+                        aria-describedby={`${baseId}-task-micro`}
+                        data-testid="radio-task1"
+                      />
+                      <span>Task 1</span>
+                    </label>
+                    <label
+                      className="segmented-pill segmented-choice"
+                      style={{
+                        padding: '0.25rem 0.5625rem',
+                        gap: '0.375rem',
+                        minHeight: '2.125rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="writing_task"
+                        value="task2"
+                        disabled={isSessionHydrating}
+                        checked={!isInvalidDestination && taskKind === 'task2'}
+                        onChange={() => {
+                          if (isSessionHydratingRef.current) return;
+                          const wasInvalid = destinationState.status === 'invalid';
+                          const nextPrompt = pickDefaultWritingPrompt(
+                            'task2',
+                            moduleKind,
+                          );
+                          pendingUrlModeOverrideRef.current = {
+                            hasOverride: false,
+                            mode: null,
+                          };
+                          draftRevisionRef.current += 1;
+                          chartInspectGenRef.current += 1;
+                          invalidatePendingFileRead();
+                          setRawFileError(null);
+                          setAnswerError(null);
+                          setChartInfo(null);
+                          if (wasInvalid) {
+                            lastHydratedScopeKeyRef.current = '';
+                            replaceInvalidUrlWithValidDestination(
+                              `?task=task2&module=${moduleKind}&prompt=${encodeURIComponent(nextPrompt.id)}`,
+                            );
+                            setDestinationState((prev) => ({
+                              status: 'valid',
+                              error: null,
+                              navSeq: prev.navSeq + 1,
+                            }));
+                          }
+                          setTaskKind('task2');
+                          setSelectedPromptId(nextPrompt.id);
+                        }}
+                        aria-describedby={`${baseId}-task-micro`}
+                        data-testid="radio-task2"
+                      />
+                      <span>Task 2</span>
+                    </label>
+                  </div>
+                  <span id={`${baseId}-task-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Task 1 chấm Task Achievement (TA, tối thiểu 150 từ); Task 2 chấm Task Response (TR, tối thiểu 250 từ).'
+                      : 'Task 1 evaluates Task Achievement (150+ words); Task 2 evaluates Task Response (250+ words).'}
+                  </span>
+                </fieldset>
+              </>
+            )}
+
+            <fieldset
+              aria-describedby={`${baseId}-mode-micro`}
+              style={{ minInlineSize: 0, maxInlineSize: '100%' }}
+            >
+              <legend className="sr-only">{wCopy.modeLegend}</legend>
+              <div className="segmented-control">
+                <label
+                  className="segmented-pill segmented-choice"
+                  style={{
+                    padding: '0.25rem 0.5rem',
+                    gap: '0.375rem',
+                    minHeight: '2.125rem',
+                    fontSize: 'var(--text-micro)',
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="practice_mode"
+                    value="daily"
+                    disabled={isDeskEditingLocked}
+                    checked={mode === 'daily'}
+                    onChange={() => {
+                      if (
+                        isSessionHydratingRef.current ||
+                        !isDestinationValidRef.current
+                      ) {
+                        return;
+                      }
+                      draftRevisionRef.current += 1;
+                      invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setMode('daily');
+                      persistLocalEdit(promptText, answerText, 'daily');
+                    }}
+                    aria-describedby={`${baseId}-mode-micro`}
+                    data-testid="mode-radio-daily"
+                  />
+                  <span>{modePillLabels.daily}</span>
+                </label>
+                <label
+                  className="segmented-pill segmented-choice"
+                  style={{
+                    padding: '0.25rem 0.5rem',
+                    gap: '0.375rem',
+                    minHeight: '2.125rem',
+                    fontSize: 'var(--text-micro)',
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="practice_mode"
+                    value="advanced"
+                    disabled={isDeskEditingLocked}
+                    checked={mode === 'advanced'}
+                    onChange={() => {
+                      if (
+                        isSessionHydratingRef.current ||
+                        !isDestinationValidRef.current
+                      ) {
+                        return;
+                      }
+                      draftRevisionRef.current += 1;
+                      invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setMode('advanced');
+                      persistLocalEdit(promptText, answerText, 'advanced');
+                    }}
+                    aria-describedby={`${baseId}-mode-micro`}
+                    data-testid="mode-radio-advanced"
+                  />
+                  <span>{modePillLabels.advanced}</span>
+                </label>
+                <label
+                  className="segmented-pill segmented-choice"
+                  style={{
+                    padding: '0.25rem 0.5rem',
+                    gap: '0.375rem',
+                    minHeight: '2.125rem',
+                    fontSize: 'var(--text-micro)',
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="practice_mode"
+                    value="mock"
+                    checked={mode === 'mock'}
+                    disabled={isDeskEditingLocked || isMockBlockedByCapability}
+                    onChange={() => {
+                      if (
+                        isSessionHydratingRef.current ||
+                        !isDestinationValidRef.current ||
+                        isMockBlockedByCapability
+                      ) {
+                        return;
+                      }
+                      draftRevisionRef.current += 1;
+                      invalidatePendingFileRead();
+                      setRawFileError(null);
+                      setMode('mock');
+                      persistLocalEdit(promptText, answerText, 'mock');
+                    }}
+                    aria-describedby={`${baseId}-mode-micro`}
+                    data-testid="mode-radio-mock"
+                  />
+                  <span>{modePillLabels.mock}</span>
+                </label>
+              </div>
+              <span id={`${baseId}-mode-micro`} className="sr-only">
+                {wCopy.modeMicrotext}
+              </span>
+            </fieldset>
+          </div>
+
+          {/* Right Live Metrics Strip (single deduplicated word counter + timer + autosave badge) */}
+          <div
+            className="row-wrap"
+            style={{
+              gap: 'var(--space-2)',
+              minInlineSize: 0,
+              maxInlineSize: '100%',
+            }}
+          >
+            <div
+              role="status"
+              data-testid="draft-save-status"
+              style={{
+                display: 'inline-flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.375rem',
+                fontSize: 'var(--text-micro)',
+                color: 'var(--fg-secondary)',
+                minInlineSize: 0,
+                maxInlineSize: '100%',
+              }}
+            >
+              <span
+                className="status-dot-saved"
+                aria-hidden="true"
+                style={{ backgroundColor: draftDotColor, flexShrink: 0 }}
+              />
+              <span>{copy.draftStatus[draftStatus]}</span>
+            </div>
+
+            <div
+              style={{
+                display: 'inline-flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '0.375rem',
+                padding: '0.125rem var(--space-2)',
+                borderRadius: 'var(--radius-control)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                fontSize: 'var(--text-caption)',
+                minInlineSize: 0,
+                maxInlineSize: '100%',
+              }}
+            >
+              <IconClock size={14} />
+              <strong
+                className="tabular-readout"
+                data-testid="essay-timer-readout"
+              >
+                {formatMinutesSeconds(elapsedSeconds)}
+              </strong>
+              <span className="sr-only">
+                ~{targetMinutes} {locale === 'vi' ? 'phút' : 'min'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '0.125rem var(--space-2)', minHeight: '1.875rem' }}
+                disabled={isDeskEditingLocked}
+                onClick={handlePauseResumeTimer}
+                aria-describedby={`${baseId}-timer-micro`}
+                data-testid="timer-toggle-button"
+              >
+                {timerRunning ? wCopy.pauseTimerBtn : wCopy.resumeTimerBtn}
+              </button>
+              <span id={`${baseId}-timer-micro`} className="sr-only">
+                {wCopy.timerMicro}
+              </span>
+            </div>
+
+            <div
+              className={
+                isWordTargetReached
+                  ? 'status-badge status-badge--spruce tabular-nums'
+                  : 'status-badge status-badge--neutral tabular-nums'
+              }
+              style={{
+                flexWrap: 'wrap',
+                minHeight: '2.125rem',
+                padding: '0.1875rem var(--space-2)',
+                gap: '0.375rem',
+                fontSize: 'var(--text-caption)',
+                minInlineSize: 0,
+                maxInlineSize: '100%',
+              }}
+            >
+              <span>
+                <strong
+                  className="tabular-readout"
+                  data-testid="essay-word-count"
+                >
+                  {wordCount}
+                </strong>{' '}
+                <span data-testid="essay-word-target">
+                  / {wordTarget}+ {locale === 'vi' ? 'từ' : 'words'}
+                </span>
+              </span>
+              <span
+                className="word-progress-track"
+                aria-hidden="true"
+                style={{ width: 'min(3rem, 20vw)', flexShrink: 1 }}
+              >
+                <span
+                  className="word-progress-fill"
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    transformOrigin: 'left center',
+                    transform: `scaleX(${wordProgressRatio})`,
+                  }}
+                />
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Desk-Wide Hydration, Destination & Capability Status Alerts */}
         {isSessionHydrating && (
           <div
             id={`${baseId}-hydration-notice`}
-            className="callout-box"
+            className="callout-banner callout-banner--info"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-3) var(--space-4)',
+            }}
             role="status"
             data-testid="session-hydration-notice"
           >
-            <strong>
+            <IconInfo
+              size={18}
+              style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+            />
+            <div>
+              <strong>
+                {locale === 'vi'
+                  ? 'Đang khôi phục phiên làm việc... '
+                  : 'Restoring session... '}
+              </strong>
               {locale === 'vi'
-                ? 'Đang khôi phục phiên làm việc… '
-                : 'Restoring session… '}
-            </strong>
-            {locale === 'vi'
-              ? 'Tính năng nhập bài và nạp tệp .txt sẽ mở ngay khi xác định xong tài khoản.'
-              : 'Editor and .txt file import will unlock as soon as account scope is confirmed.'}
+                ? 'Khung soạn thảo và nhập tệp .txt sẽ mở ngay khi xác nhận xong phạm vi tài khoản.'
+                : 'The essay sheet and .txt import will unlock as soon as account scope is confirmed.'}
+            </div>
           </div>
         )}
 
         {showInvalidDestinationAlert && destinationState.error && (
           <div
             id={`${baseId}-invalid-dest-alert`}
-            className="callout-box stack-sm"
+            className="callout-banner callout-banner--danger stack-sm"
             style={{ overflowWrap: 'anywhere' }}
             role="alert"
             data-testid="invalid-destination-alert"
           >
-            <strong>
-              {locale === 'vi'
-                ? 'Liên kết đề bài hoặc tham số bàn viết không hợp lệ:'
-                : 'Invalid writing destination or prompt link:'}
-            </strong>
-            <p>
-              {locale === 'vi'
-                ? destinationState.error.messageVi
-                : destinationState.error.messageEn}
-            </p>
-            <div className="stack-sm">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 'var(--space-2)',
+              }}
+            >
+              <IconAlert
+                size={18}
+                style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+              />
+              <div className="stack-xs">
+                <strong>
+                  {locale === 'vi'
+                    ? 'Liên kết đề bài hoặc tham số bàn viết không hợp lệ:'
+                    : 'Invalid writing destination or prompt link:'}
+                </strong>
+                <p>
+                  {locale === 'vi'
+                    ? destinationState.error.messageVi
+                    : destinationState.error.messageEn}
+                </p>
+              </div>
+            </div>
+            <div>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -1724,7 +2355,7 @@ export function WritingDesk({
                   ? 'Khôi phục bàn viết mặc định hợp lệ'
                   : 'Reset to valid default writing prompt'}
               </button>
-              <span id={`${baseId}-reset-dest-micro`} className="microtext">
+              <span id={`${baseId}-reset-dest-micro`} className="sr-only">
                 {locale === 'vi'
                   ? 'Đặt lại tham số URL về đề mặc định hợp lệ của trang này mà không ghi đè bản nháp đã lưu.'
                   : 'Resets URL parameters to this route default prompt while keeping any saved local draft intact.'}
@@ -1733,985 +2364,1082 @@ export function WritingDesk({
           </div>
         )}
 
-        {!fixedTask && (
-          <div className="row-wrap">
-            <fieldset
-              className="control-fieldset"
-              aria-describedby={`${baseId}-module-micro`}
-            >
-              <legend>
-                {locale === 'vi' ? 'Hình thức thi (Module)' : 'IELTS Module'}
-              </legend>
-              <div className="choice-row">
-                <label className="choice-item">
-                  <input
-                    type="radio"
-                    name="writing_module"
-                    value="academic"
-                    disabled={isSessionHydrating}
-                    checked={!isInvalidDestination && moduleKind === 'academic'}
-                    onChange={() => {
-                      if (isSessionHydratingRef.current) return;
-                      const wasInvalid = destinationState.status === 'invalid';
-                      const nextPrompt = pickDefaultWritingPrompt(
-                        taskKind,
-                        'academic',
-                      );
-                      pendingUrlModeOverrideRef.current = {
-                        hasOverride: false,
-                        mode: null,
-                      };
-                      draftRevisionRef.current += 1;
-                      chartInspectGenRef.current += 1;
-                      invalidatePendingFileRead();
-                      setRawFileError(null);
-                      setAnswerError(null);
-                      setChartInfo(null);
-                      if (wasInvalid) {
-                        lastHydratedScopeKeyRef.current = '';
-                        replaceInvalidUrlWithValidDestination(
-                          `?task=${taskKind}&module=academic&prompt=${encodeURIComponent(nextPrompt.id)}`,
-                        );
-                        setDestinationState((prev) => ({
-                          status: 'valid',
-                          error: null,
-                          navSeq: prev.navSeq + 1,
-                        }));
-                      }
-                      setModuleKind('academic');
-                      setSelectedPromptId(nextPrompt.id);
-                    }}
-                    aria-describedby={`${baseId}-module-micro`}
-                  />
-                  <span>Academic</span>
-                </label>
-                <label className="choice-item">
-                  <input
-                    type="radio"
-                    name="writing_module"
-                    value="general"
-                    disabled={isSessionHydrating}
-                    checked={!isInvalidDestination && moduleKind === 'general'}
-                    onChange={() => {
-                      if (isSessionHydratingRef.current) return;
-                      const wasInvalid = destinationState.status === 'invalid';
-                      const nextPrompt = pickDefaultWritingPrompt(
-                        taskKind,
-                        'general',
-                      );
-                      pendingUrlModeOverrideRef.current = {
-                        hasOverride: false,
-                        mode: null,
-                      };
-                      draftRevisionRef.current += 1;
-                      chartInspectGenRef.current += 1;
-                      invalidatePendingFileRead();
-                      setRawFileError(null);
-                      setAnswerError(null);
-                      setChartInfo(null);
-                      if (wasInvalid) {
-                        lastHydratedScopeKeyRef.current = '';
-                        replaceInvalidUrlWithValidDestination(
-                          `?task=${taskKind}&module=general&prompt=${encodeURIComponent(nextPrompt.id)}`,
-                        );
-                        setDestinationState((prev) => ({
-                          status: 'valid',
-                          error: null,
-                          navSeq: prev.navSeq + 1,
-                        }));
-                      }
-                      setModuleKind('general');
-                      setSelectedPromptId(nextPrompt.id);
-                    }}
-                    aria-describedby={`${baseId}-module-micro`}
-                  />
-                  <span>General Training</span>
-                </label>
-              </div>
-              <span id={`${baseId}-module-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Academic Task 1 yêu cầu mô tả biểu đồ/quy trình; General Task 1 viết thư tình huống.'
-                  : 'Academic Task 1 summarizes visual data; General Training Task 1 writes a situational letter.'}
-              </span>
-            </fieldset>
-
-            <fieldset
-              className="control-fieldset"
-              aria-describedby={`${baseId}-task-micro`}
-            >
-              <legend>
-                {locale === 'vi' ? 'Chọn phần bài viết (Task)' : 'Select Task'}
-              </legend>
-              <div className="choice-row">
-                <label className="choice-item">
-                  <input
-                    type="radio"
-                    name="writing_task"
-                    value="task1"
-                    disabled={isSessionHydrating}
-                    checked={!isInvalidDestination && taskKind === 'task1'}
-                    onChange={() => {
-                      if (isSessionHydratingRef.current) return;
-                      const wasInvalid = destinationState.status === 'invalid';
-                      const nextPrompt = pickDefaultWritingPrompt(
-                        'task1',
-                        moduleKind,
-                      );
-                      pendingUrlModeOverrideRef.current = {
-                        hasOverride: false,
-                        mode: null,
-                      };
-                      draftRevisionRef.current += 1;
-                      chartInspectGenRef.current += 1;
-                      invalidatePendingFileRead();
-                      setRawFileError(null);
-                      setAnswerError(null);
-                      setChartInfo(null);
-                      if (wasInvalid) {
-                        lastHydratedScopeKeyRef.current = '';
-                        replaceInvalidUrlWithValidDestination(
-                          `?task=task1&module=${moduleKind}&prompt=${encodeURIComponent(nextPrompt.id)}`,
-                        );
-                        setDestinationState((prev) => ({
-                          status: 'valid',
-                          error: null,
-                          navSeq: prev.navSeq + 1,
-                        }));
-                      }
-                      setTaskKind('task1');
-                      setSelectedPromptId(nextPrompt.id);
-                    }}
-                    aria-describedby={`${baseId}-task-micro`}
-                    data-testid="radio-task1"
-                  />
-                  <span>Task 1 (TA, CC, LR, GRA)</span>
-                </label>
-                <label className="choice-item">
-                  <input
-                    type="radio"
-                    name="writing_task"
-                    value="task2"
-                    disabled={isSessionHydrating}
-                    checked={!isInvalidDestination && taskKind === 'task2'}
-                    onChange={() => {
-                      if (isSessionHydratingRef.current) return;
-                      const wasInvalid = destinationState.status === 'invalid';
-                      const nextPrompt = pickDefaultWritingPrompt(
-                        'task2',
-                        moduleKind,
-                      );
-                      pendingUrlModeOverrideRef.current = {
-                        hasOverride: false,
-                        mode: null,
-                      };
-                      draftRevisionRef.current += 1;
-                      chartInspectGenRef.current += 1;
-                      invalidatePendingFileRead();
-                      setRawFileError(null);
-                      setAnswerError(null);
-                      setChartInfo(null);
-                      if (wasInvalid) {
-                        lastHydratedScopeKeyRef.current = '';
-                        replaceInvalidUrlWithValidDestination(
-                          `?task=task2&module=${moduleKind}&prompt=${encodeURIComponent(nextPrompt.id)}`,
-                        );
-                        setDestinationState((prev) => ({
-                          status: 'valid',
-                          error: null,
-                          navSeq: prev.navSeq + 1,
-                        }));
-                      }
-                      setTaskKind('task2');
-                      setSelectedPromptId(nextPrompt.id);
-                    }}
-                    aria-describedby={`${baseId}-task-micro`}
-                    data-testid="radio-task2"
-                  />
-                  <span>Task 2 (TR, CC, LR, GRA)</span>
-                </label>
-              </div>
-              <span id={`${baseId}-task-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Task 1 chấm Task Achievement (TA, tối thiểu 150 từ); Task 2 chấm Task Response (TR, tối thiểu 250 từ).'
-                  : 'Task 1 evaluates Task Achievement (150+ words); Task 2 evaluates Task Response (250+ words).'}
-              </span>
-            </fieldset>
-          </div>
-        )}
-
-        <fieldset
-          className="control-fieldset"
-          aria-describedby={`${baseId}-mode-micro`}
-        >
-          <legend>{wCopy.modeLegend}</legend>
-          <div className="choice-row">
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="practice_mode"
-                value="daily"
-                disabled={isDeskEditingLocked}
-                checked={mode === 'daily'}
-                onChange={() => {
-                  if (
-                    isSessionHydratingRef.current ||
-                    !isDestinationValidRef.current
-                  ) {
-                    return;
-                  }
-                  draftRevisionRef.current += 1;
-                  invalidatePendingFileRead();
-                  setRawFileError(null);
-                  setMode('daily');
-                  persistLocalEdit(promptText, answerText, 'daily');
-                }}
-                aria-describedby={`${baseId}-mode-micro`}
-                data-testid="mode-radio-daily"
-              />
-              <span>{wCopy.modeDaily}</span>
-            </label>
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="practice_mode"
-                value="advanced"
-                disabled={isDeskEditingLocked}
-                checked={mode === 'advanced'}
-                onChange={() => {
-                  if (
-                    isSessionHydratingRef.current ||
-                    !isDestinationValidRef.current
-                  ) {
-                    return;
-                  }
-                  draftRevisionRef.current += 1;
-                  invalidatePendingFileRead();
-                  setRawFileError(null);
-                  setMode('advanced');
-                  persistLocalEdit(promptText, answerText, 'advanced');
-                }}
-                aria-describedby={`${baseId}-mode-micro`}
-                data-testid="mode-radio-advanced"
-              />
-              <span>{wCopy.modeAdvanced}</span>
-            </label>
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="practice_mode"
-                value="mock"
-                checked={mode === 'mock'}
-                disabled={isDeskEditingLocked || isMockBlockedByCapability}
-                onChange={() => {
-                  if (
-                    isSessionHydratingRef.current ||
-                    !isDestinationValidRef.current ||
-                    isMockBlockedByCapability
-                  ) {
-                    return;
-                  }
-                  draftRevisionRef.current += 1;
-                  invalidatePendingFileRead();
-                  setRawFileError(null);
-                  setMode('mock');
-                  persistLocalEdit(promptText, answerText, 'mock');
-                }}
-                aria-describedby={`${baseId}-mode-micro`}
-                data-testid="mode-radio-mock"
-              />
-              <span>{wCopy.modeMock}</span>
-            </label>
-          </div>
-          <span id={`${baseId}-mode-micro`} className="microtext">
-            {wCopy.modeMicrotext}
-          </span>
-        </fieldset>
-
         {showMockBlockedAlert && (
           <div
-            className="callout-box"
+            className="callout-banner callout-banner--warning"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-3) var(--space-4)',
+            }}
             role="alert"
             data-testid="mock-capability-blocked-alert"
           >
-            <strong>
-              {locale === 'vi'
-                ? `Chế độ Mock chưa sẵn sàng (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `
-                : `Mock mode not ready (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `}
-            </strong>
-            {taskFeature?.reason ??
-              (locale === 'vi'
-                ? 'Theo hợp đồng sw-api-v1, tính năng ở trạng thái experimental hoặc unavailable không được mở chấm Mock.'
-                : 'Per sw-api-v1, experimental or unavailable capabilities cannot run as Mock-ready.')}
+            <IconAlert
+              size={18}
+              style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+            />
+            <div>
+              <strong>
+                {locale === 'vi'
+                  ? `Chế độ Thi thử (Mock) chưa sẵn sàng (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `
+                  : `Mock mode not ready (${taskFeature?.status === 'ready' ? 'mock_closed' : (taskFeature?.status ?? 'unavailable')}): `}
+              </strong>
+              {taskFeature?.reason ??
+                (locale === 'vi'
+                  ? 'Tính năng đang ở trạng thái thử nghiệm hoặc tạm ngưng nên chưa mở chế độ Thi thử.'
+                  : 'Experimental or unavailable capabilities cannot run in strict Exam Mock mode.')}
+            </div>
           </div>
         )}
 
         {isTaskCapabilityUnavailable && (
           <div
-            className="callout-box"
+            className="callout-banner callout-banner--info"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-3) var(--space-4)',
+            }}
             role="status"
             data-testid="task-capability-blocked-alert"
           >
-            <strong>
-              {locale === 'vi'
-                ? `Chấm trực tuyến ${taskKind.toUpperCase()} đang tạm khóa (${taskFeature?.status ?? 'unavailable'}): `
-                : `Live scoring for ${taskKind.toUpperCase()} is currently gated (${taskFeature?.status ?? 'unavailable'}): `}
-            </strong>
-            {taskFeature?.reason ??
-              (locale === 'vi'
-                ? 'Bạn vẫn có thể luyện viết, đếm từ, bấm giờ và lưu bản nháp cục bộ trên thiết bị.'
-                : 'You can continue local writing practice, word counting, timing, and local draft saving.')}
+            <IconInfo
+              size={18}
+              style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+            />
+            <div>
+              <strong>
+                {locale === 'vi'
+                  ? `Chấm trực tuyến ${taskKind === 'task1' ? 'Task 1' : 'Task 2'} đang tạm khóa (${taskFeature?.status ?? 'unavailable'}): `
+                  : `Live scoring for ${taskKind === 'task1' ? 'Task 1' : 'Task 2'} is currently gated (${taskFeature?.status ?? 'unavailable'}): `}
+              </strong>
+              {taskFeature?.reason ??
+                (locale === 'vi'
+                  ? 'Bạn vẫn có thể luyện viết, đếm từ, bấm giờ và lưu bản nháp cục bộ trên thiết bị.'
+                  : 'You can continue local writing practice, word counting, timing, and local draft saving.')}
+            </div>
           </div>
         )}
 
-        <div className="field-group">
-          <label htmlFor={`${baseId}-prompt-select`} className="field-label">
-            {wCopy.promptSelectLabel}
-          </label>
-          <select
-            id={`${baseId}-prompt-select`}
-            name="prompt_id"
-            disabled={isSessionHydrating}
-            value={selectDisplayValue}
-            onChange={(e) => {
-              if (isSessionHydratingRef.current) return;
-              const picked = findWritingBankPrompt(e.target.value);
-              if (!picked) return;
-              if (fixedTask === 'task2' && picked.task !== 'task2') return;
-              const wasInvalid = destinationState.status === 'invalid';
-              const nextTask = fixedTask ?? picked.task;
-              const nextModule = picked.module;
-              pendingUrlModeOverrideRef.current = {
-                hasOverride: false,
-                mode: null,
-              };
-              draftRevisionRef.current += 1;
-              chartInspectGenRef.current += 1;
-              invalidatePendingFileRead();
-              setRawFileError(null);
-              setAnswerError(null);
-              setChartInfo(null);
-              if (wasInvalid) {
-                lastHydratedScopeKeyRef.current = '';
-                replaceInvalidUrlWithValidDestination(
-                  `?task=${nextTask}&module=${nextModule}&prompt=${encodeURIComponent(picked.id)}`,
-                );
-                setDestinationState((prev) => ({
-                  status: 'valid',
-                  error: null,
-                  navSeq: prev.navSeq + 1,
-                }));
-              }
-              setTaskKind(nextTask);
-              setModuleKind(nextModule);
-              setSelectedPromptId(picked.id);
+        {/* Two-Pane Desktop & Mobile Fold-Optimized Split Desk */}
+        <div className="writing-split-desk" style={{ gap: 'var(--space-4)' }}>
+          {/* Left Column: Cotton-Parchment Prompt Folio */}
+          <div
+            className="prompt-folio prompt-folio-pane"
+            style={{
+              padding: 'var(--space-3) min(var(--space-4), 3.5vw)',
+              gap: 'var(--space-2)',
+              minInlineSize: 0,
+              maxInlineSize: '100%',
             }}
-            aria-describedby={[
-              showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-              `${baseId}-prompt-select-micro`,
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            data-testid="prompt-select"
           >
-            {isInvalidDestination && (
-              <option value="" disabled>
-                {locale === 'vi'
-                  ? '-- Chọn đề bài Writing hợp lệ để mở khóa bàn viết --'
-                  : '-- Select a valid Writing prompt to unlock the desk --'}
-              </option>
-            )}
-            {matchingPrompts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {locale === 'vi' ? p.titleVi : p.titleEn} ({p.sourceLabel})
-              </option>
-            ))}
-          </select>
-          <span id={`${baseId}-prompt-select-micro`} className="microtext">
-            {wCopy.promptSelectMicro}
-          </span>
-        </div>
-
-        <div className="field-group">
-          <label htmlFor={`${baseId}-prompt-text`} className="field-label">
-            {wCopy.customPromptLabel}
-          </label>
-          <textarea
-            id={`${baseId}-prompt-text`}
-            name="prompt_text"
-            lang="en"
-            rows={4}
-            disabled={isDeskEditingLocked}
-            value={promptText}
-            aria-invalid="false"
-            aria-describedby={[
-              showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-              `${baseId}-prompt-text-micro`,
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            onChange={(e) => {
-              if (
-                isSessionHydratingRef.current ||
-                !isDestinationValidRef.current
-              ) {
-                return;
-              }
-              draftRevisionRef.current += 1;
-              invalidatePendingFileRead();
-              setRawFileError(null);
-              const reconciledPrompt = reconcileTextareaEditPreservingCrlf(
-                promptText,
-                e.target.value,
-              );
-              latestPromptRef.current = reconciledPrompt;
-              setPromptText(reconciledPrompt);
-              persistLocalEdit(reconciledPrompt, answerText, mode);
-            }}
-            data-testid="prompt-textarea"
-          />
-          <span id={`${baseId}-prompt-text-micro`} className="microtext">
-            {wCopy.customPromptMicro}
-          </span>
-        </div>
-
-        {/* Practice guidance is strictly hidden in Mock mode and when destination is invalid */}
-        {mode !== 'mock' && !isInvalidDestination && activeBankItem && (
-          <div className="surface-box" data-testid="practice-guidance-box">
-            <strong>
-              {locale === 'vi' ? 'Gợi ý luyện tập:' : 'Practice guidance:'}
-            </strong>{' '}
-            {locale === 'vi'
-              ? activeBankItem.guidanceVi
-              : activeBankItem.guidanceEn}
-          </div>
-        )}
-
-        {/* Academic Task 1 Chart/Visual Upload + Unreadable/Missing Evidence Check */}
-        {!isInvalidDestination && taskKind === 'task1' && (
-          <div className="surface-box stack-md" data-testid="task1-chart-section">
-            <div className="field-group">
-              <label htmlFor={`${baseId}-chart-file`} className="field-label">
-                {locale === 'vi'
-                  ? 'Tải lên biểu đồ / hình ảnh đề bài Task 1 (PNG, JPEG, WebP)'
-                  : 'Upload Task 1 chart or diagram image (PNG, JPEG, WebP)'}
-              </label>
-              <input
-                id={`${baseId}-chart-file`}
-                name="task1_chart_image"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={isDeskEditingLocked}
-                aria-invalid={
-                  chartInfo && !chartInfo.readable ? 'true' : 'false'
-                }
-                aria-describedby={
-                  showTask1MissingChartNotice
-                    ? `${baseId}-chart-micro ${baseId}-chart-warning`
-                    : `${baseId}-chart-micro`
-                }
-                onChange={(e) => {
-                  const inputEl = e.currentTarget;
-                  const currentValidScope = activeScopeRef.current;
-                  if (
-                    !isMountedRef.current ||
-                    !isDestinationValidRef.current ||
-                    !currentValidScope ||
-                    isSessionHydratingRef.current ||
-                    sessionLoadingRef.current ||
-                    !hasCompletedInitialHydrationRef.current
-                  ) {
-                    inputEl.value = '';
-                    return;
-                  }
-                  const f = inputEl.files?.[0];
-                  const myChartGen = ++chartInspectGenRef.current;
-                  if (!f) {
-                    setChartInfo(null);
-                    return;
-                  }
-                  const capturedActorKey = activeActorKeyRef.current;
-                  const capturedScope = { ...currentValidScope };
-                  void inspectUploadedChartImage(f, localeRef.current).then(
-                    (res) => {
-                      const latestScope = activeScopeRef.current;
-                      if (
-                        !isMountedRef.current ||
-                        !isDestinationValidRef.current ||
-                        !latestScope ||
-                        isSessionHydratingRef.current ||
-                        myChartGen !== chartInspectGenRef.current ||
-                        activeActorKeyRef.current !== capturedActorKey ||
-                        latestScope.userId !== capturedScope.userId ||
-                        latestScope.task !== 'task1' ||
-                        latestScope.promptId !== capturedScope.promptId
-                      ) {
-                        return;
-                      }
-                      setChartInfo(res);
-                      if (!res.readable && res.warningReason) {
-                        announceAssertive(res.warningReason);
-                      }
-                    },
-                  );
+            <div className="field-group" style={{ gap: '0.25rem' }}>
+              <label
+                htmlFor={`${baseId}-prompt-select`}
+                className="field-label"
+                style={{
+                  fontSize: 'var(--text-micro)',
+                  color: 'var(--fg-secondary)',
                 }}
-                data-testid="task1-chart-upload"
-              />
-              <span id={`${baseId}-chart-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Hệ thống kiểm tra độ rõ của ảnh biểu đồ ngay trên trình duyệt trước khi đối chiếu Task Achievement.'
-                  : 'Checks chart legibility locally so unreadable or blank images are flagged before scoring.'}
+              >
+                {wCopy.promptSelectLabel}
+              </label>
+              <select
+                id={`${baseId}-prompt-select`}
+                name="prompt_id"
+                style={{ minHeight: '2.375rem', padding: '0.375rem 0.75rem' }}
+                disabled={isSessionHydrating}
+                data-hydrating={isSessionHydrating ? 'true' : undefined}
+                value={selectDisplayValue}
+                onChange={(e) => {
+                  if (isSessionHydratingRef.current) return;
+                  const picked = findWritingBankPrompt(e.target.value);
+                  if (!picked) return;
+                  if (fixedTask === 'task2' && picked.task !== 'task2') return;
+                  const wasInvalid = destinationState.status === 'invalid';
+                  const nextTask = fixedTask ?? picked.task;
+                  const nextModule = picked.module;
+                  pendingUrlModeOverrideRef.current = {
+                    hasOverride: false,
+                    mode: null,
+                  };
+                  draftRevisionRef.current += 1;
+                  chartInspectGenRef.current += 1;
+                  invalidatePendingFileRead();
+                  setRawFileError(null);
+                  setAnswerError(null);
+                  setChartInfo(null);
+                  if (wasInvalid) {
+                    lastHydratedScopeKeyRef.current = '';
+                    replaceInvalidUrlWithValidDestination(
+                      `?task=${nextTask}&module=${nextModule}&prompt=${encodeURIComponent(picked.id)}`,
+                    );
+                    setDestinationState((prev) => ({
+                      status: 'valid',
+                      error: null,
+                      navSeq: prev.navSeq + 1,
+                    }));
+                  }
+                  setTaskKind(nextTask);
+                  setModuleKind(nextModule);
+                  setSelectedPromptId(picked.id);
+                }}
+                aria-describedby={[
+                  showInvalidDestinationAlert
+                    ? `${baseId}-invalid-dest-alert`
+                    : null,
+                  `${baseId}-prompt-select-micro`,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                data-testid="prompt-select"
+              >
+                {isInvalidDestination && (
+                  <option value="" disabled>
+                    {locale === 'vi'
+                      ? '-- Chọn đề bài Writing hợp lệ để mở khóa bàn viết --'
+                      : '-- Select a valid Writing prompt to unlock the desk --'}
+                  </option>
+                )}
+                {matchingPrompts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {locale === 'vi' ? p.titleVi : p.titleEn}
+                  </option>
+                ))}
+              </select>
+              <span id={`${baseId}-prompt-select-micro`} className="sr-only">
+                {wCopy.promptSelectMicro}
               </span>
             </div>
 
-            {showTask1MissingChartNotice && (
+            {!isInvalidDestination && (
               <div
-                id={`${baseId}-chart-warning`}
-                className="callout-box"
-                role="status"
-                data-testid="task1-unreadable-chart-warning"
+                className="row-wrap"
+                style={{ gap: '0.375rem', minInlineSize: 0 }}
               >
-                <strong>
-                  {locale === 'vi'
-                    ? 'Cảnh báo thiếu bằng chứng biểu đồ (Missing/Unreadable Visual Evidence): '
-                    : 'Missing or Unreadable Chart Evidence Warning: '}
-                </strong>
-                {chartInfo?.warningReason ??
-                  (locale === 'vi'
-                    ? 'Bạn chưa đính kèm ảnh biểu đồ rõ nét cho Academic Task 1. Nhận xét Task Achievement sẽ ghi rõ giới hạn thiếu dữ liệu gốc.'
-                    : 'No readable chart image is attached for Academic Task 1. Task Achievement will note missing visual source evidence.')}
+                {activeBankItem && (
+                  <span className="status-badge status-badge--neutral">
+                    {activeBankItem.topicTag}
+                  </span>
+                )}
+                <span className="status-badge status-badge--spruce">
+                  {taskMetadataChipText}
+                </span>
+              </div>
+            )}
+
+            <div className="field-group" style={{ gap: '0.25rem' }}>
+              <div
+                className="row-between"
+                style={{ gap: 'var(--space-2)', minInlineSize: 0 }}
+              >
+                <label
+                  htmlFor={`${baseId}-prompt-text`}
+                  className="field-label"
+                  style={{
+                    fontSize: 'var(--text-micro)',
+                    color: 'var(--fg-secondary)',
+                  }}
+                >
+                  {wCopy.customPromptLabel}
+                </label>
+                {!isInvalidDestination && (
+                  <small
+                    style={{
+                      fontSize: 'var(--text-micro)',
+                      color: 'var(--fg-muted)',
+                    }}
+                  >
+                    CC0 Synthetic
+                  </small>
+                )}
+              </div>
+              <textarea
+                id={`${baseId}-prompt-text`}
+                name="prompt_text"
+                lang="en"
+                rows={promptRows}
+                className="folio-accent-rule"
+                style={{
+                  fontFamily: 'var(--font-serif)',
+                  fontSize: '0.96875rem',
+                  lineHeight: 1.6,
+                  padding: '0.5rem 0.75rem',
+                  borderInlineStartWidth: '3px',
+                  borderInlineStartStyle: 'solid',
+                  borderInlineStartColor: isDeskEditingLocked
+                    ? 'var(--border-subtle)'
+                    : 'var(--accent-structural)',
+                }}
+                disabled={isDeskEditingLocked}
+                data-hydrating={isSessionHydrating ? 'true' : undefined}
+                value={promptText}
+                aria-invalid="false"
+                aria-describedby={[
+                  showInvalidDestinationAlert
+                    ? `${baseId}-invalid-dest-alert`
+                    : null,
+                  `${baseId}-prompt-text-micro`,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onChange={(e) => {
+                  if (
+                    isSessionHydratingRef.current ||
+                    !isDestinationValidRef.current
+                  ) {
+                    return;
+                  }
+                  draftRevisionRef.current += 1;
+                  invalidatePendingFileRead();
+                  setRawFileError(null);
+                  const reconciledPrompt = reconcileTextareaEditPreservingCrlf(
+                    promptText,
+                    e.target.value,
+                  );
+                  latestPromptRef.current = reconciledPrompt;
+                  setPromptText(reconciledPrompt);
+                  persistLocalEdit(reconciledPrompt, answerText, mode);
+                }}
+                data-testid="prompt-textarea"
+              />
+              <span id={`${baseId}-prompt-text-micro`} className="sr-only">
+                {wCopy.customPromptMicro}
+              </span>
+            </div>
+
+            {/* Academic Task 1 Visual Chart Legibility Preflight */}
+            {!isInvalidDestination &&
+              taskKind === 'task1' &&
+              moduleKind === 'academic' && (
+                <div
+                  className="stack-sm"
+                  style={{
+                    padding: 'var(--space-3)',
+                    borderRadius: 'var(--radius-card)',
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                  data-testid="task1-chart-section"
+                >
+                  <div className="field-group">
+                    <label
+                      htmlFor={`${baseId}-chart-file`}
+                      className="field-label"
+                      style={{ fontSize: 'var(--text-caption)' }}
+                    >
+                      {locale === 'vi'
+                        ? 'Ảnh biểu đồ / sơ đồ Task 1 (PNG, JPEG, WebP)'
+                        : 'Task 1 chart or diagram image (PNG, JPEG, WebP)'}
+                    </label>
+                    <input
+                      id={`${baseId}-chart-file`}
+                      name="task1_chart_image"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={isDeskEditingLocked}
+                      aria-invalid={
+                        chartInfo && !chartInfo.readable ? 'true' : 'false'
+                      }
+                      aria-describedby={
+                        showTask1MissingChartNotice
+                          ? `${baseId}-chart-micro ${baseId}-chart-warning`
+                          : `${baseId}-chart-micro`
+                      }
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget;
+                        const currentValidScope = activeScopeRef.current;
+                        if (
+                          !isMountedRef.current ||
+                          !isDestinationValidRef.current ||
+                          !currentValidScope ||
+                          isSessionHydratingRef.current ||
+                          sessionLoadingRef.current ||
+                          !hasCompletedInitialHydrationRef.current
+                        ) {
+                          inputEl.value = '';
+                          return;
+                        }
+                        const f = inputEl.files?.[0];
+                        const myChartGen = ++chartInspectGenRef.current;
+                        if (!f) {
+                          setChartInfo(null);
+                          return;
+                        }
+                        const capturedActorKey = activeActorKeyRef.current;
+                        const capturedScope = { ...currentValidScope };
+                        void inspectUploadedChartImage(
+                          f,
+                          localeRef.current,
+                        ).then((res) => {
+                          const latestScope = activeScopeRef.current;
+                          if (
+                            !isMountedRef.current ||
+                            !isDestinationValidRef.current ||
+                            !latestScope ||
+                            isSessionHydratingRef.current ||
+                            myChartGen !== chartInspectGenRef.current ||
+                            activeActorKeyRef.current !== capturedActorKey ||
+                            latestScope.userId !== capturedScope.userId ||
+                            latestScope.task !== 'task1' ||
+                            latestScope.promptId !== capturedScope.promptId
+                          ) {
+                            return;
+                          }
+                          setChartInfo(res);
+                          if (!res.readable && res.warningReason) {
+                            announceAssertive(res.warningReason);
+                          }
+                        });
+                      }}
+                      data-testid="task1-chart-upload"
+                    />
+                    <span id={`${baseId}-chart-micro`} className="field-hint">
+                      {locale === 'vi'
+                        ? 'Kiểm tra độ rõ của ảnh biểu đồ trên trình duyệt trước khi đối chiếu Task Achievement.'
+                        : 'Checks chart legibility locally so unreadable or blank images are flagged before scoring.'}
+                    </span>
+                  </div>
+
+                  {chartInfo && chartInfo.readable && (
+                    <div
+                      className="callout-banner callout-banner--success"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-2)',
+                        padding: 'var(--space-2) var(--space-3)',
+                        fontSize: 'var(--text-caption)',
+                      }}
+                      role="status"
+                    >
+                      <IconCheck size={16} />
+                      <span>
+                        {locale === 'vi'
+                          ? `Đã đính kèm ảnh biểu đồ rõ nét (${chartInfo.width}x${chartInfo.height}px).`
+                          : `Legible chart image attached (${chartInfo.width}x${chartInfo.height}px).`}
+                      </span>
+                    </div>
+                  )}
+
+                  {showTask1MissingChartNotice && (
+                    <div
+                      id={`${baseId}-chart-warning`}
+                      className="callout-banner callout-banner--warning"
+                      style={{
+                        padding: 'var(--space-2) var(--space-3)',
+                        fontSize: 'var(--text-caption)',
+                      }}
+                      role="status"
+                      data-testid="task1-unreadable-chart-warning"
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <IconAlert
+                          size={16}
+                          style={{
+                            flexShrink: 0,
+                            marginBlockStart: '0.125rem',
+                          }}
+                        />
+                        <div>
+                          <strong>
+                            {locale === 'vi'
+                              ? 'Thiếu ảnh biểu đồ rõ nét: '
+                              : 'Missing or unreadable chart image: '}
+                          </strong>
+                          {chartInfo?.warningReason ??
+                            (locale === 'vi'
+                              ? 'Bạn chưa đính kèm ảnh biểu đồ rõ nét cho Academic Task 1. Nhận xét Task Achievement sẽ ghi rõ giới hạn thiếu dữ liệu gốc.'
+                              : 'No readable chart image is attached for Academic Task 1. Task Achievement will note missing visual source evidence.')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {/* Practice guidance is strictly hidden in Mock mode and when destination is invalid */}
+            {mode !== 'mock' && !isInvalidDestination && activeBankItem && (
+              <div
+                style={{
+                  padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-card)',
+                  backgroundColor: 'var(--accent-soft)',
+                  border: '1px solid var(--accent-soft-border)',
+                  color: 'var(--fg-primary)',
+                  fontSize: 'var(--text-micro)',
+                  lineHeight: 1.45,
+                }}
+                data-testid="practice-guidance-box"
+              >
+                <p style={{ margin: 0 }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      fontWeight: 600,
+                      color: 'var(--accent-ink)',
+                      verticalAlign: 'bottom',
+                      marginInlineEnd: '0.375rem',
+                    }}
+                  >
+                    <IconInfo size={14} />
+                    <span>
+                      {locale === 'vi'
+                        ? 'Gợi ý luyện tập:'
+                        : 'Practice guidance:'}
+                    </span>
+                  </span>
+                  {conciseGuidanceText}
+                </p>
               </div>
             )}
           </div>
-        )}
 
-        {/* Word count, elapsed timer, and distinct autosave status bar */}
-        <div
-          className="surface-box row-wrap"
-          style={{ justifyContent: 'space-between', alignItems: 'center' }}
-        >
-          <div className="row-wrap">
-            <div>
-              <span>{wCopy.wordCountLabel}: </span>
-              <strong className="tabular-readout" data-testid="essay-word-count">
-                {wordCount}
-              </strong>{' '}
-              <small data-testid="essay-word-target">
-                {taskKind === 'task1'
-                  ? locale === 'vi'
-                    ? '(mục tiêu 150+ từ, ~20 phút)'
-                    : '(target 150+ words, ~20m)'
-                  : locale === 'vi'
-                    ? '(mục tiêu 250+ từ, ~40 phút, trọng số x2 Task 1)'
-                    : '(target 250+ words, ~40m, 2x Task 1 weight)'}
-              </small>
-            </div>
-            <div>
-              <span>{wCopy.timerLabel}: </span>
-              <strong className="tabular-readout" data-testid="essay-timer-readout">
-                {formatMinutesSeconds(elapsedSeconds)}
-              </strong>
-            </div>
-            <div role="status" data-testid="draft-save-status">
-              <span>{locale === 'vi' ? 'Bản nháp:' : 'Draft state:'} </span>
-              <strong>{copy.draftStatus[draftStatus]}</strong>
-            </div>
-          </div>
-
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn"
-              disabled={isDeskEditingLocked}
-              onClick={handlePauseResumeTimer}
-              aria-describedby={`${baseId}-timer-micro`}
-              data-testid="timer-toggle-button"
+          {/* Right Column: Dominant Tactile Essay Sheet */}
+          <div className="writing-sheet-frame" style={{ minInlineSize: 0 }}>
+            {/* Top Sheet Utility Bar */}
+            <div
+              className="essay-sheet-toolbar"
+              style={{ padding: 'var(--space-2) min(var(--space-4), 3.5vw)' }}
             >
-              {timerRunning ? wCopy.pauseTimerBtn : wCopy.resumeTimerBtn}
-            </button>
-            <span id={`${baseId}-timer-micro`} className="microtext">
-              {wCopy.timerMicro}
-            </span>
-          </div>
-        </div>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  minInlineSize: 0,
+                }}
+              >
+                <label
+                  htmlFor={`${baseId}-essay-editor`}
+                  className="field-label"
+                >
+                  {wCopy.editorLabel}
+                </label>
+                {mode === 'mock' && (
+                  <span className="status-badge status-badge--neutral">
+                    {locale === 'vi'
+                      ? 'Đã tắt tự kiểm tra chính tả'
+                      : 'Spellcheck & auto-correct off'}
+                  </span>
+                )}
+                <span id={`${baseId}-editor-micro`} className="sr-only">
+                  {wCopy.editorMicro}
+                  {mode === 'mock'
+                    ? locale === 'vi'
+                      ? ' Chế độ Thi thử tắt tự kiểm tra chính tả.'
+                      : ' Exam Mock disables spellcheck and auto-correct.'
+                    : ''}
+                </span>
+              </div>
 
-        <div className="field-group">
-          <label htmlFor={`${baseId}-essay-editor`} className="field-label">
-            {wCopy.editorLabel} *
-          </label>
-          <textarea
-            ref={answerTextareaRef}
-            id={`${baseId}-essay-editor`}
-            name="essay_answer"
-            className="writing-sheet"
-            required
-            disabled={isDeskEditingLocked}
-            spellCheck={mode === 'mock' ? false : undefined}
-            autoCorrect={mode === 'mock' ? 'off' : undefined}
-            autoCapitalize={mode === 'mock' ? 'off' : undefined}
-            value={answerText}
-            aria-invalid={answerError ? 'true' : 'false'}
-            aria-describedby={[
-              isSessionHydrating ? `${baseId}-hydration-notice` : null,
-              showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-              `${baseId}-editor-micro`,
-              answerError ? `${baseId}-editor-err` : null,
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            onChange={(e) => {
-              if (
-                isSessionHydratingRef.current ||
-                !isDestinationValidRef.current
-              ) {
-                return;
-              }
-              draftRevisionRef.current += 1;
-              invalidatePendingFileRead();
-              setRawFileError(null);
-              const reconciled = reconcileTextareaEditPreservingCrlf(
-                answerText,
-                e.target.value,
-              );
-              latestAnswerRef.current = reconciled;
-              setAnswerText(reconciled);
-              if (answerError && reconciled.trim().length > 0) {
-                setAnswerError(null);
-              }
-              persistLocalEdit(promptText, reconciled, mode);
-            }}
-            onPaste={(e) => {
-              if (
-                isSessionHydratingRef.current ||
-                !isDestinationValidRef.current
-              ) {
-                e.preventDefault();
-                return;
-              }
-              // Preserve exact \r\n CRLF across both empty and mid-text pastes so 0-based code-point offsets stay exact
-              const rawClip = e.clipboardData?.getData('text/plain');
-              if (rawClip && rawClip.includes('\r\n')) {
-                e.preventDefault();
-                draftRevisionRef.current += 1;
-                invalidatePendingFileRead();
-                setRawFileError(null);
-                const el = e.currentTarget;
-                const selStart = el.selectionStart ?? answerText.length;
-                const selEnd = el.selectionEnd ?? selStart;
-                const nextRaw = spliceRawPastePreservingCrlf(
-                  answerText,
-                  selStart,
-                  selEnd,
-                  rawClip,
-                );
-                latestAnswerRef.current = nextRaw;
-                setAnswerText(nextRaw);
-                if (answerError && nextRaw.trim().length > 0) {
-                  setAnswerError(null);
-                }
-                persistLocalEdit(promptText, nextRaw, mode);
-              }
-            }}
-            data-testid="essay-editor-textarea"
-          />
-          <span id={`${baseId}-editor-micro`} className="microtext">
-            {wCopy.editorMicro}
-            {mode === 'mock'
-              ? locale === 'vi'
-                ? ' Chế độ Mock tắt tự động kiểm tra chính tả và tự sửa chữ theo đúng chuẩn thi máy tính.'
-                : ' Mock mode disables browser spellcheck and auto-correct to match computer-delivered exam rules.'
-              : ''}
-          </span>
-          {answerError && (
-            <span
-              id={`${baseId}-editor-err`}
-              className="field-error"
-              data-testid="essay-validation-error"
-            >
-              {answerError}
-            </span>
-          )}
-        </div>
+              <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+                <label
+                  htmlFor={`${baseId}-raw-txt-file`}
+                  className="btn btn-ghost btn-sm"
+                  style={{
+                    ...(isDeskEditingLocked
+                      ? {
+                          backgroundColor: 'var(--bg-disabled)',
+                          color: 'var(--fg-secondary)',
+                          borderColor: 'var(--border-subtle)',
+                          cursor: 'not-allowed',
+                        }
+                      : null),
+                    ...(isRawFileInputFocused
+                      ? {
+                          outline: '2px solid var(--focus-ring)',
+                          outlineOffset: '2px',
+                          borderColor: 'var(--accent-primary)',
+                        }
+                      : null),
+                    ...(rawFileError
+                      ? {
+                          borderColor: 'var(--status-danger-border)',
+                          color: 'var(--status-danger-fg)',
+                        }
+                      : null),
+                  }}
+                >
+                  <IconUpload size={15} />
+                  <span>{locale === 'vi' ? 'Nhập tệp .txt' : 'Import .txt'}</span>
+                </label>
+                <input
+                  ref={rawTxtInputRef}
+                  id={`${baseId}-raw-txt-file`}
+                  type="file"
+                  accept=".txt,text/plain"
+                  className="sr-only"
+                  disabled={isDeskEditingLocked}
+                  aria-invalid={rawFileError ? 'true' : 'false'}
+                  onFocus={() => setIsRawFileInputFocused(true)}
+                  onBlur={() => setIsRawFileInputFocused(false)}
+                  onChange={(e) => void handleLoadRawTxtFile(e)}
+                  aria-describedby={[
+                    isSessionHydrating ? `${baseId}-hydration-notice` : null,
+                    showInvalidDestinationAlert
+                      ? `${baseId}-invalid-dest-alert`
+                      : null,
+                    isRawFileReading ? `${baseId}-raw-txt-reading` : null,
+                    `${baseId}-raw-txt-micro`,
+                    rawFileError ? `${baseId}-raw-txt-err` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  data-testid="load-raw-txt-input"
+                />
+                <span id={`${baseId}-raw-txt-micro`} className="sr-only">
+                  {locale === 'vi'
+                    ? 'Đọc trực tiếp byte UTF-8 giữ nguyên CRLF và ký tự Unicode tổ hợp.'
+                    : 'Reads raw UTF-8 bytes directly preserving exact CRLF and combining marks.'}
+                </span>
 
-        <div className="row-wrap">
-          <div className="field-group" style={{ flex: '1 1 18rem' }}>
-            <label htmlFor={`${baseId}-raw-txt-file`} className="field-label">
-              {locale === 'vi'
-                ? 'Hoặc nạp tệp .txt nguyên bản (giữ nguyên CRLF / Unicode tổ hợp)'
-                : 'Or load raw .txt file (preserves exact CRLF and combining marks)'}
-            </label>
-            <input
-              ref={rawTxtInputRef}
-              id={`${baseId}-raw-txt-file`}
-              type="file"
-              accept=".txt,text/plain"
-              disabled={isDeskEditingLocked}
-              aria-invalid={rawFileError ? 'true' : 'false'}
-              onChange={(e) => void handleLoadRawTxtFile(e)}
-              aria-describedby={[
-                isSessionHydrating ? `${baseId}-hydration-notice` : null,
-                showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-                isRawFileReading ? `${baseId}-raw-txt-reading` : null,
-                `${baseId}-raw-txt-micro`,
-                rawFileError ? `${baseId}-raw-txt-err` : null,
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              data-testid="load-raw-txt-input"
-            />
+                {adapterMode === 'fixture' && mode !== 'mock' && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={isDeskEditingLocked}
+                      onClick={handleLoadSyntheticUnicodeFixture}
+                      aria-describedby={`${baseId}-sample-unicode-micro`}
+                      data-testid="load-unicode-crlf-sample-button"
+                    >
+                      <IconFileText size={15} />
+                      <span>
+                        {locale === 'vi'
+                          ? 'Mẫu Unicode/CRLF'
+                          : 'Unicode/CRLF sample'}
+                      </span>
+                    </button>
+                    <span
+                      id={`${baseId}-sample-unicode-micro`}
+                      className="sr-only"
+                    >
+                      {locale === 'vi'
+                        ? 'Nạp văn bản mẫu kiểm chứng Unicode NFD, Emoji và CRLF.'
+                        : 'Loads synthetic Unicode NFD, Emoji, and CRLF sample text.'}
+                    </span>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isDeskEditingLocked}
+                  onClick={() => {
+                    if (
+                      isSessionHydratingRef.current ||
+                      !isDestinationValidRef.current ||
+                      !activeScopeRef.current
+                    ) {
+                      return;
+                    }
+                    draftRevisionRef.current += 1;
+                    invalidatePendingFileRead();
+                    setRawFileError(null);
+                    setAnswerError(null);
+                    if (rawTxtInputRef.current) {
+                      rawTxtInputRef.current.value = '';
+                    }
+                    cancelInFlightAttempt({ clearAllResults: true });
+                    latestAnswerRef.current = '';
+                    setAnswerText('');
+                    persistLocalEdit(promptText, '', mode);
+                  }}
+                  aria-describedby={[
+                    showInvalidDestinationAlert
+                      ? `${baseId}-invalid-dest-alert`
+                      : null,
+                    `${baseId}-clear-micro`,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  data-testid="clear-draft-button"
+                >
+                  {wCopy.clearDraftBtn}
+                </button>
+                <span id={`${baseId}-clear-micro`} className="sr-only">
+                  {wCopy.clearDraftMicro}
+                </span>
+              </div>
+            </div>
+
+            {/* Inline File Reading / File Read Error Banners */}
             {isRawFileReading && (
-              <span
+              <div
                 id={`${baseId}-raw-txt-reading`}
                 role="status"
-                className="microtext"
+                className="callout-banner callout-banner--info"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  margin: 'var(--space-3) var(--space-4) 0',
+                  padding: 'var(--space-2) var(--space-3)',
+                  fontSize: 'var(--text-caption)',
+                }}
                 data-testid="raw-file-reading-status"
               >
-                {locale === 'vi'
-                  ? 'Đang đọc tệp .txt… Nút nộp bài sẽ mở ngay khi nạp xong nội dung tệp.'
-                  : 'Reading .txt file… Submit will unlock as soon as the file content finishes loading.'}
-              </span>
+                <IconInfo size={16} />
+                <span>
+                  {locale === 'vi'
+                    ? 'Đang đọc tệp .txt... Nút nộp bài sẽ mở ngay khi nạp xong nội dung tệp.'
+                    : 'Reading .txt file... Submit will unlock as soon as the file content finishes loading.'}
+                </span>
+              </div>
             )}
-            <span id={`${baseId}-raw-txt-micro`} className="microtext">
-              {locale === 'vi'
-                ? 'Đọc trực tiếp byte UTF-8 không qua chuẩn hóa dòng của trình duyệt.'
-                : 'Reads raw UTF-8 bytes directly without browser textarea newline conversion.'}
-            </span>
+
             {rawFileError && (
-              <span
+              <div
                 id={`${baseId}-raw-txt-err`}
                 role="alert"
                 className="field-error"
+                style={{ margin: 'var(--space-3) var(--space-4) 0' }}
                 data-testid="raw-file-read-error"
               >
-                {rawFileError}
-              </span>
+                <IconAlert
+                  size={16}
+                  style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+                />
+                <span>{rawFileError}</span>
+              </div>
             )}
-          </div>
 
-          {adapterMode === 'fixture' && mode !== 'mock' && (
-            <div className="stack-sm" style={{ flex: '1 1 16rem' }}>
-              <button
-                type="button"
-                className="btn"
-                disabled={isDeskEditingLocked}
-                onClick={handleLoadSyntheticUnicodeFixture}
-                aria-describedby={`${baseId}-sample-unicode-micro`}
-                data-testid="load-unicode-crlf-sample-button"
-              >
-                {locale === 'vi'
-                  ? 'Nạp mẫu kiểm thử Unicode NFD + Emoji + CRLF'
-                  : 'Load Synthetic Unicode NFD + Emoji + CRLF Sample'}
-              </button>
-              <span id={`${baseId}-sample-unicode-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Dữ liệu synthetic từ hợp đồng sw-api-v1 để kiểm chứng độ chính xác offset ký tự.'
-                  : 'Synthetic sw-api-v1 test vector for verifying 0-based Unicode code-point offsets.'}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="field-group">
-          <label className="choice-item" htmlFor={`${baseId}-cloud-consent`}>
-            <input
-              id={`${baseId}-cloud-consent`}
-              name="cloud_text_consent"
-              type="checkbox"
-              disabled={isDeskEditingLocked}
-              checked={cloudConsent}
-              onChange={(e) => setDefaultCloudConsent(e.target.checked)}
-              aria-describedby={`${baseId}-consent-micro`}
-              data-testid="cloud-consent-checkbox"
-            />
-            <span>{wCopy.consentLabel}</span>
-          </label>
-          <span id={`${baseId}-consent-micro`} className="microtext">
-            {wCopy.consentMicro}
-          </span>
-        </div>
-
-        {submitError && (
-          <div
-            className="callout-box stack-sm"
-            role="alert"
-            data-testid="submission-error-banner"
-          >
-            <strong>
-              {locale === 'vi'
-                ? 'Chưa thể hoàn tất gửi bài:'
-                : 'Submission could not be completed:'}{' '}
-              [{submitError.code}]
-            </strong>
-            <p>{localizeApiErrorMessage(submitError, locale)}</p>
-            {submitError.retryAfterSeconds !== null && (
-              <small>
-                Retry-After:{' '}
-                <strong className="tabular-readout">
-                  {submitError.retryAfterSeconds}s
-                </strong>
-              </small>
-            )}
-            <small>
-              {locale === 'vi'
-                ? 'Bài viết của bạn vẫn được giữ nguyên trên thiết bị. Khi bấm nộp lại, hệ thống tái sử dụng đúng khóa Idempotency-Key để không tạo bản ghi trùng.'
-                : 'Your essay remains safely preserved locally. Retrying reuses the exact same Idempotency-Key so duplicate jobs are never created.'}
-            </small>
-          </div>
-        )}
-
-        <div className="row-wrap">
-          <div className="stack-sm">
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={
-                isDeskEditingLocked ||
-                isRawFileReading ||
-                isCurrentDraftSubmitting ||
-                (mode === 'mock' && isMockBlockedByCapability) ||
-                isTaskCapabilityUnavailable ||
-                isTaskInitialGatePending
-              }
-              aria-describedby={[
-                isSessionHydrating ? `${baseId}-hydration-notice` : null,
-                showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-                isRawFileReading ? `${baseId}-raw-txt-reading` : null,
-                isCurrentDraftSubmitting ? `${baseId}-submit-busy` : null,
-                `${baseId}-submit-micro`,
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              data-testid="submit-essay-button"
-            >
-              {isRawFileReading
-                ? locale === 'vi'
-                  ? 'Đang đọc tệp .txt…'
-                  : 'Reading .txt file…'
-                : isCurrentDraftSubmitting
-                  ? wCopy.submittingBtn
-                  : wCopy.submitBtn}
-            </button>
-            {isCurrentDraftSubmitting && (
-              <span
-                id={`${baseId}-submit-busy`}
-                role="status"
-                className="microtext"
-                data-testid="submit-busy-reason"
-              >
-                {locale === 'vi'
-                  ? 'Nút nộp bài tạm khóa trong khi đang gửi phiên bản này lên máy chủ để tránh tạo bản nộp trùng. Bạn vẫn có thể chỉnh sửa văn bản nếu muốn nộp phiên bản mới.'
-                  : 'Submit is locked while this version is being sent to prevent duplicate submissions. You can continue editing the text if you wish to submit a revised version.'}
-              </span>
-            )}
-            <span id={`${baseId}-submit-micro`} className="microtext">
-              {wCopy.submitMicro}
-            </span>
-          </div>
-
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn"
-              disabled={isDeskEditingLocked}
-              onClick={() => {
-                if (
-                  isSessionHydratingRef.current ||
-                  !isDestinationValidRef.current ||
-                  !activeScopeRef.current
-                ) {
-                  return;
-                }
-                draftRevisionRef.current += 1;
-                invalidatePendingFileRead();
-                setRawFileError(null);
-                setAnswerError(null);
-                if (rawTxtInputRef.current) {
-                  rawTxtInputRef.current.value = '';
-                }
-                cancelInFlightAttempt({ clearAllResults: true });
-                latestAnswerRef.current = '';
-                setAnswerText('');
-                persistLocalEdit(promptText, '', mode);
+            {/* Primary Tactile Essay Editor (68ch comfortable measure, Source Serif 4) */}
+            <div
+              className="essay-paper-body"
+              style={{
+                paddingBlock: 'var(--space-4)',
+                paddingInline: 'min(var(--space-6), 4vw)',
+                ...(isDeskEditingLocked
+                  ? { backgroundColor: 'var(--bg-disabled)' }
+                  : null),
               }}
-              aria-describedby={[
-                showInvalidDestinationAlert ? `${baseId}-invalid-dest-alert` : null,
-                `${baseId}-clear-micro`,
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              data-testid="clear-draft-button"
             >
-              {wCopy.clearDraftBtn}
-            </button>
-            <span id={`${baseId}-clear-micro`} className="microtext">
-              {wCopy.clearDraftMicro}
-            </span>
+              <textarea
+                ref={answerTextareaRef}
+                id={`${baseId}-essay-editor`}
+                name="essay_answer"
+                lang="en"
+                className="writing-sheet"
+                style={{ minHeight: 'clamp(13rem, 37dvh, 21rem)' }}
+                placeholder={
+                  locale === 'vi'
+                    ? 'Bắt đầu viết bài luận tiếng Anh của bạn tại đây...'
+                    : 'Begin writing your English response here...'
+                }
+                required
+                disabled={isDeskEditingLocked}
+                data-hydrating={isSessionHydrating ? 'true' : undefined}
+                spellCheck={mode === 'mock' ? false : undefined}
+                autoCorrect={mode === 'mock' ? 'off' : undefined}
+                autoCapitalize={mode === 'mock' ? 'off' : undefined}
+                value={answerText}
+                aria-invalid={answerError ? 'true' : 'false'}
+                aria-describedby={[
+                  isSessionHydrating ? `${baseId}-hydration-notice` : null,
+                  showInvalidDestinationAlert
+                    ? `${baseId}-invalid-dest-alert`
+                    : null,
+                  `${baseId}-editor-micro`,
+                  answerError ? `${baseId}-editor-err` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onChange={(e) => {
+                  if (
+                    isSessionHydratingRef.current ||
+                    !isDestinationValidRef.current
+                  ) {
+                    return;
+                  }
+                  draftRevisionRef.current += 1;
+                  invalidatePendingFileRead();
+                  setRawFileError(null);
+                  const reconciled = reconcileTextareaEditPreservingCrlf(
+                    answerText,
+                    e.target.value,
+                  );
+                  latestAnswerRef.current = reconciled;
+                  setAnswerText(reconciled);
+                  if (answerError && reconciled.trim().length > 0) {
+                    setAnswerError(null);
+                  }
+                  persistLocalEdit(promptText, reconciled, mode);
+                }}
+                onPaste={(e) => {
+                  if (
+                    isSessionHydratingRef.current ||
+                    !isDestinationValidRef.current
+                  ) {
+                    e.preventDefault();
+                    return;
+                  }
+                  // Preserve exact \r\n CRLF across both empty and mid-text pastes so 0-based code-point offsets stay exact
+                  const rawClip = e.clipboardData?.getData('text/plain');
+                  if (rawClip && rawClip.includes('\r\n')) {
+                    e.preventDefault();
+                    draftRevisionRef.current += 1;
+                    invalidatePendingFileRead();
+                    setRawFileError(null);
+                    const el = e.currentTarget;
+                    const selStart = el.selectionStart ?? answerText.length;
+                    const selEnd = el.selectionEnd ?? selStart;
+                    const nextRaw = spliceRawPastePreservingCrlf(
+                      answerText,
+                      selStart,
+                      selEnd,
+                      rawClip,
+                    );
+                    latestAnswerRef.current = nextRaw;
+                    setAnswerText(nextRaw);
+                    if (answerError && nextRaw.trim().length > 0) {
+                      setAnswerError(null);
+                    }
+                    persistLocalEdit(promptText, nextRaw, mode);
+                  }
+                }}
+                data-testid="essay-editor-textarea"
+              />
+            </div>
+
+            {/* Validation & Network Submission Alerts */}
+            {answerError && (
+              <div
+                id={`${baseId}-editor-err`}
+                role="alert"
+                className="field-error"
+                style={{ margin: '0 var(--space-4) var(--space-3)' }}
+                data-testid="essay-validation-error"
+              >
+                <IconAlert
+                  size={16}
+                  style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+                />
+                <span>{answerError}</span>
+              </div>
+            )}
+
+            {submitError && (
+              <div
+                className={
+                  submitError.category === 'rate_limited'
+                    ? 'callout-banner callout-banner--warning stack-xs'
+                    : 'callout-banner callout-banner--danger stack-xs'
+                }
+                style={{ margin: '0 var(--space-4) var(--space-3)' }}
+                role="alert"
+                data-testid="submission-error-banner"
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 'var(--space-2)',
+                  }}
+                >
+                  <IconAlert
+                    size={18}
+                    style={{ flexShrink: 0, marginBlockStart: '0.125rem' }}
+                  />
+                  <div className="stack-xs">
+                    <strong>
+                      {locale === 'vi'
+                        ? 'Chưa thể hoàn tất gửi bài:'
+                        : 'Submission could not be completed:'}{' '}
+                      <code>[{submitError.code}]</code>
+                    </strong>
+                    <p>{localizeApiErrorMessage(submitError, locale)}</p>
+                    {submitError.retryAfterSeconds !== null && (
+                      <small style={{ color: 'inherit' }}>
+                        Retry-After:{' '}
+                        <strong className="tabular-readout">
+                          {submitError.retryAfterSeconds}s
+                        </strong>
+                      </small>
+                    )}
+                    <small style={{ color: 'inherit' }}>
+                      {locale === 'vi'
+                        ? 'Bài viết của bạn vẫn được giữ nguyên trên thiết bị. Bạn có thể bấm gửi lại an toàn mà không lo tạo bản nộp trùng.'
+                        : 'Your essay remains safely preserved on this device. You can retry safely without creating duplicate submissions.'}
+                    </small>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Clean Bottom Submission Dock */}
+            <div
+              className="essay-submit-dock"
+              style={{
+                padding: 'var(--space-2) min(var(--space-4), 3.5vw)',
+                minInlineSize: 0,
+              }}
+            >
+              <label
+                htmlFor={`${baseId}-cloud-consent`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'flex-start',
+                  gap: 'var(--space-2)',
+                  flex: '1 1 12rem',
+                  minInlineSize: 0,
+                  maxInlineSize: '100%',
+                  cursor: isDeskEditingLocked ? 'not-allowed' : 'pointer',
+                  fontSize: 'var(--text-caption)',
+                  lineHeight: 1.45,
+                  color: isDeskEditingLocked
+                    ? 'var(--fg-disabled)'
+                    : 'var(--fg-secondary)',
+                }}
+              >
+                <input
+                  id={`${baseId}-cloud-consent`}
+                  name="cloud_text_consent"
+                  type="checkbox"
+                  style={{ marginBlockStart: '0.125rem' }}
+                  disabled={isDeskEditingLocked}
+                  checked={cloudConsent}
+                  onChange={(e) => setDefaultCloudConsent(e.target.checked)}
+                  aria-describedby={`${baseId}-consent-micro`}
+                  data-testid="cloud-consent-checkbox"
+                />
+                <span>{wCopy.consentLabel}</span>
+              </label>
+              <span id={`${baseId}-consent-micro`} className="sr-only">
+                {wCopy.consentMicro}
+              </span>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  marginInlineStart: 'auto',
+                  minInlineSize: 0,
+                  maxInlineSize: '100%',
+                }}
+              >
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    isDeskEditingLocked ||
+                    isRawFileReading ||
+                    isCurrentDraftSubmitting ||
+                    (mode === 'mock' && isMockBlockedByCapability) ||
+                    isTaskCapabilityUnavailable ||
+                    isTaskInitialGatePending
+                  }
+                  aria-describedby={[
+                    isSessionHydrating ? `${baseId}-hydration-notice` : null,
+                    showInvalidDestinationAlert
+                      ? `${baseId}-invalid-dest-alert`
+                      : null,
+                    isRawFileReading ? `${baseId}-raw-txt-reading` : null,
+                    isCurrentDraftSubmitting ? `${baseId}-submit-busy` : null,
+                    `${baseId}-submit-micro`,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  data-testid="submit-essay-button"
+                >
+                  {isRawFileReading
+                    ? locale === 'vi'
+                      ? 'Đang đọc tệp .txt...'
+                      : 'Reading .txt file...'
+                    : isCurrentDraftSubmitting
+                      ? wCopy.submittingBtn
+                      : wCopy.submitBtn}
+                </button>
+                <span id={`${baseId}-submit-micro`} className="sr-only">
+                  {wCopy.submitMicro}
+                </span>
+              </div>
+
+              {isCurrentDraftSubmitting && (
+                <p
+                  id={`${baseId}-submit-busy`}
+                  role="status"
+                  className="field-hint"
+                  style={{ flex: '1 1 100%' }}
+                  data-testid="submit-busy-reason"
+                >
+                  {locale === 'vi'
+                    ? 'Nút nộp bài tạm khóa trong khi đang gửi phiên bản này lên máy chủ để tránh tạo bản nộp trùng. Bạn vẫn có thể chỉnh sửa văn bản nếu muốn nộp phiên bản mới.'
+                    : 'Submit is locked while this version is being sent to prevent duplicate submissions. You can continue editing the text if you wish to submit a revised version.'}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </form>
 
-      {/* Job Status Tracker */}
-      {boundAttempt?.job && (
-        <section
-          className="surface-box stack-md"
-          aria-labelledby={`${baseId}-job-heading`}
-          data-testid="job-status-tracker"
-        >
-          <h2 id={`${baseId}-job-heading`}>{copy.job.heading}</h2>
-          <p role="status" data-testid="job-state-label">
-            <strong>{copy.job[boundAttempt.job.state]}</strong>
-            {boundAttempt.job.reason_code
-              ? ` (reason: ${boundAttempt.job.reason_code})`
-              : ''}
-          </p>
-          <small>
-            Job ID: <code>{boundAttempt.job.job_id}</code> | Assessment ID:{' '}
-            <code>{boundAttempt.job.assessment_id}</code>
-          </small>
-
-          {boundAttempt.parkedHold && (
-            <small data-testid="job-parked-config-hold-note">
-              {locale === 'vi'
-                ? 'Đã dừng tự động hỏi lặp (parked hold): máy chủ chưa đủ khóa model hoặc artifact hiệu chuẩn cho giao thức này (không tự suy đoán giờ mở lại).'
-                : 'Active polling is parked: backend credentials or calibration artifacts are currently unavailable for this protocol (no reset timestamp is fabricated).'}
+      {/* Calm Job Progress Card (compacts to a slim 1-line confirmation strip once succeeded + assessment mounted) */}
+      {boundAttempt?.job &&
+        (boundAttempt.job.state === 'succeeded' && boundAttempt.assessment ? (
+          <section
+            className="callout-banner callout-banner--success"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 'var(--space-2) var(--space-3)',
+              padding: 'var(--space-2) min(var(--space-3), 3.5vw)',
+              fontSize: 'var(--text-caption)',
+              minInlineSize: 0,
+            }}
+            aria-label={copy.job.heading}
+            data-testid="job-status-tracker"
+          >
+            <p
+              role="status"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+                margin: 0,
+                minInlineSize: 0,
+              }}
+              data-testid="job-state-label"
+            >
+              <IconCheck size={16} />
+              <strong>{copy.job.succeeded}</strong>
+            </p>
+            <small
+              className="tabular-nums"
+              style={{ color: 'inherit', fontSize: 'var(--text-micro)' }}
+            >
+              Job: <code>{boundAttempt.job.job_id}</code>
             </small>
-          )}
-
-          {boundAttempt.job.state === 'deferred' && (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleDeliberateDeferredRetry}
-                aria-describedby={`${baseId}-job-micro`}
-                data-testid="retry-deferred-job-button"
-              >
-                {copy.job.manualRetryDeferredBtn}
-              </button>
-              <span id={`${baseId}-job-micro`} className="microtext">
-                {copy.job.jobMicro}
-              </span>
+          </section>
+        ) : (
+          <section
+            className={jobBannerClassName}
+            aria-labelledby={`${baseId}-job-heading`}
+            data-testid="job-status-tracker"
+          >
+            <div className="row-between">
+              <h2 id={`${baseId}-job-heading`}>{copy.job.heading}</h2>
+              <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+                {[
+                  {
+                    step: 1,
+                    label:
+                      locale === 'vi' ? '1. Đã nhận bài' : '1. Submission saved',
+                  },
+                  {
+                    step: 2,
+                    label:
+                      locale === 'vi'
+                        ? '2. Phân tích 4 tiêu chí'
+                        : '2. Analyzing 4 criteria',
+                  },
+                  {
+                    step: 3,
+                    label:
+                      locale === 'vi'
+                        ? '3. Đối chiếu trích dẫn'
+                        : '3. Verifying quotes',
+                  },
+                ].map((item) => (
+                  <span
+                    key={item.step}
+                    className={
+                      activeJobStep >= item.step
+                        ? 'status-badge status-badge--spruce'
+                        : 'status-badge status-badge--neutral'
+                    }
+                  >
+                    {item.label}
+                  </span>
+                ))}
+              </div>
             </div>
-          )}
 
-          {(boundAttempt.job.state === 'queued' ||
-            boundAttempt.job.state === 'processing') && (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => pollControllerRef.current?.triggerManualCheck()}
-                aria-describedby={`${baseId}-job-poll-micro`}
-                data-testid="manual-poll-job-button"
+            <p role="status" data-testid="job-state-label">
+              <strong>{copy.job[boundAttempt.job.state]}</strong>
+              {boundAttempt.job.reason_code
+                ? ` (reason: ${boundAttempt.job.reason_code})`
+                : ''}
+            </p>
+
+            {boundAttempt.parkedHold && (
+              <p
+                className="field-hint"
+                style={{ color: 'inherit' }}
+                data-testid="job-parked-config-hold-note"
               >
-                {copy.job.manualPollBtn}
-              </button>
-              <span id={`${baseId}-job-poll-micro`} className="microtext">
-                {copy.job.jobMicro}
-              </span>
+                {locale === 'vi'
+                  ? 'Đã dừng tự động hỏi lặp (parked hold): máy chủ chưa đủ khóa model hoặc dữ liệu hiệu chuẩn cho giao thức này (không tự suy đoán giờ mở lại).'
+                  : 'Active polling is parked: server model credentials or calibration artifacts are currently unavailable for this protocol (no reset timestamp is fabricated).'}
+              </p>
+            )}
+
+            <div className="row-between">
+              <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+                {boundAttempt.job.state === 'deferred' && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleDeliberateDeferredRetry}
+                      aria-describedby={`${baseId}-job-micro`}
+                      data-testid="retry-deferred-job-button"
+                    >
+                      <IconRefresh size={16} />
+                      <span>{copy.job.manualRetryDeferredBtn}</span>
+                    </button>
+                    <span id={`${baseId}-job-micro`} className="sr-only">
+                      {copy.job.jobMicro}
+                    </span>
+                  </>
+                )}
+
+                {(boundAttempt.job.state === 'queued' ||
+                  boundAttempt.job.state === 'processing') && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() =>
+                        pollControllerRef.current?.triggerManualCheck()
+                      }
+                      aria-describedby={`${baseId}-job-poll-micro`}
+                      data-testid="manual-poll-job-button"
+                    >
+                      <IconRefresh size={15} />
+                      <span>{copy.job.manualPollBtn}</span>
+                    </button>
+                    <span id={`${baseId}-job-poll-micro`} className="sr-only">
+                      {copy.job.jobMicro}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <small
+                className="tabular-nums"
+                style={{ color: 'var(--fg-muted)', fontSize: 'var(--text-micro)' }}
+              >
+                Job: <code>{boundAttempt.job.job_id}</code> · Assessment:{' '}
+                <code>{boundAttempt.job.assessment_id}</code>
+              </small>
             </div>
-          )}
-        </section>
-      )}
+          </section>
+        ))}
 
       {/* Materialized Assessment Critique Sheet */}
       {boundAttempt?.assessment && (

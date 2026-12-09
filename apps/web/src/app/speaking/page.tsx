@@ -10,6 +10,16 @@ import React, {
 import Link from 'next/link';
 import { AssessmentCritiqueSheet } from '@/components/AssessmentCritiqueSheet';
 import { useLab } from '@/components/LabProvider';
+import {
+  IconAlert,
+  IconCheck,
+  IconClock,
+  IconInfo,
+  IconMic,
+  IconMicOff,
+  IconRefresh,
+  IconUpload,
+} from '@/components/StudioIcons';
 import { validateAudioUploadMetadataAndHeader } from '@/lib/audio-validation';
 import {
   type AssessmentResponse,
@@ -64,7 +74,7 @@ async function probeBrowserAudioDecode(blob: Blob): Promise<boolean> {
       resolve(ok);
     };
     const timeout = setTimeout(() => {
-      // Allow live MediaRecorder WebM chunks that passed EBML magic-byte verification
+      // Allow live MediaRecorder WebM chunks that passed EBML header verification
       finish(true);
     }, 1200);
     audio.onloadedmetadata = () => {
@@ -78,6 +88,66 @@ async function probeBrowserAudioDecode(blob: Blob): Promise<boolean> {
     audio.preload = 'metadata';
     audio.src = probeUrl;
   });
+}
+
+interface ParsedSpeakingPrompt {
+  leadText: string;
+  cueBullets: string[];
+  numberedQuestions: string[];
+}
+
+function parseSpeakingPromptEn(rawPromptEn: string): ParsedSpeakingPrompt {
+  const cleaned = rawPromptEn
+    .replace(/^\[Synthetic Practice Item\]\s*/i, '')
+    .trim();
+
+  // Format Part 2 Cue Cards ("... You should say: a, b, c, and explain ...")
+  const cueMarker = 'You should say:';
+  const cueIdx = cleaned.indexOf(cueMarker);
+  if (cueIdx !== -1) {
+    const before = cleaned
+      .slice(0, cueIdx)
+      .replace(/^Cue Card\s*\([^)]*\):\s*/i, '')
+      .trim();
+    const after = cleaned.slice(cueIdx + cueMarker.length).trim();
+    const rawBullets = after
+      .replace(/\.$/, '')
+      .split(/,\s+(?=what\b|who\b|where\b|when\b|how\b|why\b|whether\b|and\s+explain\b)/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      leadText: before,
+      cueBullets: rawBullets.length > 1 ? rawBullets : [after],
+      numberedQuestions: [],
+    };
+  }
+
+  // Format Part 1 & Part 3 numbered question sets ("(1) ... (2) ... (3) ...")
+  if (cleaned.includes('(1)')) {
+    const firstIdx = cleaned.indexOf('(1)');
+    const lead = cleaned
+      .slice(0, firstIdx)
+      .replace(/:\s*$/, '')
+      .trim();
+    const rest = cleaned.slice(firstIdx);
+    const questions = rest
+      .split(/\(\d+\)\s*/)
+      .map((q) => q.trim())
+      .filter(Boolean);
+    if (questions.length > 0) {
+      return {
+        leadText: lead,
+        cueBullets: [],
+        numberedQuestions: questions,
+      };
+    }
+  }
+
+  return {
+    leadText: cleaned,
+    cueBullets: [],
+    numberedQuestions: [],
+  };
 }
 
 export default function SpeakingDeskPage() {
@@ -112,8 +182,11 @@ export default function SpeakingDeskPage() {
     });
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaErrorKind, setMediaErrorKind] = useState<
+    'permission_denied' | 'other' | null
+  >(null);
 
-  // Part 2 dedicated 60s preparation timer
+  // Part 2 dedicated 60s preparation timer & local scratchpad
   const [prepRemainingSec, setPrepRemainingSec] = useState<number>(60);
   const [prepRunning, setPrepRunning] = useState<boolean>(false);
   const [part2Notes, setPart2Notes] = useState<string>('');
@@ -169,15 +242,16 @@ export default function SpeakingDeskPage() {
           ) {
             announcePolite(
               localeRef.current === 'vi'
-                ? 'Đã dừng thu âm và giải phóng micro. Bạn có thể nghe lại trước khi gửi.'
+                ? 'Đã dừng thu âm và ngắt kết nối micro. Bạn có thể nghe lại bản thu trước khi gửi.'
                 : 'Recording stopped and microphone released. Review playback before submitting.',
             );
           }
           if (snap.errorName === 'EmptyRecordingError') {
             const msg =
               localeRef.current === 'vi'
-                ? 'Bản ghi âm không có dữ liệu âm thanh (0 byte). Hãy kiểm tra lại micro hoặc tải tệp thay thế.'
-                : 'Recorded audio contained 0 bytes. Check microphone input or upload an audio file instead.';
+                ? 'Bản thu chưa ghi nhận được âm thanh (0 byte). Bạn hãy kiểm tra lại micro hoặc chọn tệp ghi âm có sẵn.'
+                : 'Recorded audio contained 0 bytes. Please check your microphone input or upload an audio recording.';
+            setMediaErrorKind('other');
             setMediaError(msg);
             announceAssertive(msg);
           }
@@ -241,13 +315,24 @@ export default function SpeakingDeskPage() {
       SYNTHETIC_QUESTION_BANK[4],
     [part, selectedPromptId],
   );
+
+  const parsedPrompt = useMemo(
+    () => parseSpeakingPromptEn(activePrompt.promptEn),
+    [activePrompt.promptEn],
+  );
+
   const transcriptWordCount = useMemo(
     () => countWritingWords(transcript),
     [transcript],
   );
 
+  const part2NoteRows = useMemo(() => {
+    const lineCount = part2Notes.split('\n').length;
+    return Math.max(5, Math.min(12, lineCount + 1));
+  }, [part2Notes]);
+
   // FE-004: Immediately release mic tracks, revoke ObjectURLs, and invalidate pending getUserMedia / uploads
-  // on route exit, unmount, pagehide, and logout / session reset!
+  // on route exit, unmount, pagehide, and logout / session reset.
   useEffect(() => {
     mountedRef.current = true;
     controllerRef.current?.mount();
@@ -260,6 +345,7 @@ export default function SpeakingDeskPage() {
       controllerRef.current?.teardown();
       setRecordingSeconds(0);
       setMediaError(null);
+      setMediaErrorKind(null);
       setStatusMessage(null);
       setAssessment(null);
     });
@@ -321,6 +407,7 @@ export default function SpeakingDeskPage() {
     if (recorderState === 'starting' || recorderState === 'recording') return;
     uploadTokenRef.current += 1;
     setMediaError(null);
+    setMediaErrorKind(null);
     setStatusMessage(null);
 
     const res = await controllerRef.current?.start();
@@ -337,26 +424,34 @@ export default function SpeakingDeskPage() {
 
     if (res.reason === 'media_error') {
       const reason = res.errorName ?? 'MicrophoneError';
+      if (reason === 'NotAllowedError' || reason === 'PermissionDeniedError') {
+        const msg =
+          locale === 'vi'
+            ? 'Trình duyệt đang tạm khóa quyền Micro. Bạn có thể cấp quyền lại trên thanh địa chỉ hoặc tải tệp thu âm sẵn bên dưới.'
+            : 'Microphone access is blocked by your browser. Allow microphone access in the address bar or upload an existing recording below.';
+        setMediaErrorKind('permission_denied');
+        setMediaError(msg);
+        announceAssertive(msg);
+        return;
+      }
+
       const msg =
         reason === 'NotSupportedError'
           ? locale === 'vi'
-            ? 'Trình duyệt hiện tại không hỗ trợ thu âm trực tiếp (MediaDevices/MediaRecorder). Bạn có thể tải tệp âm thanh thay thế hoặc luyện nội dung qua bản chép lời bên dưới.'
-            : 'Direct microphone recording is unavailable in this browser context. Please use the audio file upload fallback or transcript practice below.'
-          : reason === 'NotAllowedError' || reason === 'PermissionDeniedError'
+            ? 'Trình duyệt hiện tại chưa hỗ trợ thu âm trực tiếp. Bạn có thể tải tệp âm thanh có sẵn hoặc luyện nội dung qua bản chép lời.'
+            : 'Direct microphone recording is unavailable in this browser. Please upload an audio recording or practice via transcript below.'
+          : reason === 'NotFoundError' || reason === 'DevicesNotFoundError'
             ? locale === 'vi'
-              ? 'Trình duyệt đang chặn quyền Micro (NotAllowedError). Hãy mở biểu tượng quyền trang web trên thanh địa chỉ để cho phép Microphone rồi bấm Bắt đầu thu âm lại, hoặc tải tệp âm thanh (.webm, .ogg, .wav, .mp3, .m4a) bên dưới.'
-              : 'Browser microphone permission was denied (NotAllowedError). Allow Microphone access in your browser site permissions and retry, or upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) below.'
-            : reason === 'NotFoundError' || reason === 'DevicesNotFoundError'
+              ? 'Chưa tìm thấy micro đầu vào. Bạn hãy cắm tai nghe có mic rồi thử lại, hoặc tải tệp ghi âm có sẵn.'
+              : 'No microphone input device was detected. Connect a headset or upload an existing recording below.'
+            : reason === 'NotReadableError' || reason === 'TrackStartError'
               ? locale === 'vi'
-                ? 'Không tìm thấy thiết bị Micro đầu vào (NotFoundError). Hãy cắm tai nghe có mic rồi thử lại, hoặc tải lên tệp ghi âm hợp lệ bên dưới.'
-                : 'No microphone input device was found (NotFoundError). Connect a microphone or headset and retry, or upload a valid recording file below.'
-              : reason === 'NotReadableError' || reason === 'TrackStartError'
-                ? locale === 'vi'
-                  ? 'Thiết bị Micro đang bị ứng dụng khác chiếm quyền (NotReadableError). Hãy đóng các ứng dụng gọi thoại khác rồi bấm thử lại, hoặc tải tệp ghi âm bên dưới.'
-                  : 'Microphone hardware is currently busy in another application (NotReadableError). Close other audio apps and retry, or upload a recording file below.'
-                : locale === 'vi'
-                  ? `Không thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm hợp lệ (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện từ vựng/ngữ pháp qua bản chép lời.`
-                  : `Could not access microphone (${reason}). You can upload a valid audio file (.webm, .ogg, .wav, .mp3, .m4a) or practice lexical/grammatical criteria via transcript.`;
+                ? 'Micro đang bận ở một ứng dụng khác. Bạn hãy đóng ứng dụng gọi thoại khác rồi thử lại, hoặc tải tệp ghi âm có sẵn.'
+                : 'Your microphone is currently in use by another app. Close other audio apps and retry, or upload a recording below.'
+              : locale === 'vi'
+                ? `Chưa thể mở micro (${reason}). Bạn vẫn có thể tải lên tệp ghi âm (.webm, .ogg, .wav, .mp3, .m4a) hoặc luyện qua bản chép lời.`
+                : `Could not open microphone (${reason}). You can upload a recording (.webm, .ogg, .wav, .mp3, .m4a) or practice via transcript.`;
+      setMediaErrorKind('other');
       setMediaError(msg);
       announceAssertive(msg);
     }
@@ -382,8 +477,8 @@ export default function SpeakingDeskPage() {
     setAssessment(null);
     announcePolite(
       locale === 'vi'
-        ? 'Đã xóa bản thu cục bộ. Dữ liệu âm thanh chưa hề được gửi đi.'
-        : 'Deleted local recording. No audio was transmitted.',
+        ? 'Đã xóa bản thu trên thiết bị. Âm thanh chưa được gửi đi.'
+        : 'Removed local recording. No audio was transmitted.',
     );
   };
 
@@ -392,6 +487,7 @@ export default function SpeakingDeskPage() {
   ) => {
     const file = e.target.files?.[0];
     setMediaError(null);
+    setMediaErrorKind(null);
     if (!file) return;
 
     const myUploadToken = ++uploadTokenRef.current;
@@ -414,15 +510,16 @@ export default function SpeakingDeskPage() {
       const msg =
         check.reasonCode === 'empty_file'
           ? locale === 'vi'
-            ? 'Tệp âm thanh tải lên bị rỗng (0 byte). Vui lòng chọn tệp ghi âm hợp lệ.'
-            : 'Uploaded audio file is empty (0 bytes). Please select a non-empty recording.'
+            ? 'Tệp âm thanh đang rỗng (0 byte). Bạn vui lòng chọn một tệp ghi âm có nội dung.'
+            : 'The selected audio file is empty (0 bytes). Please choose a valid recording.'
           : check.reasonCode === 'disallowed_mime'
             ? locale === 'vi'
-              ? `Định dạng MIME '${file.type || file.name}' không hợp lệ. Chỉ chấp nhận tệp âm thanh thật (WebM/Opus, Ogg, WAV, MP3, MP4/M4A).`
-              : `Rejected non-audio MIME type '${file.type || file.name}'. Only genuine WebM/Opus, Ogg, WAV, MP3, or MP4/M4A audio is accepted.`
+              ? `Định dạng tệp "${file.name}" chưa được hỗ trợ. Vui lòng chọn tệp âm thanh .webm, .ogg, .wav, .mp3 hoặc .m4a.`
+              : `"${file.name}" is not a supported audio format. Please choose a .webm, .ogg, .wav, .mp3, or .m4a file.`
             : locale === 'vi'
-              ? `Tệp '${file.name}' không chứa cấu trúc container âm thanh hợp lệ (invalid magic bytes). Đã từ chối để không chấm Phát âm giả.`
-              : `File '${file.name}' failed binary audio container verification (invalid magic bytes). Rejected to prevent invalid Pronunciation scoring.`;
+              ? `Tệp "${file.name}" không phải bản ghi âm hợp lệ nên chưa thể nạp để chấm Phát âm. Vui lòng chọn tệp âm thanh thật.`
+              : `"${file.name}" could not be verified as a genuine audio file. Please choose an authentic audio recording.`;
+      setMediaErrorKind('other');
       setMediaError(msg);
       announceAssertive(msg);
       return;
@@ -435,8 +532,9 @@ export default function SpeakingDeskPage() {
       controllerRef.current?.replaceWithUploadedBlob(null, true);
       const msg =
         locale === 'vi'
-          ? `Trình phát trình duyệt không giải mã được luồng âm thanh trong '${file.name}'. Vui lòng chọn tệp âm thanh không bị hỏng.`
-          : `Browser audio decoder could not read '${file.name}'. Please upload a valid playable recording.`;
+          ? `Trình duyệt không phát được tệp "${file.name}". Vui lòng chọn một tệp ghi âm không bị lỗi.`
+          : `Your browser could not play "${file.name}". Please select an undamaged audio recording.`;
+      setMediaErrorKind('other');
       setMediaError(msg);
       announceAssertive(msg);
       return;
@@ -446,8 +544,8 @@ export default function SpeakingDeskPage() {
     setRecordingSeconds(Math.max(2, Math.round(file.size / 16000)));
     announcePolite(
       locale === 'vi'
-        ? `Đã xác thực và nạp tệp âm thanh ${file.name}. Tệp chưa tự động gửi đi.`
-        : `Verified and loaded audio file ${file.name}. Audio is not sent until you submit.`,
+        ? `Đã nạp tệp âm thanh ${file.name}. Tệp chỉ lưu trên thiết bị cho tới khi bạn bấm gửi.`
+        : `Loaded audio file ${file.name}. Audio stays on this device until you submit.`,
     );
   };
 
@@ -458,8 +556,8 @@ export default function SpeakingDeskPage() {
     if (transcript.trim().length < 5) {
       const msg =
         locale === 'vi'
-          ? 'Vui lòng nhập hoặc đối chiếu bản chép lời thô (raw transcript) của lượt nói để kiểm chứng trích dẫn tiêu chí FC, LR, GRA.'
-          : 'Please provide the raw spoken transcript so FC, LR, and GRA quotes can be verified verbatim.';
+          ? 'Vui lòng nhập nội dung chép lời (transcript) của lượt nói để đối chiếu trích dẫn nguyên văn cho tiêu chí FC, LR và GRA.'
+          : 'Please enter your spoken transcript so FC, LR, and GRA quotes can be verified verbatim.';
       setTranscriptErr(msg);
       transcriptRef.current?.focus();
       announceAssertive(msg);
@@ -470,8 +568,8 @@ export default function SpeakingDeskPage() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const msg =
         locale === 'vi'
-          ? 'Thiết bị đang ngoại tuyến (offline). Bản thu và bản chép lời vẫn giữ nguyên trên trình duyệt để bạn gửi lại khi có mạng.'
-          : 'Browser is currently offline. Your recording and transcript remain intact locally until connectivity returns.';
+          ? 'Thiết bị đang ngoại tuyến. Bản thu và bản chép lời vẫn được giữ an toàn trên trình duyệt để bạn gửi lại khi có mạng.'
+          : 'Your browser is offline. Your recording and transcript remain safe locally until you reconnect.';
       setStatusMessage(msg);
       announceAssertive(msg);
       return;
@@ -483,8 +581,8 @@ export default function SpeakingDeskPage() {
     ) {
       const msg =
         locale === 'vi'
-          ? `Luồng chấm Speaking trên máy chủ hiện ở trạng thái unavailable (${speakingCap?.reason ?? 'API offline'}). Không tự tạo điểm giả trên chế độ Live.`
-          : `Backend Speaking assessment is currently unavailable (${speakingCap?.reason ?? 'API offline'}). Live mode never fabricates scores.`;
+          ? `Dịch vụ chấm Speaking trực tiếp hiện chưa mở trên máy chủ (${speakingCap?.reason ?? 'API offline'}). Bản thu cục bộ của bạn vẫn được giữ nguyên.`
+          : `Live Speaking scoring is currently unavailable on the server (${speakingCap?.reason ?? 'API offline'}). Your local recording remains intact.`;
       setStatusMessage(msg);
       announceAssertive(msg);
       return;
@@ -520,98 +618,128 @@ export default function SpeakingDeskPage() {
       }
       announcePolite(
         locale === 'vi'
-          ? 'Đã tạo phiếu nhận xét Speaking (Phát âm để null nếu không có Azure Speech + âm thanh).'
-          : 'Generated Speaking critique sheet (Pronunciation remains null without verified Azure Speech audio).',
+          ? 'Đã hoàn tất nhận xét lượt nói theo các tiêu chí khả dụng.'
+          : 'Speaking feedback is ready for the available criteria.',
       );
     }
   };
 
+  const partTargetSeconds = part === 'part1' ? 30 : part === 'part2' ? 120 : 60;
+  const durationProgressPct = Math.min(
+    100,
+    Math.round((recordingSeconds / partTargetSeconds) * 100),
+  );
+  const isSubmitPrimaryReady =
+    !isLiveSpeakingUnavailable &&
+    cloudAudioConsent &&
+    (transcript.trim().length >= 5 || Boolean(audioBlob));
+
+  const recorderStateInfo = useMemo(() => {
+    if (recorderState === 'recording') {
+      return {
+        badgeClass: 'status-badge status-badge--danger',
+        label: locale === 'vi' ? 'Đang thu âm' : 'Recording',
+      };
+    }
+    if (recorderState === 'starting') {
+      return {
+        badgeClass: 'status-badge status-badge--warning',
+        label: locale === 'vi' ? 'Đang xin quyền Micro...' : 'Requesting mic...',
+      };
+    }
+    if (recorderState === 'recorded') {
+      return {
+        badgeClass: 'status-badge status-badge--calibrated',
+        label: locale === 'vi' ? 'Đã lưu bản thu cục bộ' : 'Local audio ready',
+      };
+    }
+    return {
+      badgeClass: 'status-badge status-badge--neutral',
+      label: locale === 'vi' ? 'Sẵn sàng thu' : 'Ready to record',
+    };
+  }, [locale, recorderState]);
+
+  const partFormatBadge =
+    part === 'part1'
+      ? locale === 'vi'
+        ? 'Part 1 · Phỏng vấn ngắn (4-5 phút)'
+        : 'Part 1 · Interview (4-5m)'
+      : part === 'part2'
+        ? locale === 'vi'
+          ? 'Part 2 · Cue Card (1p chuẩn bị · 1-2p nói)'
+          : 'Part 2 · Cue Card (1m prep · 1-2m talk)'
+        : locale === 'vi'
+          ? 'Part 3 · Thảo luận sâu (4-5 phút)'
+          : 'Part 3 · Discussion (4-5m)';
+
   return (
     <div
-      className="stack-lg"
+      className="stack-md"
       data-testid="speaking-desk"
       data-mic-tracks-state={activeTrackCount > 0 ? 'active' : 'inactive'}
     >
+      {/* Compact Studio Top Bar: Single H1 + Mode Segmented Pills + Single-Row Horizontal Part 1|2|3 */}
       <header className="stack-sm">
-        <h1>
-          {locale === 'vi'
-            ? 'Bàn luyện IELTS Speaking (Part 1, Part 2 & Part 3)'
-            : 'IELTS Speaking Practice Desk (Parts 1, 2 & 3)'}
-        </h1>
-        <p data-testid="speaking-pronunciation-policy">
-          {azureReady
-            ? locale === 'vi'
-              ? 'Azure Speech cá nhân (BYOK) đang kết nối: hỗ trợ đánh giá Phát âm (P) khi nộp kèm tệp ghi âm thật.'
-              : 'Personal Azure Speech (BYOK) is connected: acoustic Pronunciation (P) can be evaluated when verified audio is attached.'
-            : locale === 'vi'
-              ? 'Chưa kết nối Azure Speech: hệ thống chỉ nhận xét nội dung (FC, LR, GRA) và luôn để trống tiêu chí Phát âm (P = null, không suy đoán phát âm từ chữ viết).'
-              : 'Azure Speech is not connected: feedback covers FC, LR, and GRA only, keeping Pronunciation strictly null (never inferred from text).'}
-        </p>
-      </header>
-
-      <div className="row-wrap">
-        <fieldset
-          className="control-fieldset"
-          aria-describedby={`${baseId}-spk-mode-micro`}
-        >
-          <legend>
+        <div className="row-between">
+          <h1>
             {locale === 'vi'
-              ? 'Chế độ luyện Speaking (Practice vs Mock)'
-              : 'Speaking Mode (Practice vs Mock)'}
-          </legend>
-          <div className="choice-row">
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="speaking_mode"
-                value="daily"
-                checked={mode === 'daily'}
-                onChange={() => setMode('daily')}
-                aria-describedby={`${baseId}-spk-mode-micro`}
-                data-testid="speaking-mode-daily"
-              />
-              <span>
-                {locale === 'vi'
-                  ? 'Daily (Có gợi ý trả lời)'
-                  : 'Daily (Guided practice)'}
-              </span>
-            </label>
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="speaking_mode"
-                value="mock"
-                checked={mode === 'mock'}
-                onChange={() => setMode('mock')}
-                aria-describedby={`${baseId}-spk-mode-micro`}
-                data-testid="speaking-mode-mock"
-              />
-              <span>
-                {locale === 'vi'
-                  ? 'Mock (Không gợi ý)'
-                  : 'Mock (Exam conditions, zero hints)'}
-              </span>
-            </label>
-          </div>
-          <span id={`${baseId}-spk-mode-micro`} className="microtext">
-            {locale === 'vi'
-              ? 'Chế độ Mock ẩn toàn bộ gợi ý chiến thuật và không gán điểm tổng hợp nếu thiếu chấm âm thanh xác thực.'
-              : 'Mock mode hides all tactical hints and withholds overall band when verified acoustic scoring is absent.'}
-          </span>
-        </fieldset>
+              ? 'Phòng luyện IELTS Speaking'
+              : 'IELTS Speaking Studio'}
+          </h1>
 
+          <fieldset aria-describedby={`${baseId}-spk-mode-micro`}>
+            <legend className="sr-only">
+              {locale === 'vi' ? 'Chế độ luyện Speaking' : 'Speaking practice mode'}
+            </legend>
+            <div className="segmented-track">
+              <label className="segmented-choice">
+                <input
+                  type="radio"
+                  name="speaking_mode"
+                  value="daily"
+                  checked={mode === 'daily'}
+                  onChange={() => setMode('daily')}
+                  aria-describedby={`${baseId}-spk-mode-micro`}
+                  data-testid="speaking-mode-daily"
+                />
+                <span>{locale === 'vi' ? 'Luyện tập' : 'Daily'}</span>
+              </label>
+              <label className="segmented-choice">
+                <input
+                  type="radio"
+                  name="speaking_mode"
+                  value="mock"
+                  checked={mode === 'mock'}
+                  onChange={() => setMode('mock')}
+                  aria-describedby={`${baseId}-spk-mode-micro`}
+                  data-testid="speaking-mode-mock"
+                />
+                <span>{locale === 'vi' ? 'Thi thử' : 'Mock'}</span>
+              </label>
+            </div>
+            <span id={`${baseId}-spk-mode-micro`} className="sr-only">
+              {locale === 'vi'
+                ? 'Chế độ Thi thử ẩn toàn bộ gợi ý trả lời và giữ tiêu chuẩn đánh giá nghiêm ngặt.'
+                : 'Mock mode hides tactical hints and preserves strict exam conditions.'}
+            </span>
+          </fieldset>
+        </div>
+
+        {/* Single-row horizontal Part 1 | Part 2 | Part 3 segmented bar (stays 1 row on 390px mobile, wraps cleanly <= 340px / 200% zoom) */}
         <fieldset
-          className="control-fieldset"
+          style={{ width: '100%', maxWidth: '30rem' }}
           aria-describedby={`${baseId}-part-micro`}
         >
-          <legend>
-            {locale === 'vi'
-              ? 'Chọn phần thi Speaking (Part 1-3)'
-              : 'Select Speaking Part (Parts 1-3)'}
+          <legend className="sr-only">
+            {locale === 'vi' ? 'Chọn phần thi Speaking' : 'Select Speaking part'}
           </legend>
-          <div className="choice-row">
+          <div className="segmented-track segmented-track--three">
             {(['part1', 'part2', 'part3'] as const).map((p) => (
-              <label key={p} className="choice-item">
+              <label
+                key={p}
+                className="segmented-choice"
+                style={{ padding: '0.375rem 0.5rem' }}
+              >
                 <input
                   type="radio"
                   name="speaking_part"
@@ -630,57 +758,102 @@ export default function SpeakingDeskPage() {
                 />
                 <span>
                   {p === 'part1'
-                    ? 'Part 1 (Interview)'
+                    ? 'Part 1'
                     : p === 'part2'
-                      ? 'Part 2 (Cue Card: 1m prep + 2m talk)'
-                      : 'Part 3 (Abstract Discussion)'}
+                      ? 'Part 2'
+                      : 'Part 3'}
                 </span>
               </label>
             ))}
           </div>
-          <span id={`${baseId}-part-micro`} className="microtext">
+          <span id={`${baseId}-part-micro`} className="sr-only">
             {locale === 'vi'
-              ? 'Định dạng mô phỏng cấu trúc hỏi đáp công khai; không tự động bật micro khi chuyển phần.'
-              : 'Follows public 3-part speaking format; switching parts never activates your microphone automatically.'}
+              ? 'Chuyển giữa Part 1, Part 2 và Part 3; micro không bao giờ tự động bật khi chuyển phần.'
+              : 'Switch between Part 1, Part 2, and Part 3; switching parts never activates your microphone automatically.'}
           </span>
         </fieldset>
+      </header>
+
+      {/* Honest Capability Notice (calm --status-info-* / --status-success-* banner, zero JSON jargon) */}
+      <div
+        className={
+          azureReady
+            ? 'callout-banner callout-banner--success'
+            : 'callout-banner callout-banner--info'
+        }
+        style={{ padding: 'var(--space-3) var(--space-4)' }}
+        data-testid="speaking-pronunciation-policy"
+      >
+        <div
+          className="row-wrap"
+          style={{ gap: 'var(--space-2)', alignItems: 'flex-start' }}
+        >
+          {azureReady ? <IconCheck size={18} /> : <IconInfo size={18} />}
+          <p
+            style={{
+              flex: '1 1 10rem',
+              minInlineSize: 0,
+              fontSize: 'var(--text-caption)',
+            }}
+          >
+            {azureReady
+              ? locale === 'vi'
+                ? 'Đã kết nối Azure Speech cá nhân: hệ thống đánh giá đủ 4 tiêu chí gồm Trôi chảy (FC), Từ vựng (LR), Ngữ pháp (GRA) và Phát âm (P) khi nộp kèm bản thu âm.'
+                : 'Personal Azure Speech connected: feedback covers Fluency (FC), Vocabulary (LR), Grammar (GRA), and acoustic Pronunciation (P) when verified audio is attached.'
+              : locale === 'vi'
+                ? 'Phạm vi đánh giá trung thực: Hệ thống nhận xét chi tiết Độ trôi chảy (FC), Từ vựng (LR) và Ngữ pháp (GRA) qua lời nói; tiêu chí Phát âm (P) được để trống trung thực khi chưa bật kết nối âm thanh Azure Speech trong Cài đặt.'
+                : 'Honest scoring scope: Feedback evaluates Fluency & Coherence (FC), Lexical Resource (LR), and Grammar (GRA) from your response, while Pronunciation (P) stays honestly unscored until personal Azure Speech audio is connected in Settings.'}
+          </p>
+        </div>
       </div>
 
       {isLiveSpeakingUnavailable && (
         <div
-          className="callout-box stack-sm"
+          className="callout-banner callout-banner--warning stack-sm"
           role="status"
           data-testid="speaking-capability-blocked-alert"
         >
-          <p>
-            <strong>
+          <div
+            className="row-wrap"
+            style={{ gap: 'var(--space-2)', alignItems: 'flex-start' }}
+          >
+            <IconAlert size={18} />
+            <p
+              style={{
+                flex: '1 1 10rem',
+                minInlineSize: 0,
+                fontSize: 'var(--text-body)',
+              }}
+            >
+              <strong>
+                {locale === 'vi'
+                  ? 'Chấm điểm Speaking trực tuyến đang tạm khóa trên máy chủ: '
+                  : 'Live server Speaking evaluation is currently gated: '}
+              </strong>
+              {speakingCap?.reason ??
+                (locale === 'vi'
+                  ? 'Tính năng đang đóng trong phiên bản máy chủ hiện tại.'
+                  : 'This capability is gated in the active server configuration.')}{' '}
               {locale === 'vi'
-                ? 'Trạng thái trung thực (speaking.assessment = unavailable trên sw-api-v1): '
-                : 'Honest capability notice (speaking.assessment = unavailable in sw-api-v1): '}
-            </strong>
-            {speakingCap?.reason ??
-              (locale === 'vi'
-                ? 'Luồng chấm Speaking phía máy chủ hiện đang khóa trong phiên bản v1.'
-                : 'Server-side Speaking evaluation is feature-gated in backend v1.')}{' '}
-            {locale === 'vi'
-              ? 'Bạn vẫn có thể luyện bấm giờ chuẩn bị Part 2 (01:00), thu âm micro và tự nghe lại hoàn toàn cục bộ trên thiết bị mà không gửi âm thanh đi đâu.'
-              : 'You can still practice Part 1-3 prompts, run the Part 2 01:00 prep timer, record via microphone, and review local playback entirely on this device.'}
-          </p>
-          <div className="stack-sm">
+                ? 'Bạn vẫn có thể bấm giờ chuẩn bị Part 2 (01:00), thu âm thử và tự nghe lại ngay trên thiết bị.'
+                : 'You can still practice Part 1-3 prompts, run the 01:00 Part 2 prep timer, and review local recordings privately on this device.'}
+            </p>
+          </div>
+          <div>
             <Link
               href="/writing/task2"
-              className="btn"
+              className="btn btn-secondary btn-sm"
               aria-describedby={`${baseId}-spk-live-next-micro`}
               data-testid="speaking-blocked-writing-link"
             >
               {locale === 'vi'
                 ? 'Mở bàn chấm Writing Task 2 đang hoạt động'
-                : 'Open active Writing Task 2 scoring desk'}
+                : 'Open active Writing Task 2 studio'}
             </Link>
-            <span id={`${baseId}-spk-live-next-micro`} className="microtext">
+            <span id={`${baseId}-spk-live-next-micro`} className="sr-only">
               {locale === 'vi'
-                ? 'Writing Task 2 Daily hiện được máy chủ sw-api-v1 hỗ trợ chấm đủ 4 tiêu chí.'
-                : 'Writing Task 2 Daily is actively supported for 4-criterion rubric evaluation on sw-api-v1.'}
+                ? 'Chuyển sang bàn luyện Writing Task 2 đang hỗ trợ chấm đủ 4 tiêu chí.'
+                : 'Navigate to Writing Task 2 where 4-criterion scoring is active.'}
             </span>
           </div>
         </div>
@@ -688,425 +861,737 @@ export default function SpeakingDeskPage() {
 
       {mode === 'mock' && capabilities !== null && !speakingMockReady && (
         <div
-          className="callout-box"
+          className="callout-banner callout-banner--warning"
+          style={{ padding: 'var(--space-3) var(--space-4)' }}
           role="status"
           data-testid="speaking-mock-capability-alert"
         >
-          <strong>
-            {locale === 'vi'
-              ? `Lưu ý capability Speaking Mock (${speakingCap?.status ?? 'unavailable'}): `
-              : `Speaking Mock capability notice (${speakingCap?.status ?? 'unavailable'}): `}
-          </strong>
-          {speakingCap?.reason ??
-            (locale === 'vi'
-              ? 'Chưa kết nối Azure Speech BYOK nên kết quả giữ ở mức incomplete (P = null, overall_estimate = null), không công nhận là Mock đủ 4 tiêu chí.'
-              : 'Without personal Azure Speech BYOK, evaluations remain incomplete (P = null, overall_estimate = null) rather than claiming full 4-criterion Mock readiness.')}
+          <div
+            className="row-wrap"
+            style={{ gap: 'var(--space-2)', alignItems: 'flex-start' }}
+          >
+            <IconAlert size={18} />
+            <p
+              style={{
+                flex: '1 1 10rem',
+                minInlineSize: 0,
+                fontSize: 'var(--text-caption)',
+              }}
+            >
+              <strong>
+                {locale === 'vi'
+                  ? 'Lưu ý chế độ Thi thử Speaking: '
+                  : 'Speaking Mock readiness note: '}
+              </strong>
+              {speakingCap?.reason ??
+                (locale === 'vi'
+                  ? 'Chưa kết nối Azure Speech cá nhân nên bài luyện sẽ nhận xét FC, LR, GRA và chủ động để trống Phát âm cùng điểm tổng hợp thay vì chấm đủ 4 tiêu chí thi thử.'
+                  : 'Without personal Azure Speech audio connected, feedback evaluates FC, LR, and GRA while keeping Pronunciation and the overall band unscored.')}
+            </p>
+          </div>
         </div>
       )}
 
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-cue-h`}
-      >
-        <h2 id={`${baseId}-cue-h`}>
-          {locale === 'vi' ? activePrompt.titleVi : activePrompt.titleEn}
-        </h2>
-        <p lang="en">{activePrompt.promptEn}</p>
-        {mode !== 'mock' && (
-          <small data-testid="speaking-guidance-hint">
-            {locale === 'vi'
-              ? activePrompt.guidanceVi
-              : activePrompt.guidanceEn}
-          </small>
-        )}
+      {/* Two-Column Low-Anxiety Speaking Studio */}
+      <div className="speaking-two-col">
+        {/* Left Column: Cotton-Parchment Prompt & Cue Card Folio */}
+        <section
+          className="prompt-folio stack-md"
+          aria-labelledby={`${baseId}-cue-h`}
+        >
+          <div className="stack-xs">
+            <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+              <span className="status-badge status-badge--spruce">
+                {partFormatBadge}
+              </span>
+              <span className="status-badge status-badge--neutral">
+                {activePrompt.topicTag}
+              </span>
+            </div>
+            <h2 id={`${baseId}-cue-h`}>
+              {locale === 'vi' ? activePrompt.titleVi : activePrompt.titleEn}
+            </h2>
+          </div>
 
-        {part === 'part2' && (
-          <div className="callout-box stack-md" data-testid="part2-prep-box">
-            <div
-              className="row-wrap"
-              style={{ justifyContent: 'space-between', alignItems: 'center' }}
+          {/* Clean Source Serif 4 English Prompt / Cue Card */}
+          <div
+            className="sheet-card folio-accent-rule stack-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              padding: 'var(--space-4)',
+            }}
+            lang="en"
+          >
+            <p
+              className="font-serif"
+              style={{
+                fontSize: 'var(--text-prose)',
+                fontWeight: parsedPrompt.cueBullets.length > 0 ? 600 : 400,
+                lineHeight: 1.65,
+                color: 'var(--fg-primary)',
+              }}
             >
-              <div>
-                <strong>
-                  {locale === 'vi'
-                    ? 'Đồng hồ chuẩn bị Part 2 (60 giây): '
-                    : 'Part 2 Preparation Timer (60s): '}
-                </strong>
-                <span
-                  className="tabular-readout"
-                  data-testid="part2-prep-timer"
+              {parsedPrompt.leadText}
+            </p>
+
+            {parsedPrompt.cueBullets.length > 0 && (
+              <div className="stack-xs">
+                <p
+                  className="font-serif"
+                  style={{
+                    fontSize: 'var(--text-body)',
+                    fontWeight: 600,
+                    color: 'var(--fg-secondary)',
+                  }}
                 >
-                  {formatMinutesSeconds(prepRemainingSec)}
-                </span>
+                  You should say:
+                </p>
+                <ul
+                  className="font-serif stack-xs"
+                  style={{
+                    paddingInlineStart: 'var(--space-5)',
+                    fontSize: 'var(--text-prose)',
+                    lineHeight: 1.65,
+                    color: 'var(--fg-primary)',
+                  }}
+                >
+                  {parsedPrompt.cueBullets.map((cue) => (
+                    <li key={cue}>{cue}</li>
+                  ))}
+                </ul>
               </div>
-              <div className="row-wrap">
-                <div className="stack-sm">
+            )}
+
+            {parsedPrompt.numberedQuestions.length > 0 && (
+              <ol
+                className="font-serif stack-sm"
+                style={{
+                  paddingInlineStart: 'var(--space-5)',
+                  fontSize: 'var(--text-prose)',
+                  lineHeight: 1.65,
+                  color: 'var(--fg-primary)',
+                }}
+              >
+                {parsedPrompt.numberedQuestions.map((q) => (
+                  <li key={q}>{q}</li>
+                ))}
+              </ol>
+            )}
+
+            <small
+              style={{
+                fontSize: 'var(--text-micro)',
+                color: 'var(--fg-muted)',
+              }}
+            >
+              {activePrompt.sourceLabel}
+            </small>
+          </div>
+
+          {mode !== 'mock' && (
+            <div
+              className="stack-xs"
+              style={{
+                padding: 'var(--space-3) var(--space-4)',
+                borderRadius: 'var(--radius-control)',
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--accent-soft-border)',
+                color: 'var(--fg-primary)',
+              }}
+              data-testid="speaking-guidance-hint"
+            >
+              <strong
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  fontSize: 'var(--text-caption)',
+                  color: 'var(--accent-ink)',
+                }}
+              >
+                <IconInfo size={16} />
+                <span>
+                  {locale === 'vi' ? 'Gợi ý luyện tập' : 'Practice tip'}
+                </span>
+              </strong>
+              <p style={{ fontSize: 'var(--text-caption)' }}>
+                {locale === 'vi'
+                  ? activePrompt.guidanceVi
+                  : activePrompt.guidanceEn}
+              </p>
+            </div>
+          )}
+
+          {part === 'part2' && (
+            <div
+              className="stack-sm"
+              style={{
+                paddingBlockStart: 'var(--space-3)',
+                borderBlockStart: '1px solid var(--border-subtle)',
+              }}
+              data-testid="part2-prep-box"
+            >
+              <div className="row-between">
+                <div
+                  className="row-wrap"
+                  style={{ gap: 'var(--space-2)', alignItems: 'center' }}
+                >
+                  <IconClock size={18} />
+                  <span
+                    style={{
+                      fontSize: 'var(--text-subhead)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {locale === 'vi'
+                      ? 'Chuẩn bị Part 2:'
+                      : 'Part 2 prep timer:'}
+                  </span>
+                  <span
+                    className="status-badge status-badge--spruce tabular-nums"
+                    style={{ fontSize: 'var(--text-subhead)' }}
+                    data-testid="part2-prep-timer"
+                  >
+                    {formatMinutesSeconds(prepRemainingSec)}
+                  </span>
+                </div>
+
+                <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
                   <button
                     type="button"
-                    className="btn"
+                    className={
+                      prepRunning
+                        ? 'btn btn-soft btn-sm'
+                        : 'btn btn-secondary btn-sm'
+                    }
                     onClick={() => setPrepRunning((r) => !r)}
                     aria-describedby={`${baseId}-prep-btn-micro`}
                     data-testid="part2-prep-toggle"
                   >
                     {prepRunning
                       ? locale === 'vi'
-                        ? 'Tạm dừng chuẩn bị'
-                        : 'Pause prep timer'
+                        ? 'Tạm dừng'
+                        : 'Pause timer'
                       : locale === 'vi'
-                        ? 'Bắt đầu đếm 1 phút chuẩn bị'
-                        : 'Start 1-minute prep timer'}
+                        ? 'Đếm 1 phút chuẩn bị'
+                        : 'Start 1m prep'}
                   </button>
-                  <span id={`${baseId}-prep-btn-micro`} className="microtext">
+                  <span id={`${baseId}-prep-btn-micro`} className="sr-only">
                     {locale === 'vi'
-                      ? 'Đếm ngược 60 giây ghi dàn ý trước khi bấm thu âm trả lời 1 đến 2 phút.'
-                      : 'Counts down 60 seconds for note-taking before your 1 to 2 minute talk.'}
+                      ? 'Đếm ngược 60 giây chuẩn bị dàn ý trước khi nói 1 đến 2 phút.'
+                      : 'Counts down 60 seconds for keyword planning before your 1 to 2 minute talk.'}
                   </span>
+
+                  {!prepRunning && prepRemainingSec < 60 && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setPrepRemainingSec(60)}
+                        aria-describedby={`${baseId}-prep-reset-micro`}
+                      >
+                        <IconRefresh size={15} />
+                        <span>{locale === 'vi' ? 'Đặt lại' : 'Reset'}</span>
+                      </button>
+                      <span
+                        id={`${baseId}-prep-reset-micro`}
+                        className="sr-only"
+                      >
+                        {locale === 'vi'
+                          ? 'Đặt lại đồng hồ chuẩn bị về 01:00.'
+                          : 'Resets the preparation countdown back to 01:00.'}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
+
+              <div className="field-group">
+                <label htmlFor={`${baseId}-p2-notes`} className="field-label">
+                  {locale === 'vi'
+                    ? 'Sổ nháp từ khóa 1 phút (lưu cục bộ, không tính điểm)'
+                    : '1-minute keyword scratchpad (local only, unscored)'}
+                </label>
+                <textarea
+                  id={`${baseId}-p2-notes`}
+                  rows={part2NoteRows}
+                  placeholder={
+                    locale === 'vi'
+                      ? 'Gạch nhanh các từ khóa, mốc thời gian hoặc ví dụ chính...'
+                      : 'Jot down brief keywords, structure cues, or a quick example...'
+                  }
+                  value={part2Notes}
+                  onChange={(e) => setPart2Notes(e.target.value)}
+                  aria-invalid="false"
+                  aria-describedby={`${baseId}-p2-notes-micro`}
+                  data-testid="part2-notes-textarea"
+                />
+                <span id={`${baseId}-p2-notes-micro`} className="field-hint">
+                  {locale === 'vi'
+                    ? 'Chỉ hiển thị riêng trên bàn học của bạn như giấy nháp phòng thi.'
+                    : 'Kept privately on your study desk just like exam scratch paper.'}
+                </span>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Right Column: Honest Recording Booth (Zero Fake Waveforms) & Transcript Form */}
+        <div className="stack-md">
+          <section
+            className="sheet-card stack-md"
+            aria-labelledby={`${baseId}-rec-heading`}
+          >
+            <div className="row-between">
+              <h2
+                id={`${baseId}-rec-heading`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                }}
+              >
+                <IconMic size={18} />
+                <span>
+                  {locale === 'vi'
+                    ? 'Phòng thu âm giọng nói'
+                    : 'Voice Recording Booth'}
+                </span>
+              </h2>
+              <span
+                className={
+                  activeTrackCount > 0
+                    ? 'status-badge status-badge--danger tabular-nums'
+                    : 'status-badge status-badge--neutral tabular-nums'
+                }
+              >
+                {activeTrackCount > 0
+                  ? locale === 'vi'
+                    ? 'Micro đang mở ('
+                    : 'Mic active ('
+                  : locale === 'vi'
+                    ? 'Micro đang tắt ('
+                    : 'Mic off ('}
+                <strong data-testid="mic-track-count">{activeTrackCount}</strong>
+                )
+              </span>
+            </div>
+
+            {/* Calm Status Bar + Static Milestone Progress (Zero fake animated waveforms) */}
+            <div
+              className="stack-xs"
+              style={{
+                padding: 'var(--space-3) var(--space-4)',
+                borderRadius: 'var(--radius-control)',
+                backgroundColor: 'var(--bg-parchment)',
+                border: '1px solid var(--border-subtle)',
+              }}
+              role="status"
+              data-testid="recorder-state-readout"
+            >
+              <div className="row-between">
+                <span className={recorderStateInfo.badgeClass}>
+                  {recorderStateInfo.label}
+                </span>
+                <strong
+                  className="tabular-nums"
+                  style={{
+                    fontSize: '1.375rem',
+                    fontWeight: 700,
+                    color: 'var(--fg-primary)',
+                  }}
+                  data-testid="recording-timer"
+                >
+                  {formatMinutesSeconds(recordingSeconds)}
+                </strong>
+              </div>
+
+              <div
+                className="word-progress-track"
+                style={{ width: '100%', marginBlock: 'var(--space-1)' }}
+                aria-hidden="true"
+              >
+                <div
+                  className="word-progress-fill"
+                  style={{ width: `${durationProgressPct}%` }}
+                />
+              </div>
+
+              <small data-testid="speaking-part-target-window">
+                {part === 'part1'
+                  ? locale === 'vi'
+                    ? 'Nhịp trả lời gợi ý Part 1: 20-30 giây mỗi câu hỏi'
+                    : 'Part 1 target: 20-30s per question (4-5m total)'
+                  : part === 'part2'
+                    ? locale === 'vi'
+                      ? 'Nhịp trả lời gợi ý Part 2: nói liên tục 01:00 - 02:00'
+                      : 'Part 2 target: 01:00-02:00 continuous talk'
+                    : locale === 'vi'
+                      ? 'Nhịp trả lời gợi ý Part 3: 45-60 giây mỗi luận điểm'
+                      : 'Part 3 target: 45-60s discussion turn (4-5m total)'}
+              </small>
+            </div>
+
+            {/* Tactile Recording Action Buttons */}
+            <div className="row-wrap" style={{ gap: 'var(--space-2)' }}>
+              {recorderState !== 'recording' ? (
+                <>
+                  <button
+                    type="button"
+                    className={
+                      audioBlob ? 'btn btn-secondary' : 'btn btn-primary'
+                    }
+                    disabled={recorderState === 'starting'}
+                    onClick={() => void handleStartRecording()}
+                    aria-describedby={`${baseId}-start-rec-micro`}
+                    data-testid="start-recording-button"
+                  >
+                    <IconMic size={17} />
+                    <span>
+                      {audioBlob
+                        ? locale === 'vi'
+                          ? 'Thu âm lại'
+                          : 'Record again'
+                        : locale === 'vi'
+                          ? 'Bắt đầu thu âm'
+                          : 'Start recording'}
+                    </span>
+                  </button>
+                  <span id={`${baseId}-start-rec-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Chỉ mở micro sau khi bạn bấm nút này và không bao giờ tự động gửi bản thu đi.'
+                      : 'Requests microphone access only on click and never uploads automatically.'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={handleStopRecording}
+                    aria-describedby={`${baseId}-stop-rec-micro`}
+                    data-testid="stop-recording-button"
+                  >
+                    <IconMicOff size={17} />
+                    <span>
+                      {locale === 'vi'
+                        ? 'Dừng thu & ngắt Micro'
+                        : 'Stop & release mic'}
+                    </span>
+                  </button>
+                  <span id={`${baseId}-stop-rec-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Dừng ghi âm và giải phóng phần cứng micro ngay lập tức.'
+                      : 'Stops recording and releases microphone hardware immediately.'}
+                  </span>
+                </>
+              )}
+
+              {recorderState === 'starting' && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleCancelStartingRecording}
+                    aria-describedby={`${baseId}-cancel-rec-micro`}
+                    data-testid="cancel-starting-recording-button"
+                  >
+                    {locale === 'vi' ? 'Hủy mở Micro' : 'Cancel request'}
+                  </button>
+                  <span id={`${baseId}-cancel-rec-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Hủy yêu cầu cấp quyền micro và đóng mọi luồng âm thanh đến muộn.'
+                      : 'Cancels the pending microphone request and stops any late audio stream.'}
+                  </span>
+                </>
+              )}
+
+              {audioBlob && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleDeleteRecording}
+                    aria-describedby={`${baseId}-del-rec-micro`}
+                    data-testid="delete-recording-button"
+                  >
+                    {locale === 'vi' ? 'Xóa bản thu' : 'Delete audio'}
+                  </button>
+                  <span id={`${baseId}-del-rec-micro`} className="sr-only">
+                    {locale === 'vi'
+                      ? 'Xóa bản thu hiện tại khỏi bộ nhớ trình duyệt.'
+                      : 'Clears the recorded audio from browser memory.'}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {audioUrl && (
+              <div
+                className="parchment-card stack-xs"
+                style={{ padding: 'var(--space-3) var(--space-4)' }}
+                data-testid="audio-playback-panel"
+              >
+                <label htmlFor={`${baseId}-playback`} className="field-label">
+                  {locale === 'vi'
+                    ? `Nghe lại bản thu trên thiết bị (${audioSourceKind === 'upload' ? 'Tệp tải lên' : 'Micro'})`
+                    : `Review local audio (${audioSourceKind === 'upload' ? 'Uploaded file' : 'Microphone'})`}
+                </label>
+                <audio
+                  id={`${baseId}-playback`}
+                  controls
+                  src={audioUrl}
+                  aria-describedby={`${baseId}-playback-micro`}
+                />
+                <span id={`${baseId}-playback-micro`} className="field-hint">
+                  {locale === 'vi'
+                    ? 'Kiểm tra âm thanh rõ ràng trước khi gửi phân tích.'
+                    : 'Check clarity locally before submitting for feedback.'}
+                </span>
+              </div>
+            )}
+
+            {/* Calm 2-step NotAllowedError permission recovery guide or clean media error */}
+            {mediaError &&
+              (mediaErrorKind === 'permission_denied' ? (
+                <div
+                  id={`${baseId}-media-err`}
+                  className="callout-banner callout-banner--warning stack-xs"
+                  role="alert"
+                  data-testid="speaking-media-error"
+                >
+                  <strong
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 'var(--space-2)',
+                    }}
+                  >
+                    <IconMicOff size={17} />
+                    <span>
+                      {locale === 'vi'
+                        ? 'Cách khắc phục quyền Micro trong 2 bước'
+                        : '2-step microphone permission recovery'}
+                    </span>
+                  </strong>
+                  <ol
+                    className="stack-xs"
+                    style={{
+                      paddingInlineStart: 'var(--space-5)',
+                      fontSize: 'var(--text-caption)',
+                    }}
+                  >
+                    <li>
+                      {locale === 'vi'
+                        ? 'Bấm biểu tượng ổ khóa / cài đặt trang trên thanh địa chỉ trình duyệt, chọn Cho phép Micro rồi bấm Bắt đầu thu âm lại.'
+                        : 'Click the site settings icon in your browser address bar, allow Microphone access, and click Start recording again.'}
+                    </li>
+                    <li>
+                      {locale === 'vi'
+                        ? 'Hoặc chọn một tệp ghi âm có sẵn (.webm, .ogg, .wav, .mp3, .m4a) ngay ở mục tải tệp bên dưới.'
+                        : 'Or upload an existing audio recording (.webm, .ogg, .wav, .mp3, .m4a) using the file picker below.'}
+                    </li>
+                  </ol>
+                </div>
+              ) : (
+                <div
+                  id={`${baseId}-media-err`}
+                  className="field-error"
+                  role="alert"
+                  data-testid="speaking-media-error"
+                >
+                  <IconAlert size={16} />
+                  <span>{mediaError}</span>
+                </div>
+              ))}
+
+            {/* Clean Fallback Audio Upload */}
+            <div
+              className="field-group"
+              style={{
+                paddingBlockStart: 'var(--space-3)',
+                borderBlockStart: '1px solid var(--border-hairline)',
+              }}
+            >
+              <label
+                htmlFor={`${baseId}-audio-upload`}
+                className="field-label"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                }}
+              >
+                <IconUpload size={16} />
+                <span>
+                  {locale === 'vi'
+                    ? 'Hoặc chọn tệp ghi âm có sẵn'
+                    : 'Or upload an existing audio file'}
+                </span>
+              </label>
+              <input
+                id={`${baseId}-audio-upload`}
+                type="file"
+                accept="audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/mp4,.webm,.ogg,.wav,.mp3,.m4a"
+                aria-invalid={mediaError ? 'true' : 'false'}
+                aria-describedby={
+                  mediaError
+                    ? `${baseId}-upload-micro ${baseId}-media-err`
+                    : `${baseId}-upload-micro`
+                }
+                onChange={(e) => void handleAudioFileUpload(e)}
+                data-testid="speaking-audio-upload"
+              />
+              <span id={`${baseId}-upload-micro`} className="field-hint">
+                {locale === 'vi'
+                  ? 'Hỗ trợ định dạng .webm, .ogg, .wav, .mp3, .m4a thu sẵn trên điện thoại hoặc máy tính.'
+                  : 'Supports .webm, .ogg, .wav, .mp3, or .m4a recordings from your phone or computer.'}
+              </span>
+            </div>
+          </section>
+
+          {/* Verbatim Transcript & Primary Spruce Submit Form */}
+          <form
+            onSubmit={handleEvaluateSpeaking}
+            noValidate
+            className="sheet-card stack-md"
+          >
+            <div className="field-group">
+              <div className="row-between">
+                <label htmlFor={`${baseId}-transcript`} className="field-label">
+                  {locale === 'vi'
+                    ? 'Bản chép lời lượt nói (Transcript) *'
+                    : 'Verbatim spoken transcript *'}
+                </label>
+                <span
+                  className="status-badge status-badge--neutral tabular-nums"
+                  data-testid="speaking-transcript-word-count"
+                >
+                  {locale === 'vi'
+                    ? `${transcriptWordCount} từ`
+                    : `${transcriptWordCount} words`}
+                </span>
+              </div>
+              <textarea
+                ref={transcriptRef}
+                id={`${baseId}-transcript`}
+                lang="en"
+                rows={5}
+                required
+                placeholder={
+                  locale === 'vi'
+                    ? 'Nhập hoặc dán nguyên văn lời trả lời tiếng Anh của bạn để hệ thống đối chiếu trích dẫn...'
+                    : 'Type or paste your exact spoken English response for verbatim rubric verification...'
+                }
+                value={transcript}
+                aria-invalid={transcriptErr ? 'true' : 'false'}
+                aria-describedby={
+                  transcriptErr
+                    ? `${baseId}-tr-micro ${baseId}-tr-err`
+                    : `${baseId}-tr-micro`
+                }
+                onChange={(e) => {
+                  setTranscript(e.target.value);
+                  if (transcriptErr && e.target.value.trim().length >= 5) {
+                    setTranscriptErr(null);
+                  }
+                }}
+                onBlur={() => {
+                  if (transcript.length > 0 && transcript.trim().length < 5) {
+                    setTranscriptErr(
+                      locale === 'vi'
+                        ? 'Bản chép lời cần ít nhất 5 ký tự để đối chiếu trích dẫn.'
+                        : 'Transcript must contain at least 5 characters for quote verification.',
+                    );
+                  }
+                }}
+                data-testid="speaking-transcript-textarea"
+              />
+              <span id={`${baseId}-tr-micro`} className="field-hint">
+                {locale === 'vi'
+                  ? 'Dùng để đối chiếu nguyên văn tiêu chí Trôi chảy (FC), Từ vựng (LR) và Ngữ pháp (GRA); không suy đoán Phát âm từ văn bản.'
+                  : 'Used to verify Fluency (FC), Vocabulary (LR), and Grammar (GRA) quotes verbatim; Pronunciation is never guessed from text.'}
+              </span>
+              {transcriptErr && (
+                <span id={`${baseId}-tr-err`} className="field-error">
+                  <IconAlert size={16} />
+                  <span>{transcriptErr}</span>
+                </span>
+              )}
             </div>
 
             <div className="field-group">
-              <label htmlFor={`${baseId}-p2-notes`} className="field-label">
-                {locale === 'vi'
-                  ? 'Giấy nháp từ khóa chuẩn bị Part 2 (chỉ lưu cục bộ, không chấm điểm)'
-                  : 'Part 2 keyword scratchpad (local only, unscored)'}
+              <label className="choice-item" htmlFor={`${baseId}-spk-consent`}>
+                <input
+                  id={`${baseId}-spk-consent`}
+                  type="checkbox"
+                  disabled={sessionLoading}
+                  checked={cloudAudioConsent}
+                  onChange={(e) => setDefaultCloudConsent(e.target.checked)}
+                  aria-describedby={`${baseId}-spk-consent-micro`}
+                  data-testid="speaking-consent-checkbox"
+                />
+                <span>
+                  {locale === 'vi'
+                    ? 'Tôi đồng ý gửi lượt trả lời này tới dịch vụ phân tích khi bấm nút nộp bên dưới.'
+                    : 'I agree to send this response for rubric evaluation when I click submit below.'}
+                </span>
               </label>
-              <textarea
-                id={`${baseId}-p2-notes`}
-                rows={3}
-                value={part2Notes}
-                onChange={(e) => setPart2Notes(e.target.value)}
-                aria-invalid="false"
-                aria-describedby={`${baseId}-p2-notes-micro`}
-                data-testid="part2-notes-textarea"
-              />
-              <span id={`${baseId}-p2-notes-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Ghi nhanh các ý chính trong 1 phút chuẩn bị như trên giấy nháp phòng thi.'
-                  : 'Jot down brief bullet cues during your 1-minute preparation window.'}
-              </span>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Audio Capture & Upload Fallback Panel */}
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-rec-heading`}
-      >
-        <h2 id={`${baseId}-rec-heading`}>
-          {locale === 'vi'
-            ? 'Thu âm giọng nói hoặc tải tệp thay thế'
-            : 'Microphone Recording & File Upload Fallback'}
-        </h2>
-
-        <div className="row-wrap" style={{ alignItems: 'center' }}>
-          <div role="status" data-testid="recorder-state-readout">
-            <span>
-              {locale === 'vi' ? 'Trạng thái thu:' : 'Recorder status:'}{' '}
-            </span>
-            <strong>{recorderState}</strong> |{' '}
-            <span>{locale === 'vi' ? 'Thời lượng:' : 'Duration:'} </span>
-            <strong className="tabular-readout" data-testid="recording-timer">
-              {formatMinutesSeconds(recordingSeconds)}
-            </strong>{' '}
-            |{' '}
-            <small>
-              Mic tracks:{' '}
-              <strong data-testid="mic-track-count">{activeTrackCount}</strong>
-            </small>{' '}
-            |{' '}
-            <small data-testid="speaking-part-target-window">
-              {part === 'part1'
-                ? locale === 'vi'
-                  ? 'Khung chuẩn Part 1: 20-30 giây / câu (tổng 4-5 phút)'
-                  : 'Part 1 target: 20-30s per question (4-5m total)'
-                : part === 'part2'
+              <span id={`${baseId}-spk-consent-micro`} className="field-hint">
+                {azureReady
                   ? locale === 'vi'
-                    ? 'Khung chuẩn Part 2: nói liên tục 01:00-02:00 (sau 01:00 chuẩn bị)'
-                    : 'Part 2 target: 01:00-02:00 continuous talk (after 01:00 prep)'
+                    ? 'Phiên này sử dụng kết nối Azure Speech cá nhân của bạn cho tiêu chí Phát âm.'
+                    : 'Uses your connected personal Azure Speech key for acoustic Pronunciation.'
                   : locale === 'vi'
-                    ? 'Khung chuẩn Part 3: 45-60 giây / câu thảo luận sâu (tổng 4-5 phút)'
-                    : 'Part 3 target: 45-60s abstract discussion turn (4-5m total)'}
-            </small>
-          </div>
-        </div>
+                    ? 'Không phát sinh phút chấm âm thanh Azure Speech khi chưa bật kết nối.'
+                    : 'Uses zero Azure Speech minutes while Azure audio scoring is disconnected.'}
+              </span>
+            </div>
 
-        <div className="row-wrap">
-          {recorderState !== 'recording' ? (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={recorderState === 'starting'}
-                onClick={() => void handleStartRecording()}
-                aria-describedby={`${baseId}-start-rec-micro`}
-                data-testid="start-recording-button"
+            {statusMessage && (
+              <div
+                className="callout-banner callout-banner--warning"
+                role="alert"
+                data-testid="speaking-status-banner"
               >
-                {audioBlob
+                <div
+                  className="row-wrap"
+                  style={{ gap: 'var(--space-2)', alignItems: 'flex-start' }}
+                >
+                  <IconAlert size={18} />
+                  <span>{statusMessage}</span>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <button
+                type="submit"
+                className={
+                  isSubmitPrimaryReady ? 'btn btn-primary' : 'btn btn-secondary'
+                }
+                style={{ width: '100%' }}
+                disabled={isLiveSpeakingUnavailable}
+                aria-describedby={`${baseId}-spk-submit-micro`}
+                data-testid="submit-speaking-button"
+              >
+                {locale === 'vi'
+                  ? 'Phân tích lượt nói'
+                  : 'Analyze speaking response'}
+              </button>
+              <span id={`${baseId}-spk-submit-micro`} className="sr-only">
+                {isLiveSpeakingUnavailable
                   ? locale === 'vi'
-                    ? 'Thu âm lại từ đầu'
-                    : 'Re-record answer'
+                    ? 'Đang tạm khóa nút gửi do máy chủ trực tiếp chưa mở luồng chấm Speaking; phần thu âm cục bộ vẫn hoạt động bình thường.'
+                    : 'Disabled while live server Speaking evaluation is gated; local recording and playback remain active.'
                   : locale === 'vi'
-                    ? 'Bắt đầu thu âm (xin quyền Micro)'
-                    : 'Start recording (request Microphone)'}
-              </button>
-              <span id={`${baseId}-start-rec-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Chỉ xin quyền micro sau khi bạn bấm nút này; không tự động gửi bản thu khi dừng.'
-                  : 'Requests microphone access only after your click; never auto-uploads when stopped.'}
+                    ? 'Gửi bản trả lời để nhận nhận xét theo các tiêu chí hiện khả dụng.'
+                    : 'Submits your response for feedback across available Speaking criteria.'}
               </span>
             </div>
-          ) : (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleStopRecording}
-                aria-describedby={`${baseId}-stop-rec-micro`}
-                data-testid="stop-recording-button"
-              >
-                {locale === 'vi'
-                  ? 'Dừng thu âm & ngắt Micro'
-                  : 'Stop recording & release Mic'}
-              </button>
-              <span id={`${baseId}-stop-rec-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Dừng ghi và gọi MediaStreamTrack.stop() ngay lập tức để tắt đèn micro.'
-                  : 'Stops capture and calls MediaStreamTrack.stop() immediately to release hardware.'}
-              </span>
-            </div>
-          )}
-
-          {recorderState === 'starting' && (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                onClick={handleCancelStartingRecording}
-                aria-describedby={`${baseId}-cancel-rec-micro`}
-                data-testid="cancel-starting-recording-button"
-              >
-                {locale === 'vi'
-                  ? 'Hủy yêu cầu mở Micro'
-                  : 'Cancel microphone request'}
-              </button>
-              <span id={`${baseId}-cancel-rec-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Nếu trình duyệt cấp luồng micro muộn sau khi hủy, mọi track sẽ bị ngắt ngay.'
-                  : 'Stops any late MediaStream tracks immediately if granted after cancellation.'}
-              </span>
-            </div>
-          )}
-
-          {audioBlob && (
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                onClick={handleDeleteRecording}
-                aria-describedby={`${baseId}-del-rec-micro`}
-                data-testid="delete-recording-button"
-              >
-                {locale === 'vi' ? 'Xóa bản thu hiện tại' : 'Delete recording'}
-              </button>
-              <span id={`${baseId}-del-rec-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Xóa ngay tệp âm thanh khỏi bộ nhớ trình duyệt.'
-                  : 'Purges the recorded audio blob from browser memory.'}
-              </span>
-            </div>
-          )}
+          </form>
         </div>
-
-        {audioUrl && (
-          <div className="callout-box stack-sm" data-testid="audio-playback-panel">
-            <label htmlFor={`${baseId}-playback`} className="field-label">
-              {locale === 'vi'
-                ? `Nghe lại bản thu cục bộ (${audioSourceKind === 'upload' ? 'Tệp tải lên' : 'Micro'})`
-                : `Review local audio (${audioSourceKind === 'upload' ? 'Uploaded file' : 'Microphone'})`}
-            </label>
-            <audio
-              id={`${baseId}-playback`}
-              controls
-              src={audioUrl}
-              aria-describedby={`${baseId}-playback-micro`}
-            />
-            <span id={`${baseId}-playback-micro`} className="microtext">
-              {locale === 'vi'
-                ? 'Kiểm tra âm lượng và độ rõ trước khi quyết định gửi đi phân tích.'
-                : 'Verify clarity locally before choosing whether to submit.'}
-            </span>
-          </div>
-        )}
-
-        <div className="field-group">
-          <label htmlFor={`${baseId}-audio-upload`} className="field-label">
-            {locale === 'vi'
-              ? 'Tải tệp ghi âm thay thế (.webm, .ogg, .wav, .mp3, .m4a)'
-              : 'Upload replacement audio file (.webm, .ogg, .wav, .mp3, .m4a)'}
-          </label>
-          <input
-            id={`${baseId}-audio-upload`}
-            type="file"
-            accept="audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/mp4,.webm,.ogg,.wav,.mp3,.m4a"
-            aria-invalid={mediaError ? 'true' : 'false'}
-            aria-describedby={
-              mediaError
-                ? `${baseId}-upload-micro ${baseId}-media-err`
-                : `${baseId}-upload-micro`
-            }
-            onChange={(e) => void handleAudioFileUpload(e)}
-            data-testid="speaking-audio-upload"
-          />
-          <span id={`${baseId}-upload-micro`} className="microtext">
-            {locale === 'vi'
-              ? 'Xác thực chặt MIME, chữ ký nhị phân (magic bytes) và giải mã trình phát trước khi chấp nhận tệp.'
-              : 'Strictly validates MIME type, binary container magic bytes, and browser decode before accepting.'}
-          </span>
-        </div>
-
-        {mediaError && (
-          <div
-            id={`${baseId}-media-err`}
-            className="field-error"
-            role="alert"
-            data-testid="speaking-media-error"
-          >
-            {mediaError}
-          </div>
-        )}
-      </section>
-
-      {/* Verbatim Transcript & Explicit Submit Form */}
-      <form
-        onSubmit={handleEvaluateSpeaking}
-        noValidate
-        className="surface-box stack-md"
-      >
-        <div className="field-group">
-          <div
-            className="row-wrap"
-            style={{ justifyContent: 'space-between', alignItems: 'baseline' }}
-          >
-            <label htmlFor={`${baseId}-transcript`} className="field-label">
-              {locale === 'vi'
-                ? 'Bản chép lời thô (Raw Transcript) để kiểm chứng tiêu chí FC, LR, GRA *'
-                : 'Raw spoken transcript for FC, LR, and GRA verbatim verification *'}
-            </label>
-            <small
-              className="tabular-readout"
-              data-testid="speaking-transcript-word-count"
-            >
-              {locale === 'vi'
-                ? `Số từ chép lời: ${transcriptWordCount}`
-                : `Transcript words: ${transcriptWordCount}`}
-            </small>
-          </div>
-          <textarea
-            ref={transcriptRef}
-            id={`${baseId}-transcript`}
-            lang="en"
-            rows={6}
-            required
-            value={transcript}
-            aria-invalid={transcriptErr ? 'true' : 'false'}
-            aria-describedby={
-              transcriptErr
-                ? `${baseId}-tr-micro ${baseId}-tr-err`
-                : `${baseId}-tr-micro`
-            }
-            onChange={(e) => {
-              setTranscript(e.target.value);
-              if (transcriptErr && e.target.value.trim().length >= 5) {
-                setTranscriptErr(null);
-              }
-            }}
-            onBlur={() => {
-              if (transcript.length > 0 && transcript.trim().length < 5) {
-                setTranscriptErr(
-                  locale === 'vi'
-                    ? 'Bản chép lời cần ít nhất 5 ký tự để kiểm chứng trích dẫn.'
-                    : 'Transcript must contain at least 5 characters for quote verification.',
-                );
-              }
-            }}
-            data-testid="speaking-transcript-textarea"
-          />
-          <span id={`${baseId}-tr-micro`} className="microtext">
-            {locale === 'vi'
-              ? 'Lưu ý sư phạm: Từ bản chép lời văn bản, hệ thống chỉ đánh giá mạch nói, từ vựng và ngữ pháp; tuyệt đối không suy đoán điểm Phát âm (Pronunciation).'
-              : 'Pedagogical rule: Text transcripts support FC, LR, and GRA review only; Pronunciation (P) is never inferred from text.'}
-          </span>
-          {transcriptErr && (
-            <span id={`${baseId}-tr-err`} className="field-error">
-              {transcriptErr}
-            </span>
-          )}
-        </div>
-
-        <div className="field-group">
-          <label className="choice-item" htmlFor={`${baseId}-spk-consent`}>
-            <input
-              id={`${baseId}-spk-consent`}
-              type="checkbox"
-              disabled={sessionLoading}
-              checked={cloudAudioConsent}
-              onChange={(e) => setDefaultCloudConsent(e.target.checked)}
-              aria-describedby={`${baseId}-spk-consent-micro`}
-              data-testid="speaking-consent-checkbox"
-            />
-            <span>
-              {locale === 'vi'
-                ? 'Tôi đồng ý gửi lượt trả lời này tới dịch vụ phân tích đã chọn (không bao giờ tự động gửi khi chưa bấm nút bên dưới).'
-                : 'I consent to submitting this response to the selected evaluation provider (never transmitted until you click submit).'}
-            </span>
-          </label>
-          <span id={`${baseId}-spk-consent-micro`} className="microtext">
-            {azureReady
-              ? locale === 'vi'
-                ? 'Đang dùng khóa Azure Speech BYOK cá nhân của bạn cho tiêu chí Phát âm.'
-                : 'Uses your connected personal Azure Speech BYOK key for acoustic Pronunciation.'
-              : locale === 'vi'
-                ? 'Không tiêu tốn phút Azure Speech vì chưa bật kết nối Azure cho phiên này.'
-                : 'Consumes zero Azure Speech minutes because Azure Speech is off for this run.'}
-          </span>
-        </div>
-
-        {statusMessage && (
-          <div
-            className="callout-box"
-            role="alert"
-            data-testid="speaking-status-banner"
-          >
-            {statusMessage}
-          </div>
-        )}
-
-        <div className="stack-sm">
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={isLiveSpeakingUnavailable}
-            aria-describedby={`${baseId}-spk-submit-micro`}
-            data-testid="submit-speaking-button"
-          >
-            {locale === 'vi'
-              ? 'Phân tích lượt nói theo tiêu chí khả dụng'
-              : 'Evaluate speaking response with available capabilities'}
-          </button>
-          <span id={`${baseId}-spk-submit-micro`} className="microtext">
-            {isLiveSpeakingUnavailable
-              ? locale === 'vi'
-                ? 'Đang khóa nút gửi vì máy chủ Live sw-api-v1 chưa bật speaking.assessment; phần thu âm và nghe lại cục bộ phía trên vẫn hoạt động bình thường.'
-                : 'Disabled because the live sw-api-v1 server gates speaking.assessment; local microphone recording and playback above remain active.'
-              : locale === 'vi'
-                ? 'Chỉ gửi khi bạn chủ động bấm nút; khi thiếu âm thanh/Azure, tiêu chí P và điểm tổng thể giữ giá trị null.'
-                : 'Transmits only on explicit click; without audio and Azure Speech, P and overall estimate remain null.'}
-          </span>
-        </div>
-      </form>
+      </div>
 
       {assessment && (
         <AssessmentCritiqueSheet
@@ -1116,7 +1601,14 @@ export default function SpeakingDeskPage() {
           onPracticeAgain={() => {
             transcriptRef.current?.focus();
             if (typeof transcriptRef.current?.scrollIntoView === 'function') {
-              transcriptRef.current.scrollIntoView({ block: 'nearest' });
+              const reduced =
+                typeof window !== 'undefined' &&
+                typeof window.matchMedia === 'function' &&
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              transcriptRef.current.scrollIntoView({
+                behavior: reduced ? 'auto' : 'smooth',
+                block: 'nearest',
+              });
             }
           }}
         />

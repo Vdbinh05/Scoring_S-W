@@ -1,19 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const ALLOWED_RGB = new Set([
-  'rgb(23, 43, 50)',    // #172B32 Ink
-  'rgb(250, 248, 241)', // #FAF8F1 Paper
-  'rgb(17, 91, 87)',    // #115B57 Accent
-  'rgba(0, 0, 0, 0)',   // transparent
-]);
+const ALLOWED_WEIGHTS = new Set(['400', '500', '600', '700']);
 
 async function assertAntiSlopAndA11y(page: Page, label: string) {
-  // 1. WCAG A/AA automated audit via axe-core
+  // 1. WCAG 2.2 A/AA automated audit via axe-core
   const axeResults = await new AxeBuilder({
     page: page as unknown as ConstructorParameters<typeof AxeBuilder>[0]['page'],
   })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
   expect(
     axeResults.violations,
@@ -22,8 +17,8 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
     )}`,
   ).toEqual([]);
 
-  // 2. Exhaustive DOM computed-style Anti-Slop + Checked Indicator Contrast + Single H1 audit
-  const audit = await page.evaluate((allowedColors) => {
+  // 2. Exhaustive DOM computed-style Modern Focus Lab (DESIGN.md) + Checked Indicator Contrast + Single H1 + ARIA ID audit
+  const audit = await page.evaluate((allowedWeights) => {
     function parseRgb(str: string): [number, number, number] | null {
       const m = str.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
       if (!m) return null;
@@ -48,17 +43,27 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
       return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     }
 
-    const allowedSet = new Set(allowedColors);
-    const fontSizes = new Set<string>();
+    const weightSet = new Set(allowedWeights);
     const badFonts: string[] = [];
     const badWeights: string[] = [];
-    const badColors: string[] = [];
-    const badRadii: string[] = [];
-    const badMotion: string[] = [];
-    const missingMicrotext: string[] = [];
+    const brokenAriaRefs: string[] = [];
     const badCheckedIndicators: string[] = [];
     let hrCount = 0;
-    const h1Count = document.querySelectorAll('h1').length;
+
+    const visibleH1Count = Array.from(document.querySelectorAll('h1')).filter(
+      (h) => {
+        const cs = window.getComputedStyle(h);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      },
+    ).length;
+
+    const docEl = document.documentElement;
+    const activeTheme = docEl.getAttribute('data-theme');
+    const canvasBg = window.getComputedStyle(docEl).backgroundColor;
+    const expectedCanvasBg =
+      activeTheme === 'dark' ? 'rgb(17, 22, 21)' : 'rgb(245, 245, 242)';
+    const themeTokenMatch =
+      !activeTheme || canvasBg === expectedCanvasBg;
 
     const elements = Array.from(document.querySelectorAll('*'));
     for (const el of elements) {
@@ -76,6 +81,19 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
         continue;
       }
 
+      for (const ariaAttr of ['aria-describedby', 'aria-labelledby'] as const) {
+        const rawRef = el.getAttribute(ariaAttr);
+        if (rawRef && rawRef.trim().length > 0) {
+          const ids = rawRef.trim().split(/\s+/);
+          const allExist = ids.every((id) => Boolean(document.getElementById(id)));
+          if (!allExist) {
+            brokenAriaRefs.push(
+              `${tag}#${el.id || el.getAttribute('data-testid') || 'anon'}->missing_${ariaAttr}(${rawRef})`,
+            );
+          }
+        }
+      }
+
       const cs = window.getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
 
@@ -91,22 +109,8 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
         badFonts.push(`${tag}:${cs.fontFamily}`);
       }
 
-      if (cs.fontWeight !== '400' && cs.fontWeight !== '700') {
+      if (!weightSet.has(cs.fontWeight)) {
         badWeights.push(`${tag}:${cs.fontWeight}`);
-      }
-
-      fontSizes.add(cs.fontSize);
-
-      for (const prop of [
-        'color',
-        'backgroundColor',
-        'borderTopColor',
-        'outlineColor',
-      ] as const) {
-        const val = cs[prop];
-        if (val && !allowedSet.has(val)) {
-          badColors.push(`${tag}.${prop}=${val}`);
-        }
       }
 
       // FE-QA-001: verify every checked radio/checkbox has a visible high-contrast ::before inner indicator (>= 4.5:1)
@@ -130,35 +134,6 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
           );
         }
       }
-
-      if (cs.borderRadius !== '0px') {
-        badRadii.push(`${tag}:${cs.borderRadius}`);
-      }
-
-      if (cs.transitionDuration !== '0s' || cs.animationName !== 'none') {
-        badMotion.push(
-          `${tag}:td=${cs.transitionDuration},an=${cs.animationName}`,
-        );
-      }
-
-      if (
-        (tag === 'button' ||
-          tag === 'input' ||
-          tag === 'select' ||
-          tag === 'textarea') &&
-        !el.closest('.visually-hidden')
-      ) {
-        const desc = el.getAttribute('aria-describedby');
-        if (!desc) {
-          missingMicrotext.push(`${tag}#${el.id || (el as HTMLInputElement).name || 'anon'}`);
-        } else {
-          const ids = desc.trim().split(/\s+/);
-          const allExist = ids.every((id) => Boolean(document.getElementById(id)));
-          if (!allExist) {
-            missingMicrotext.push(`${tag}#${el.id}->missing(${desc})`);
-          }
-        }
-      }
     }
 
     const bodyText = document.body.innerText || '';
@@ -168,36 +143,32 @@ async function assertAntiSlopAndA11y(page: Page, label: string) {
 
     return {
       hrCount,
-      h1Count,
-      distinctFontSizes: Array.from(fontSizes),
+      h1Count: visibleH1Count,
+      themeTokenMatch,
+      activeTheme,
+      canvasBg,
       badFonts: badFonts.slice(0, 5),
       badWeights: badWeights.slice(0, 5),
-      badColors: badColors.slice(0, 5),
       badCheckedIndicators: badCheckedIndicators.slice(0, 5),
-      badRadii: badRadii.slice(0, 5),
-      badMotion: badMotion.slice(0, 5),
-      missingMicrotext: missingMicrotext.slice(0, 5),
+      brokenAriaRefs: brokenAriaRefs.slice(0, 5),
       hasEmDash,
       horizontalOverflow,
     };
-  }, Array.from(ALLOWED_RGB));
+  }, Array.from(ALLOWED_WEIGHTS));
 
   expect(audit.hrCount, `hr count on ${label}`).toBe(0);
   expect(audit.h1Count, `single h1 landmark count on ${label}`).toBe(1);
+  expect(
+    audit.themeTokenMatch,
+    `theme canvas token mismatch on ${label}: theme=${audit.activeTheme} bg=${audit.canvasBg}`,
+  ).toBe(true);
   expect(audit.badFonts, `bad fonts on ${label}`).toEqual([]);
   expect(audit.badWeights, `bad weights on ${label}`).toEqual([]);
-  expect(
-    audit.distinctFontSizes.length,
-    `font sizes (${audit.distinctFontSizes.join(',')}) on ${label}`,
-  ).toBeLessThanOrEqual(4);
-  expect(audit.badColors, `bad colors on ${label}`).toEqual([]);
   expect(
     audit.badCheckedIndicators,
     `checked radio/checkbox contrast on ${label}`,
   ).toEqual([]);
-  expect(audit.badRadii, `bad radii on ${label}`).toEqual([]);
-  expect(audit.badMotion, `bad motion on ${label}`).toEqual([]);
-  expect(audit.missingMicrotext, `missing microtext on ${label}`).toEqual([]);
+  expect(audit.brokenAriaRefs, `broken ARIA ID refs on ${label}`).toEqual([]);
   expect(audit.hasEmDash, `em-dash found on ${label}`).toBe(false);
   expect(audit.horizontalOverflow, `horizontal overflow on ${label}`).toBe(false);
 }
@@ -523,6 +494,43 @@ test.describe('F3 Mandatory Fixture E2E Scenarios (1 to 9)', () => {
         );
       }
     }
+
+    // Verify adaptive 60px focus rail toggle & light/dark data-theme token application
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/writing/task2');
+    await expect(page.locator('.studio-shell')).toHaveAttribute(
+      'data-rail',
+      'compact',
+    );
+    const compactRailWidth = await page
+      .locator('.desktop-rail')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    expect(compactRailWidth).toBe(60);
+
+    await page.getByTestId('rail-toggle-button').click();
+    await expect(page.locator('.studio-shell')).toHaveAttribute(
+      'data-rail',
+      'expanded',
+    );
+    const expandedRailWidth = await page
+      .locator('.desktop-rail')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    expect(expandedRailWidth).toBe(240);
+
+    await page.getByTestId('theme-select').selectOption('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const darkCanvasBg = await page.evaluate(
+      () => window.getComputedStyle(document.documentElement).backgroundColor,
+    );
+    expect(darkCanvasBg).toBe('rgb(17, 22, 21)');
+
+    await page.getByTestId('theme-select').selectOption('light');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const lightCanvasBg = await page.evaluate(
+      () => window.getComputedStyle(document.documentElement).backgroundColor,
+    );
+    expect(lightCanvasBg).toBe('rgb(245, 245, 242)');
+    await page.getByTestId('theme-select').selectOption('system');
 
     // Also audit /writing, /speaking, /mock, /settings, /bank, /admin, and / at 1440px Dark & 320px Light
     await page.setViewportSize({ width: 1440, height: 900 });

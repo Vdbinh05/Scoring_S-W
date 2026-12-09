@@ -441,6 +441,27 @@ describe('BE-001, INT-004, INT-005, INT-006, INT-007, INT-008: Capability Gates,
     }
   });
 
+  it('FE-OUTBOX-12-01: localizes payload_too_large accurately to 64 KiB (65.536 byte / 65,536 bytes) in VI and EN with zero 128 KB claim', () => {
+    const payloadErr = {
+      category: 'validation_error',
+      code: 'payload_too_large',
+      message: 'Request body exceeds 65536 byte limit.',
+    };
+
+    const viMsg = localizeApiErrorMessage(payloadErr, 'vi');
+    const enMsg = localizeApiErrorMessage(payloadErr, 'en');
+
+    expect(viMsg).toContain('64 KiB');
+    expect(viMsg).toContain('65.536');
+    expect(viMsg).toContain('(payload_too_large)');
+    expect(viMsg).not.toContain('128 KB');
+
+    expect(enMsg).toContain('64 KiB');
+    expect(enMsg).toContain('65,536');
+    expect(enMsg).toContain('(payload_too_large)');
+    expect(enMsg).not.toContain('128 KB');
+  });
+
   it('FE-004 (L-03 StrictMode): mount() -> teardown({ unmounting: true }) -> mount() keeps mic start & file upload alive while stopping late pre-teardown tracks', async () => {
     const snapshots: SpeakingCaptureSnapshot[] = [];
     let pendingPreTeardownResolve: ((s: MediaStreamLike) => void) | null = null;

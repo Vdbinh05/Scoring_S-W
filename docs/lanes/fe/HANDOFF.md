@@ -1,38 +1,34 @@
-# HANDOFF: Frontend Lane (`fix/fe-11b-01-resume-draft` — Campaign 11C `FE-11B-01` Repair)
+# HANDOFF: Frontend Lane (`overnight/fe` - Campaign 14 Modern Focus Lab Checkpoint)
 
 ## 1. Mục tiêu hiện tại
-- Khắc phục triệt để lỗi **`FE-11B-01` (P2)**: chức năng **Tiếp tục bản nháp (Continue Draft)** từ trang Tổng quan (`/`) mở sai đề bài (`wt2-urban-transit-01` thay vì `wt2-remote-work-02`) hoặc sai phần thi (mở Task 2 thay vì Task 1).
-- Nhánh thực thi cô lập: `fix/fe-11b-01-resume-draft` tách từ FE v3 base **`fd2f423245b93ba9d113b5ddbf06cb10dd74fdfa`** (`origin/overnight/fe`, `core.autocrlf=false`), không chạm tiến trình/workspace Chiến dịch 12 Backend đang chạy trên Máy 1.
-- Commit sửa mã & kiểm thử (`fe-11c.patch`, `144,711` bytes, SHA-256 `52d69bdf9ed366caa98fb98cd46feeb1f3bb1075a526097e97bfe06cbf57a5e0`): **`795e7cf54aa49c5f47d4a2bc5f306c284ed5be6d`**; đối chứng BE bất biến **`5612d57169c0f65871a35ed79d80968bd81824f3`** và hợp đồng `sw-api-v1` (`openapi.json` SHA-256 `64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`, consumed pin `21852273f6404962325db940439e6792bb1adfe8`, `examples.lock.json` `30/30`).
-- **Kết luận Chiến dịch 11C**: **`FE_11B_01=PASS`** (`TASK2_LOOPBACK=PASS`; chưa tuyên bố hoàn tất toàn bộ làn FE ngoài phạm vi `FE-11B-01`).
+- Chốt checkpoint tái thiết kế toàn diện giao diện Frontend IELTS AI Lab (`apps/web`) dành cho người học Gen Z Việt Nam theo hướng **Concept B - Modern Focus Lab** (`DESIGN.md`), thay thế hoàn toàn giao diện khung dây 3 màu cũ của bản `aba17999938f9934fa8b73261cc50c6c9c661c7b`.
+- **Trạng thái hợp đồng hiện tại**: Đang khóa và tuân thủ 100% **`sw-api-v1`** (`packages/contracts/openapi.json` SHA-256 `64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`, `examples.lock.json` `30/30`), chưa nâng cấp sang BE v2 và chưa triển khai Custom Practice.
+- Bảo toàn 100% bất biến nghiệp vụ và vòng đời đã kiểm chứng (`FE-11B-01` `R01-R10`, `FE-06-01`, `FE-06-02`, `FE-04B-01..03`, chống BOLA, BYOK write-only) và khắc phục `FE-OUTBOX-12-01` (`64 KiB` / `65,536 bytes`).
 
 ## 2. Vừa hoàn thành & Quyết định thiết kế
-- **Nguyên nhân gốc (`RC-1..RC-6`)**:
-  - `apps/web/src/app/page.tsx`: `resolvePracticeHref` làm rơi `task`, `module`, `promptId`, `mode` của bản nháp Writing (trả về `/writing/task2` hoặc `/writing` trần); trên `/writing/task2` (`fixedTask="task2"`), khi chọn `wt2-remote-work-02` (`general`), `moduleKind` cũ vẫn giữ `'academic'`.
-  - `apps/web/src/components/WritingDesk.tsx`: khởi tạo cứng `task2`/`academic`/`wt2-urban-transit-01`, chỉ đọc `mode` từ query mà bỏ qua `task`/`module`/`prompt`, tự ép mã đề lạ về `matchingPrompts[0]`, chạy hydrate Render #1 vào `task2`/`wt2-urban-transit-01` khi chuyển SPA từ `/` (`sessionLoading === false`), và thiếu đồng bộ `useSearchParams` + `popstate` khi Back/Forward.
-- **Giải pháp tối thiểu & Tệp thay đổi (`6` tệp mã/test trong commit `795e7cf54aa49c5f47d4a2bc5f306c284ed5be6d`)**:
-  - `apps/web/src/lib/nav-utils.ts`: bổ sung `buildWritingPracticeHref` (lấy `bankPrompt.task`/`bankPrompt.module` chuẩn từ `SYNTHETIC_QUESTION_BANK` để tương thích ngược cả nháp cũ lưu lệch `module`) và `resolveWritingDestination` kiểm chứng fail-closed `task`, `module`, `prompt`/`promptId`, `mode` và khóa tuyến `fixedTask="task2"`.
-  - `apps/web/src/app/page.tsx`: truyền đủ `{ promptId, module, mode }` trên thẻ `resume-draft-${d.task}-${d.promptId}` và chuẩn hóa microtext không tràn ở `320px` + `200%` zoom.
-  - `apps/web/src/components/WritingDesk.tsx`: bọc observer `<Suspense fallback={null}>` (`usePathname` + `useSearchParams` + `popstate`) giữ nguyên prerender tĩnh `11/11` tuyến Next.js 15; thực thi đúng thứ tự 6 bước (`pending` -> xác thực đích -> chốt `task`/`module` -> chốt `promptId` -> chốt actor scope -> hydrate nháp -> mở khóa editor, `activeScopeRef = null` khi `pending`/`invalid`); từ chối URL sai/mâu thuẫn bằng `invalid-destination-alert` (`role="alert"`) + `reset-valid-destination-button` với editor rỗng/khóa để bảo vệ tuyệt đối nháp đề mặc định trong `localStorage`; đồng bộ `moduleKind` khi đổi đề.
-  - `apps/web/tests/unit/remediation-11c-resume.test.ts`, `apps/web/tests/e2e/fe-11b-01-resume.spec.ts`, `apps/web/playwright.config.ts`: bổ sung `9` bài test đơn vị và `10` kịch bản Playwright HTTP-stub tất định `R01..R10` (`0` sleep tùy tiện).
-- **Bằng chứng RED -> GREEN & Toàn bộ cổng chất lượng**:
-  - **RED** trên FE v3 gốc (`fd2f423245b93ba9d113b5ddbf06cb10dd74fdfa`): `fe-11b-01-resume.spec.ts` exit `1` (`10/10` kịch bản `R01..R10` FAIL đúng triệu chứng gốc).
-  - **GREEN & Hồi quy**: `R01..R10` `10/10` `PASS` (exit `0`); `npm.cmd run lint` `PASS` (exit `0`); `npm.cmd run typecheck` `PASS` (exit `0`); Vitest **`48/48` `PASS`** (`7/7` tệp, `0` skip); `next build` **`11/11` tuyến tĩnh `PASS`** (`0` rò rỉ `127.0.0.1:8000` trên `28` tệp bundle, `tsconfig.json` nguyên vẹn SHA-256 `0066a38d...`); Playwright `fixture_e2e` **`5/5` `PASS`**; Playwright `http_stub_offline_e2e` **`22/22` `PASS`** (giữ nguyên `FE-06-01`, `FE-06-02`, `FE-04B-01/02/03`); `QA-03-ZOOM-01` (`320px` + `200%` font `32px`) **`PASS`** (`0` vi phạm `axe-core`, `scrollWidth = 320`); Loopback thật qua BE disposable `5612d57169c0f65871a35ed79d80968bd81824f3` (`36100 -> 36180` + SQLite worker) **`PASS`** cho cả Repro A (`wt2-remote-work-02` resume -> `201 -> 202 -> 200`, `1` dòng SQLite khớp nguyên văn) và Repro B (Task 1 Academic & General).
-  - **Review độc lập & Đối chiếu tồn kho 11B**: `Frontend Architect` duyệt `APPROVED` ở vòng 2 sau khi dọn sạch thư mục tạm `.next`; đối chiếu bảng 20 dòng của `REPORT-10` xác nhận `19/20` hash đích khớp và dòng 19 (`docs/lanes/fe/HANDOFF.md`) lệch do cập nhật sau snapshot (`7,430`B `124465e6...` so với bản commit `fd2f423` `6,988`B `d3da7d8a...`); tạo mới hoàn toàn manifest `docs/lanes/fe/campaign-11c/fe-11c-manifest.json`. Mã `HISTORICAL_EXIT_1_UNEXPLAINED` của Chiến dịch 10/11B giữ nguyên trạng thái chưa giải thích do thiếu raw log và patch gốc từ Máy 2.
+- **Hệ thống thiết kế Modern Focus Lab (`globals.css`, `layout.tsx`, `StudioIcons.tsx`)**:
+  - Tự host cặp font tiếng Việt + học thuật qua `next/font/google`: `Be Vietnam Pro` (`400/500/600/700`, UI song ngữ VI/EN) kết hợp `Source Serif 4` (`400/600`, đề bài và bài luận `lang="en"`, bề rộng đọc `<= 68ch`); `0` gói thư viện runtime mới (`package.json` giữ nguyên).
+  - Bảng màu ngữ nghĩa hai chế độ độc lập không đảo màu cơ học: Sáng (`Alabaster & Cotton Parchment` `#F5F5F2` / `#FFFFFF` / `#FCFBF8`, nhấn `#0F524B`) và Tối (`Deep Cedar-Charcoal Studio` `#111615` / `#171E1D` / `#1E2725`, nhấn `#2EA897`).
+- **Tái thiết kế trọn bộ 8 tuyến theo nguyên lý Operate vs Read**:
+  - `AppShell.tsx` & `page.tsx`: Rail trái thích ứng `240px <-> 60px` (tự thu gọn `60px` trên Writing/Speaking), thanh mobile `52px` + `<dialog>` có màn mờ `backdrop` và nút đóng; trang Tổng quan ưu tiên vùng **Tiếp tục bài đang viết** (`FE-11B-01` Task 1 & Task 2) ngay trên màn hình đầu.
+  - `WritingDesk.tsx` & `speaking/page.tsx`: Bàn viết 2 cột (Prompt Folio không cắt dòng + tờ giấy viết chủ đạo, thanh segmented 1 hàng, bộ đếm từ/đồng hồ duy nhất); phòng Speaking tách Cue Card Part 2 + đồng hồ chuẩn bị 60s/sổ nháp với buồng thu trung thực (không sóng âm giả, giữ `P = null` khi chưa nối Azure Speech).
+  - `AssessmentCritiqueSheet.tsx`, `DisputeDialog.tsx`, `bank/page.tsx`, `mock/page.tsx`, `settings/page.tsx`, `admin/page.tsx`, `i18n.ts`: Phiếu nhận xét 5 bước ưu tiên **Điểm bạn đã làm tốt**, tô sáng trích dẫn `<mark>` 2 mức giữ nguyên 100% vị trí Unicode/CRLF; chuẩn hóa thông báo `422 payload_too_large` đúng ngưỡng BE `64 KiB (65,536 bytes)` (`FE-OUTBOX-12-01`).
+- **Bằng chứng kiểm chứng trên đúng snapshot 19 tệp này**:
+  - `lint` `PASS`, `typecheck` `PASS`, Vitest `49/49` `PASS` (`7/7` tệp), `next build` `11/11` tuyến tĩnh `PASS` (`0` rò rỉ `127.0.0.1:8000`).
+  - Playwright `fixture_e2e` `5/5` `PASS`; `http_stub_offline_e2e` `22/22` `PASS` (`10/10` `FE-11B-01` `R01-R10` + `12/12` race/auth/offline); Responsive & WCAG 2.2 AA `194/194` `scrollWidth <= innerWidth` (gồm `320x720 @ 200%`), `0/34` lỗi `axe-core`; Loopback BE `5612d571` (`44100 -> 44180`, SQLite + worker) `13/13` `PASS`; Phê bình thị giác nội bộ 2 vòng (`VISUAL-REVIEW-14.md`) `PASS`.
 
 ## 3. Lối cụt đã thử nhưng FAIL (Cấm lặp lại)
-- Cấm dùng `core.autocrlf=true` trên Windows (làm hỏng byte LF/CRLF của `30/30` fixture `examples.lock.json`) hoặc giữ `.next*`/`next-env.d.ts`/`tsconfig.tsbuildinfo` làm bẩn cây làm việc.
-- Cấm đọc `window.location.search` bên trong `useEffect` của `useSearchParams()` khi chuyển SPA `<Link>` từ `/` (React chạy child effect trước `HistoryUpdater` của Next.js 15 nên đọc nhầm `""` cũ); phải lấy trực tiếp `usePathname()` + `useSearchParams()` cho điều hướng router và chỉ đọc `window.location` trong sự kiện `popstate`.
-- Cấm để `draftScope` rơi về `wt2-urban-transit-01` khi trạng thái đích đang `pending` hoặc `invalid` (gây hydrate sớm hoặc ghi đè mất bản nháp đề mặc định trong `localStorage`).
+- Cấm quay lại quy tắc khung dây F0 cũ (`border-radius: 0 !important`, khóa 3 màu, đảo màu tối cơ học, in mã kỹ thuật `code points [x, y]` / `[snake_case]` ra giao diện học viên) hoặc rơi sang AI SaaS slop (gradient tím, sao `✦`, sóng âm giả, streak/XP giả).
+- Cấm để `.table-wrapper` (`overflow-x: auto`) thiếu `position: relative`: các thẻ `.sr-only` (`position: absolute`) trong ô bảng sẽ làm phình `documentElement.scrollWidth` ở mức phóng chữ `320px @ 200%`.
+- Cấm dùng `core.autocrlf=true`, để sót `.next*`/`next-env.d.ts`/`tsconfig.tsbuildinfo`, hoặc sửa `tsconfig.json` trong commit.
 
 ## 4. Bước tiếp theo ngay lập tức
-1. Nghiệm thu độc lập nhánh `origin/fix/fe-11b-01-resume-draft` cùng bộ hồ sơ `docs/lanes/fe/campaign-11c/` (`REPORT-11C.md`, `FINDINGS-11C.json`, `HANDOFF-11C.md`, `fe-11c-manifest.json`, `SHA256-VERIFICATION-11C.md`).
-2. Lệnh kiểm chứng nhanh trong `apps/web`:
+1. **Tích hợp BE v2**: Đối chiếu và đồng bộ hợp đồng API v2 mới (OpenAPI + lock + client types) sau khi nhánh BE v2 được nghiệm thu độc lập.
+2. **Triển khai Custom Practice**: Xây dựng luồng tạo đề luyện tập tự chọn (Custom Practice) trên nền hệ thống thiết kế `Modern Focus Lab` (`DESIGN.md`) mà không phá vỡ bất biến `FE-11B-01` và `FE-06-01/02`.
+3. Lệnh kiểm chứng nhanh trong `apps/web` trước mọi thay đổi tiếp theo:
    - `npm.cmd run lint` ; `npm.cmd run typecheck` ; `npm.cmd test` ; `npm.cmd run build`
-   - `$env:PW_FIXTURE_PORT="36120"; npm.cmd run test:e2e`
-   - `$env:PW_STUB_PORT="36121"; $env:PW_STUB_API_URL="http://127.0.0.1:59991"; npm.cmd run test:e2e:stub`
-3. Chỉ merge vào `overnight/fe` sau khi chủ dự án/reviewer độc lập xác nhận `FE_11B_01=PASS` và hoàn tất đối chiếu với nhánh BE Chiến dịch 12.
 
 ## 5. Bug / Cảnh báo tồn đọng
-- **Lỗi `FE-11B-01`**: `0` lỗi P0/P1/P2 mở trong phạm vi resume nháp Writing (`FE_11B_01=PASS`); ghi chú P3 không chặn: so khớp chuỗi query thô giữa router/popstate vẫn an toàn và lũy đẳng với URL chuẩn `URLSearchParams`.
-- **Giới hạn & Cổng phụ thuộc BE giữ nguyên trung thực**: `POSTGRES_CONCURRENCY=NOT_TESTED` (SQLite không thay thế kiểm chứng khóa dòng PostgreSQL 16), `LIVE_PROVIDER=NOT_TESTED` (`0` khóa API đám mây), `IELTS_ACCURACY=not_measured` (dữ liệu `synthetic_input; not an accuracy measurement`), `DEPLOY=NOT_TESTED`, `HISTORICAL_EXIT_1=HISTORICAL_EXIT_1_UNEXPLAINED`; chấm live Task 1/Speaking/Mock calibrated và lịch sử đồng bộ server vẫn thuộc lộ trình BE/`sw-api-v2` (`BE-OUTBOX-01..05`); chưa kiểm micro vật lý, Firefox/Safari và screen reader hệ điều hành.
+- **P3 không chặn (`PERF-CLS-OVERVIEW-01`)**: Trên tuyến `/` ở chế độ fixture, chuyển tiếp client từ khung khôi phục phiên sang bảng đã đăng nhập đo được `CLS = 0.11852` (các tuyến học tập chính `/speaking` `0.00018`, `/settings` `0.00148`, `/bank` `0.00163`, `/writing/task2` `0.02973` đều rất thấp).
+- **Trạng thái tích hợp BE v2 & Custom Practice**: Chưa bắt đầu (`FE_V2_INTEGRATION=NOT_STARTED`, `CUSTOM_PRACTICE=NOT_STARTED`; hiện chỉ tương thích `sw-api-v1`).
+- **Giới hạn phạm vi kiểm chứng giữ nguyên trung thực**: `POSTGRES_CONCURRENCY=NOT_TESTED` (SQLite loopback không thay thế PostgreSQL 16 row-locks); `LIVE_PROVIDER=NOT_TESTED` (`0` khóa API đám mây); `IELTS_ACCURACY=not_measured`; `GEN_Z_USER_RESEARCH=internal_critique_only`.

@@ -3,9 +3,62 @@
 import React, { useId, useRef, useState } from 'react';
 import { useLab } from '@/components/LabProvider';
 import {
+  IconAlert,
+  IconCheck,
+  IconClose,
+  IconEye,
+  IconEyeOff,
+  IconInfo,
+} from '@/components/StudioIcons';
+import {
   AZURE_SPEECH_REGION_ALLOWLIST,
   type AllowedAzureRegion,
 } from '@/lib/fixture-engine';
+import { type UiLocale } from '@/lib/i18n';
+
+const AZURE_REGION_LABELS: Record<
+  AllowedAzureRegion,
+  { vi: string; en: string }
+> = {
+  southeastasia: {
+    vi: 'Đông Nam Á · southeastasia',
+    en: 'Southeast Asia · southeastasia',
+  },
+  eastasia: {
+    vi: 'Đông Á · eastasia',
+    en: 'East Asia · eastasia',
+  },
+  eastus: {
+    vi: 'Miền Đông Hoa Kỳ · eastus',
+    en: 'East US · eastus',
+  },
+  westus2: {
+    vi: 'Miền Tây Hoa Kỳ 2 · westus2',
+    en: 'West US 2 · westus2',
+  },
+  westeurope: {
+    vi: 'Tây Âu · westeurope',
+    en: 'West Europe · westeurope',
+  },
+  northeurope: {
+    vi: 'Bắc Âu · northeurope',
+    en: 'North Europe · northeurope',
+  },
+  australiaeast: {
+    vi: 'Miền Đông Úc · australiaeast',
+    en: 'Australia East · australiaeast',
+  },
+};
+
+function formatVerificationLabel(
+  verification: 'estimated' | 'verified',
+  locale: UiLocale,
+): string {
+  if (verification === 'verified') {
+    return locale === 'vi' ? 'Đã xác minh' : 'Verified';
+  }
+  return locale === 'vi' ? 'Ước tính' : 'Estimated';
+}
 
 export default function AiConnectionsSettingsPage() {
   const {
@@ -29,14 +82,11 @@ export default function AiConnectionsSettingsPage() {
 
   // Write-only BYOK input: cleared immediately after submit, NEVER persisted in browser storage or echoed!
   const [rawByokKey, setRawByokKey] = useState<string>('');
+  const [showByokKey, setShowByokKey] = useState<boolean>(false);
   const [region, setRegion] = useState<AllowedAzureRegion>('southeastasia');
   const [byokError, setByokError] = useState<string | null>(null);
   const [byokNotice, setByokNotice] = useState<string | null>(null);
   const [, setForceTick] = useState<number>(0);
-
-  const [fallbackProviderChoice, setFallbackProviderChoice] = useState<
-    'partial_transcript' | 'gemini_audio_consent'
-  >('partial_transcript');
 
   const exportDialogRef = useRef<HTMLDialogElement | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -77,12 +127,13 @@ export default function AiConnectionsSettingsPage() {
     const submittedSecret = rawByokKey;
     // CRITICAL SECURITY RULE: Clear raw key input immediately so it never lingers in state or DOM!
     setRawByokKey('');
+    setShowByokKey(false);
 
     if (adapterMode === 'live') {
       const msg =
         locale === 'vi'
-          ? 'Máy chủ sw-api-v1 hiện chưa mở route lưu BYOK trực tuyến. Khóa bạn vừa nhập đã được xóa ngay khỏi bộ nhớ trình duyệt và không hề lưu vào localStorage.'
-          : 'The sw-api-v1 backend has not enabled the BYOK vault route yet. Your entered key was immediately wiped from memory and never written to browser storage.';
+          ? 'Dịch vụ lưu khóa BYOK trực tuyến hiện chưa mở trên máy chủ sw-api-v1. Khóa bạn vừa nhập đã được xóa ngay khỏi bộ nhớ trình duyệt và không ghi vào bộ nhớ thiết bị.'
+          : 'The sw-api-v1 backend has not enabled the online BYOK vault route yet. Your entered key was immediately wiped from memory and never written to browser storage.';
       setByokNotice(msg);
       announceAssertive(msg);
       return;
@@ -100,8 +151,8 @@ export default function AiConnectionsSettingsPage() {
     void refreshCapabilities();
     const okMsg =
       locale === 'vi'
-        ? `Đã cập nhật khóa viết-một-chiều cho vùng ${res.record.region}. Máy chủ chỉ trả về bản che ${res.record.maskedKey}.`
-        : `Stored write-only BYOK key for region ${res.record.region}. Only server mask ${res.record.maskedKey} is retained.`;
+        ? `Đã lưu khóa Azure Speech một chiều cho vùng ${res.record.region}. Hệ thống chỉ giữ bản che ${res.record.maskedKey}.`
+        : `Saved write-only Azure Speech key for region ${res.record.region}. Only server mask ${res.record.maskedKey} is retained.`;
     setByokNotice(okMsg);
     announcePolite(okMsg);
   };
@@ -112,8 +163,8 @@ export default function AiConnectionsSettingsPage() {
     setForceTick((t) => t + 1);
     const msg =
       locale === 'vi'
-        ? 'Kiểm tra kết nối thành công (đã cộng 1 lượt vào bộ đếm ước tính của khóa cá nhân).'
-        : 'Connection probe succeeded (recorded 1 unit under personal BYOK usage).';
+        ? 'Kiểm tra kết nối thành công (đã ghi nhận 1 lượt vào bộ đếm ước tính của khóa cá nhân).'
+        : 'Connection check succeeded (recorded 1 unit under personal key usage).';
     setByokNotice(msg);
     announcePolite(msg);
   };
@@ -125,8 +176,8 @@ export default function AiConnectionsSettingsPage() {
     void refreshCapabilities();
     const msg =
       locale === 'vi'
-        ? 'Đã ngắt kết nối khóa Azure Speech cá nhân cho tài khoản này.'
-        : 'Disconnected personal Azure Speech key for this account.';
+        ? 'Đã ngắt kết nối khóa Azure Speech cá nhân. Phòng luyện Speaking tự động quay về chế độ nhận xét nội dung qua bản chép lời.'
+        : 'Disconnected personal Azure Speech key. Speaking Studio automatically returns to transcript-based content feedback.';
     setByokNotice(msg);
     announcePolite(msg);
   };
@@ -141,8 +192,8 @@ export default function AiConnectionsSettingsPage() {
       : [];
     const msg =
       locale === 'vi'
-        ? `Trạng thái trung thực: Route xuất toàn bộ dữ liệu phía máy chủ (account.export) hiện chưa hỗ trợ trong sw-api-v1. Đã tổng hợp ${localDrafts.length} bản nháp cục bộ và ${localHistory.length} mục lịch sử cục bộ của riêng tài khoản này mà không báo thành công giả phía server.`
-        : `Honest capability status: Server-side archive export (account.export) is not yet enabled in sw-api-v1. Prepared ${localDrafts.length} local draft(s) and ${localHistory.length} local history item(s) on this device without claiming fake server export completion.`;
+        ? `Trạng thái thực tế: Cổng xuất hồ sơ lưu trữ phía máy chủ (account.export) hiện chưa mở trong sw-api-v1. Đã kiểm kê ${localDrafts.length} bản nháp và ${localHistory.length} mục lịch sử lưu trên trình duyệt này của tài khoản hiện tại (không báo hoàn tất giả phía máy chủ).`
+        : `Capability status: Server-side archive export (account.export) is not enabled in sw-api-v1. Counted ${localDrafts.length} local draft(s) and ${localHistory.length} local history record(s) on this device without claiming fake server export completion.`;
     setPrivacyActionResult(msg);
     announcePolite(msg);
   };
@@ -157,404 +208,48 @@ export default function AiConnectionsSettingsPage() {
     setDefaultCloudConsent(false);
     const msg =
       locale === 'vi'
-        ? 'Đã xóa sạch bản nháp, sự đồng ý mặc định, sổ từ vựng và lịch sử cục bộ của đúng phạm vi phiên hiện tại trên trình duyệt này (giữ nguyên dữ liệu của tài khoản khác). Lưu ý trung thực: Xóa tài khoản vĩnh viễn trên DB máy chủ hiện ở trạng thái capability_unavailable trên sw-api-v1.'
-        : 'Wiped local browser drafts, consent preference, vocabulary notes, and history strictly for the current session scope on this device (other accounts untouched). Honest status: Server database account erasure is currently capability_unavailable on sw-api-v1.';
+        ? 'Đã xóa sạch bản nháp, tùy chọn đồng ý, sổ từ vựng và lịch sử cục bộ của tài khoản hiện tại trên trình duyệt này (dữ liệu của tài khoản khác vẫn nguyên vẹn). Lưu ý: Chức năng xóa tài khoản trên cơ sở dữ liệu máy chủ hiện chưa mở (capability_unavailable) trong sw-api-v1.'
+        : 'Cleared local browser drafts, consent preference, vocabulary notes, and history strictly for the active session scope on this device (other accounts untouched). Note: Server database account erasure is currently capability_unavailable in sw-api-v1.';
     setPrivacyActionResult(msg);
     announceAssertive(msg);
   };
 
   return (
-    <div className="stack-lg" data-testid="ai-connections-page">
-      <header className="stack-sm">
+    <div
+      className="stack-lg"
+      style={{ width: '100%', maxWidth: '64rem', minInlineSize: 0 }}
+      data-testid="ai-connections-page"
+    >
+      <header className="stack-xs">
         <h1>
           {locale === 'vi'
-            ? 'Kết nối AI, Hạn mức & Quyền riêng tư dữ liệu'
-            : 'AI Connections, Quota Ledger & Data Privacy'}
+            ? 'Kết nối & Quyền riêng tư'
+            : 'Connections & Privacy'}
         </h1>
-        <p>
+        <p className="field-hint" style={{ fontSize: 'var(--text-body)' }}>
           {locale === 'vi'
-            ? 'Tách bạch rõ hạn mức dùng chung của nhóm và khóa BYOK cá nhân của riêng từng tài khoản; không hứa hẹn 5 giờ Pronunciation Assessment đảm bảo.'
-            : 'Strictly separates shared cohort quota from user-owned BYOK keys, without promising guaranteed 5-hour free Pronunciation Assessment quotas.'}
+            ? 'Mọi bản nháp và sổ từ vựng đều nằm riêng trên thiết bị cho tới khi bạn bấm gửi bài chấm. Quản lý sự đồng ý gửi dữ liệu, kết nối khóa Azure Speech tùy chọn và hạn mức tại đây.'
+            : 'Your drafts and vocabulary notes stay private on this device until you submit a response for feedback. Manage scoring consent, optional Azure Speech audio, and usage below.'}
         </p>
       </header>
 
-      {/* Personal Azure Speech BYOK Section */}
+      {/* 1. Privacy & Cloud Scoring Consent */}
       <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-byok-heading`}
+        className="sheet-card stack-md"
+        aria-labelledby={`${baseId}-priv-consent-h`}
       >
-        <h2 id={`${baseId}-byok-heading`}>
-          {locale === 'vi'
-            ? 'Khóa Azure Speech cá nhân (BYOK Write-Only)'
-            : 'Personal Azure Speech BYOK (Write-Only Input)'}
-        </h2>
-
-        <div className="callout-box stack-sm" data-testid="byok-mask-readout">
-          <span>
-            {locale === 'vi' ? 'Trạng thái hiện tại:' : 'Current status:'}{' '}
-            <strong>
-              {byokStatus.configured
-                ? `${locale === 'vi' ? 'Đã kết nối' : 'Connected'} (${byokStatus.region})`
-                : locale === 'vi'
-                  ? 'Chưa kết nối khóa cá nhân'
-                  : 'No personal key connected'}
-            </strong>
-          </span>
-          {byokStatus.maskedKey && (
-            <small>
-              {locale === 'vi'
-                ? 'Bản che từ máy chủ (không bao giờ hiển thị lại khóa gốc): '
-                : 'Server mask (raw key is never echoed back): '}
-              <strong data-testid="byok-masked-value">
-                {byokStatus.maskedKey}
-              </strong>
-            </small>
-          )}
-        </div>
-
-        <form onSubmit={handleSaveOrRotateByok} noValidate className="stack-md">
-          <div className="row-wrap">
-            <div className="field-group" style={{ flex: '1 1 16rem' }}>
-              <label htmlFor={`${baseId}-azure-region`} className="field-label">
-                {locale === 'vi'
-                  ? 'Vùng máy chủ Azure cho phép (Region Allowlist)'
-                  : 'Allowed Azure Speech Region'}
-              </label>
-              <select
-                id={`${baseId}-azure-region`}
-                name="azure_region"
-                value={region}
-                onChange={(e) => setRegion(e.target.value as AllowedAzureRegion)}
-                aria-describedby={`${baseId}-region-micro`}
-                data-testid="byok-region-select"
-              >
-                {AZURE_SPEECH_REGION_ALLOWLIST.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-              <span id={`${baseId}-region-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Chỉ chấp nhận các vùng Azure Speech hợp lệ trong danh sách kiểm soát.'
-                  : 'Restricted to allowlisted Azure Speech regions.'}
-              </span>
-            </div>
-
-            <div className="field-group" style={{ flex: '2 1 20rem' }}>
-              <label htmlFor={`${baseId}-azure-key`} className="field-label">
-                {byokStatus.configured
-                  ? locale === 'vi'
-                    ? 'Nhập khóa mới để xoay vòng (Rotate write-only key)'
-                    : 'Enter new key to rotate (Write-only)'
-                  : locale === 'vi'
-                    ? 'Nhập khóa Azure Speech (Write-only, tối thiểu 16 ký tự)'
-                    : 'Enter Azure Speech key (Write-only, 16+ chars)'}
-              </label>
-              <input
-                id={`${baseId}-azure-key`}
-                name="azure_byok_write_only"
-                type="password"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={rawByokKey}
-                aria-invalid={byokError ? 'true' : 'false'}
-                aria-describedby={
-                  byokError
-                    ? `${baseId}-key-micro ${baseId}-byok-err`
-                    : `${baseId}-key-micro`
-                }
-                onChange={(e) => {
-                  setRawByokKey(e.target.value);
-                  if (byokError && e.target.value.trim().length >= 16) {
-                    setByokError(null);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                  }
-                }}
-                data-testid="byok-key-input"
-              />
-              <span id={`${baseId}-key-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Ô nhập sẽ tự xóa trắng ngay khi bấm Lưu; khóa gốc không bao giờ lưu vào localStorage, log hay hiển thị lại.'
-                  : 'Input clears immediately upon submission; the raw key is never stored in browser storage, logged, or shown again.'}
-              </span>
-            </div>
-          </div>
-
-          {byokError && (
-            <div
-              id={`${baseId}-byok-err`}
-              className="field-error"
-              role="alert"
-              data-testid="byok-error"
-            >
-              {byokError}
-            </div>
-          )}
-          {byokNotice && (
-            <div className="callout-box" role="status" data-testid="byok-notice">
-              {byokNotice}
-            </div>
-          )}
-
-          <div className="row-wrap">
-            <div className="stack-sm">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                aria-describedby={`${baseId}-save-byok-micro`}
-                data-testid="byok-save-button"
-              >
-                {byokStatus.configured
-                  ? locale === 'vi'
-                    ? 'Xoay vòng khóa (Rotate Key)'
-                    : 'Rotate Key'
-                  : locale === 'vi'
-                    ? 'Lưu khóa viết-một-chiều'
-                    : 'Save write-only key'}
-              </button>
-              <span id={`${baseId}-save-byok-micro`} className="microtext">
-                {locale === 'vi'
-                  ? 'Chỉ áp dụng cho riêng tài khoản đang đăng nhập của bạn.'
-                  : 'Scoped strictly to your own signed-in user account.'}
-              </span>
-            </div>
-
-            {byokStatus.configured && (
-              <>
-                <div className="stack-sm">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={handleTestByok}
-                    aria-describedby={`${baseId}-test-byok-micro`}
-                    data-testid="byok-test-button"
-                  >
-                    {locale === 'vi'
-                      ? 'Kiểm tra kết nối (Test Connection)'
-                      : 'Test Connection'}
-                  </button>
-                  <span id={`${baseId}-test-byok-micro`} className="microtext">
-                    {locale === 'vi'
-                      ? 'Cảnh báo: Thao tác kiểm tra gửi yêu cầu thật và có thể tính vào hạn mức Azure của bạn.'
-                      : 'Notice: Testing sends a probe request and may consume a small unit of your Azure quota.'}
-                  </span>
-                </div>
-
-                <div className="stack-sm">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={handleDisconnectByok}
-                    aria-describedby={`${baseId}-disc-byok-micro`}
-                    data-testid="byok-disconnect-button"
-                  >
-                    {locale === 'vi'
-                      ? 'Ngắt kết nối khóa (Disconnect)'
-                      : 'Disconnect Key'}
-                  </button>
-                  <span id={`${baseId}-disc-byok-micro`} className="microtext">
-                    {locale === 'vi'
-                      ? 'Gỡ bỏ liên kết khóa khỏi tài khoản và quay về chế độ luyện nội dung không phát âm.'
-                      : 'Removes key binding and reverts Speaking to partial content-only feedback.'}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-        </form>
-      </section>
-
-      {/* No-Azure Fallback Mode Selection */}
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-fallback-h`}
-      >
-        <h2 id={`${baseId}-fallback-h`}>
-          {locale === 'vi'
-            ? 'Chế độ luyện Speaking khi không có Azure Speech'
-            : 'Speaking Fallback When Azure Speech Is Absent'}
-        </h2>
-        <fieldset
-          className="control-fieldset"
-          aria-describedby={`${baseId}-fb-micro`}
-        >
-          <legend>
+        <div className="stack-xs">
+          <h2 id={`${baseId}-priv-consent-h`}>
             {locale === 'vi'
-              ? 'Chọn phương án dự phòng trung thực'
-              : 'Select honest practice fallback'}
-          </legend>
-          <div className="stack-sm">
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="no_azure_fallback"
-                value="partial_transcript"
-                checked={fallbackProviderChoice === 'partial_transcript'}
-                onChange={() => setFallbackProviderChoice('partial_transcript')}
-                aria-describedby={`${baseId}-fb-micro`}
-              />
-              <span>
-                {locale === 'vi'
-                  ? 'Luyện một phần qua bản chép lời (chấm FC, LR, GRA; giữ P = null)'
-                  : 'Partial practice via transcript (evaluates FC, LR, GRA; keeps P = null)'}
-              </span>
-            </label>
-            <label className="choice-item">
-              <input
-                type="radio"
-                name="no_azure_fallback"
-                value="gemini_audio_consent"
-                checked={fallbackProviderChoice === 'gemini_audio_consent'}
-                onChange={() => setFallbackProviderChoice('gemini_audio_consent')}
-                aria-describedby={`${baseId}-fb-micro`}
-              />
-              <span>
-                {locale === 'vi'
-                  ? 'Dùng Gemini Audio để tách lời & nhận xét nội dung khi capability sẵn sàng và có sự đồng ý đám mây'
-                  : 'Use Gemini audio transcription & content feedback when capability and cloud consent allow'}
-              </span>
-            </label>
-          </div>
-          <span id={`${baseId}-fb-micro`} className="microtext">
+              ? 'Quyền riêng tư & Sự đồng ý gửi bài chấm'
+              : 'Privacy & Cloud Scoring Consent'}
+          </h2>
+          <p className="field-hint">
             {locale === 'vi'
-              ? 'Không có gói miễn phí nào đảm bảo chắc chắn 5 giờ Pronunciation Assessment cho mọi khu vực/tài khoản; ứng dụng luôn hiển thị đúng capability thực tế.'
-              : 'No free tier guarantees 5 hours of Pronunciation Assessment across all accounts or regions; availability is always read from runtime capabilities.'}
-          </span>
-        </fieldset>
-      </section>
-
-      {/* Separated Shared vs Personal Quota Ledger */}
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-quota-h`}
-      >
-        <h2 id={`${baseId}-quota-h`}>
-          {locale === 'vi'
-            ? 'Sổ theo dõi hạn mức tách biệt: Dùng chung (Shared) & Cá nhân (Personal)'
-            : 'Separated Quota Ledger: Shared Cohort vs Personal BYOK'}
-        </h2>
-
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby={`${baseId}-quota-cap`}
-          className="table-wrapper"
-        >
-          <table className="data-table" data-testid="quota-ledger-table">
-            <caption id={`${baseId}-quota-cap`}>
-              {locale === 'vi'
-                ? 'Trạng thái hạn mức và mức độ xác minh (estimated / verified / reset unknown)'
-                : 'Quota buckets and verification status (estimated / verified / reset unknown)'}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">{locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}</th>
-                <th scope="col">{locale === 'vi' ? 'Đã dùng' : 'Used'}</th>
-                <th scope="col">{locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}</th>
-                <th scope="col">{locale === 'vi' ? 'Khả dụng' : 'Available'}</th>
-                <th scope="col">{locale === 'vi' ? 'Mức xác minh' : 'Verification'}</th>
-                <th scope="col">{locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th
-                  scope="row"
-                  data-label={locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}
-                >
-                  {locale === 'vi'
-                    ? 'Hạn mức nhóm dùng chung (Shared)'
-                    : 'Shared Cohort Pool'}
-                </th>
-                <td
-                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
-                  className="tabular-readout"
-                >
-                  {adapterMode === 'fixture' ? quota.shared.used : 'unknown'}
-                </td>
-                <td
-                  data-label={locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}
-                  className="tabular-readout"
-                >
-                  {adapterMode === 'fixture' ? quota.shared.reserved : 'unknown'}
-                </td>
-                <td
-                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
-                  className="tabular-readout"
-                >
-                  {adapterMode === 'fixture' ? quota.shared.available : 'unknown'}
-                </td>
-                <td data-label={locale === 'vi' ? 'Mức xác minh' : 'Verification'}>
-                  {quota.shared.verification}
-                </td>
-                <td data-label={locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}>
-                  {quota.shared.resetAt ?? 'reset unknown'}
-                </td>
-              </tr>
-              <tr>
-                <th
-                  scope="row"
-                  data-label={locale === 'vi' ? 'Nguồn hạn mức' : 'Bucket'}
-                >
-                  {locale === 'vi'
-                    ? 'Khóa BYOK cá nhân (Personal)'
-                    : 'Personal BYOK Key'}
-                </th>
-                <td
-                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
-                  className="tabular-readout"
-                >
-                  {adapterMode === 'fixture' ? quota.personalByok.used : 'unknown'}
-                </td>
-                <td
-                  data-label={locale === 'vi' ? 'Đang giữ chỗ' : 'Reserved'}
-                  className="tabular-readout"
-                >
-                  {adapterMode === 'fixture'
-                    ? quota.personalByok.reserved
-                    : 'unknown'}
-                </td>
-                <td
-                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
-                  className="tabular-readout"
-                >
-                  {quota.personalByok.available ?? 'external billing (unknown)'}
-                </td>
-                <td data-label={locale === 'vi' ? 'Mức xác minh' : 'Verification'}>
-                  {quota.personalByok.verification}
-                </td>
-                <td data-label={locale === 'vi' ? 'Chu kỳ đặt lại' : 'Reset Window'}>
-                  {quota.personalByok.resetAt ?? 'reset unknown'}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+              ? 'Trong lúc bạn đang gõ bài viết hoặc ghi chú từ khóa Speaking, dữ liệu chỉ lưu cục bộ trên trình duyệt này. Nội dung bài làm chỉ được gửi tới dịch vụ phân tích khi bạn xác nhận nộp bài.'
+              : 'While you compose an essay or jot down Speaking notes, your work stays locally saved in this browser. Submissions are sent for rubric analysis only when you explicitly confirm.'}
+          </p>
         </div>
-
-        <small>
-          {locale === 'vi'
-            ? `Số nhà cung cấp khai báo trong capabilities hiện tại: ${capabilities?.providers.length ?? 0}.`
-            : `Providers reported by capabilities endpoint: ${capabilities?.providers.length ?? 0}.`}
-        </small>
-      </section>
-
-      {/* Explicit Consent & Confirmed Data Export / Account Delete */}
-      <section
-        className="surface-box stack-md"
-        aria-labelledby={`${baseId}-priv-h`}
-      >
-        <h2 id={`${baseId}-priv-h`}>
-          {locale === 'vi'
-            ? 'Sự đồng ý đám mây rõ ràng & Quyền xuất / xóa dữ liệu'
-            : 'Explicit Cloud Consent, Data Export & Erasure'}
-        </h2>
 
         <div className="field-group">
           <label className="choice-item" htmlFor={`${baseId}-global-consent`}>
@@ -569,66 +264,577 @@ export default function AiConnectionsSettingsPage() {
             />
             <span>
               {locale === 'vi'
-                ? 'Cho phép mặc định tích sẵn ô gửi văn bản/âm thanh tới provider chấm điểm (mặc định TẮT fail-closed; kiểm tra lại trên từng lần nộp)'
-                : 'Default-enable cloud processing consent on submission desks (fail-closed OFF by default; verified per submission)'}
+                ? 'Cho phép mặc định tích sẵn ô đồng ý gửi bài chấm trên bàn học (luôn kiểm tra lại trên từng lần nộp)'
+                : 'Default-enable cloud processing consent on practice desks (always verified on each submission)'}
             </span>
           </label>
-          <span id={`${baseId}-gc-micro`} className="microtext">
+          <span id={`${baseId}-gc-micro`} className="field-hint">
             {locale === 'vi'
-              ? 'Lưu cục bộ riêng theo từng tài khoản trên trình duyệt này; hợp đồng sw-api-v1 kiểm tra trường consent.cloud_text trực tiếp trên từng yêu cầu nộp bài (chưa có API lưu consent toàn cục phía máy chủ).'
-              : 'Stored locally per user scope in this browser; sw-api-v1 enforces consent.cloud_text on each individual submission request (no server-persisted global consent endpoint exists).'}
+              ? 'Mặc định tắt để bạn chủ động kiểm soát; tùy chọn này chỉ lưu riêng cho tài khoản của bạn trên thiết bị hiện tại.'
+              : 'Off by default so you stay in control; stored privately per account in this browser.'}
+          </span>
+        </div>
+      </section>
+
+      {/* 2. Optional Personal Azure Speech Connection */}
+      <section
+        className="sheet-card stack-md"
+        aria-labelledby={`${baseId}-byok-heading`}
+      >
+        <div className="row-between">
+          <div className="stack-xs">
+            <h2 id={`${baseId}-byok-heading`}>
+              {locale === 'vi'
+                ? 'Kết nối Azure Speech cá nhân'
+                : 'Personal Azure Speech Connection'}
+            </h2>
+            <small>
+              {locale === 'vi'
+                ? 'Tiện ích bổ sung dành cho phân tích Phát âm (Pronunciation) từ âm thanh; không bắt buộc khi luyện Writing hoặc luyện nội dung Speaking.'
+                : 'Optional add-on for acoustic Pronunciation assessment; never required for Writing or transcript-based Speaking practice.'}
+            </small>
+          </div>
+          <span className="status-badge status-badge--neutral">
+            {locale === 'vi' ? 'Tùy chọn · Optional' : 'Optional Add-On'}
           </span>
         </div>
 
-        <div className="row-wrap">
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn"
-              disabled={sessionLoading}
-              onClick={() => exportDialogRef.current?.showModal()}
-              aria-describedby={`${baseId}-exp-micro`}
-              data-testid="open-export-dialog-button"
+        <div
+          className="parchment-card stack-xs"
+          style={{ padding: 'var(--space-4)' }}
+          data-testid="byok-mask-readout"
+        >
+          <div className="row-between">
+            <span style={{ fontWeight: 500 }}>
+              {locale === 'vi' ? 'Trạng thái kết nối:' : 'Connection status:'}
+            </span>
+            <span
+              className={
+                byokStatus.configured
+                  ? 'status-badge status-badge--success'
+                  : 'status-badge status-badge--neutral'
+              }
             >
-              {locale === 'vi'
-                ? 'Yêu cầu xuất dữ liệu cá nhân'
-                : 'Request personal data export'}
-            </button>
-            <span id={`${baseId}-exp-micro`} className="microtext">
-              {locale === 'vi'
-                ? 'Mở hộp thoại xác nhận và báo rõ trạng thái hỗ trợ thật của máy chủ.'
-                : 'Opens confirmation dialog and reports honest backend capability status.'}
+              {byokStatus.configured ? (
+                <>
+                  <IconCheck size={14} />
+                  <span>
+                    {locale === 'vi'
+                      ? `Đã kết nối (${byokStatus.region})`
+                      : `Connected (${byokStatus.region})`}
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {locale === 'vi'
+                    ? 'Chưa gắn khóa cá nhân'
+                    : 'No personal key connected'}
+                </span>
+              )}
             </span>
           </div>
 
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn"
-              disabled={sessionLoading}
-              onClick={() => deleteDialogRef.current?.showModal()}
-              aria-describedby={`${baseId}-del-micro`}
-              data-testid="open-delete-dialog-button"
-            >
+          {byokStatus.maskedKey ? (
+            <small>
               {locale === 'vi'
-                ? 'Xóa dữ liệu cục bộ / Yêu cầu xóa tài khoản'
-                : 'Clear local data / Request account deletion'}
-            </button>
-            <span id={`${baseId}-del-micro`} className="microtext">
+                ? 'Bản che xác nhận (khóa gốc không bao giờ hiển thị lại): '
+                : 'Confirmed mask (raw key is never shown again): '}
+              <strong
+                className="tabular-nums"
+                data-testid="byok-masked-value"
+              >
+                {byokStatus.maskedKey}
+              </strong>
+            </small>
+          ) : (
+            <small>
               {locale === 'vi'
-                ? 'Chỉ mở khi phiên đã xác thực xong; chỉ xóa phạm vi tài khoản hiện tại, không đụng tới tài khoản khác.'
-                : 'Disabled during session hydration; wipes only the active scope without touching other users.'}
-            </span>
+                ? 'Khi chưa gắn khóa Azure Speech, phòng luyện Speaking vẫn chấm đầy đủ Độ trôi chảy (FC), Từ vựng (LR) và Ngữ pháp (GRA) qua bản chép lời và để trống trung thực tiêu chí Phát âm (P).'
+                : 'Without a personal Azure Speech key, Speaking Studio still evaluates Fluency (FC), Vocabulary (LR), and Grammar (GRA) via transcript while leaving Pronunciation (P) honestly unscored.'}
+            </small>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveOrRotateByok} noValidate className="stack-md">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                'repeat(auto-fit, minmax(min(100%, 15rem), 1fr))',
+              gap: 'var(--space-3)',
+              alignItems: 'start',
+            }}
+          >
+            <div className="field-group">
+              <label htmlFor={`${baseId}-azure-region`} className="field-label">
+                {locale === 'vi'
+                  ? 'Vùng máy chủ Azure Speech'
+                  : 'Azure Speech Region'}
+              </label>
+              <select
+                id={`${baseId}-azure-region`}
+                name="azure_region"
+                value={region}
+                onChange={(e) => setRegion(e.target.value as AllowedAzureRegion)}
+                aria-describedby={`${baseId}-region-micro`}
+                data-testid="byok-region-select"
+              >
+                {AZURE_SPEECH_REGION_ALLOWLIST.map((r) => (
+                  <option key={r} value={r}>
+                    {AZURE_REGION_LABELS[r][locale]}
+                  </option>
+                ))}
+              </select>
+              <span id={`${baseId}-region-micro`} className="field-hint">
+                {locale === 'vi'
+                  ? 'Chọn đúng vùng tài nguyên Speech trên cổng Azure của bạn.'
+                  : 'Match the region of your Speech resource in Azure.'}
+              </span>
+            </div>
+
+            <div className="field-group">
+              <label htmlFor={`${baseId}-azure-key`} className="field-label">
+                {byokStatus.configured
+                  ? locale === 'vi'
+                    ? 'Đổi khóa Azure Speech mới (nhập một chiều)'
+                    : 'Rotate Azure Speech key (write-only)'
+                  : locale === 'vi'
+                    ? 'Khóa Azure Speech (nhập một chiều, từ 16 ký tự)'
+                    : 'Azure Speech key (write-only, 16+ characters)'}
+              </label>
+              <div className="input-with-action">
+                <input
+                  id={`${baseId}-azure-key`}
+                  name="azure_byok_write_only"
+                  type={showByokKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={rawByokKey}
+                  aria-invalid={byokError ? 'true' : 'false'}
+                  aria-describedby={
+                    byokError
+                      ? `${baseId}-key-micro ${baseId}-byok-err`
+                      : `${baseId}-key-micro`
+                  }
+                  onChange={(e) => {
+                    setRawByokKey(e.target.value);
+                    if (byokError && e.target.value.trim().length >= 16) {
+                      setByokError(null);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                    }
+                  }}
+                  data-testid="byok-key-input"
+                />
+                <button
+                  type="button"
+                  className="input-inline-btn"
+                  onClick={() => setShowByokKey((prev) => !prev)}
+                  aria-label={
+                    showByokKey
+                      ? locale === 'vi'
+                        ? 'Ẩn ký tự khóa đang nhập'
+                        : 'Hide entered key characters'
+                      : locale === 'vi'
+                        ? 'Hiện ký tự khóa đang nhập'
+                        : 'Show entered key characters'
+                  }
+                  aria-describedby={`${baseId}-toggle-key-m`}
+                >
+                  {showByokKey ? (
+                    <IconEyeOff size={16} />
+                  ) : (
+                    <IconEye size={16} />
+                  )}
+                  <span>
+                    {showByokKey
+                      ? locale === 'vi'
+                        ? 'Ẩn'
+                        : 'Hide'
+                      : locale === 'vi'
+                        ? 'Hiện'
+                        : 'Show'}
+                  </span>
+                </button>
+                <span id={`${baseId}-toggle-key-m`} className="sr-only">
+                  {locale === 'vi'
+                    ? 'Chỉ hiện tạm thời nội dung bạn đang gõ trước khi bấm Lưu.'
+                    : 'Temporarily reveals characters being typed before saving.'}
+                </span>
+              </div>
+              <span id={`${baseId}-key-micro`} className="field-hint">
+                {locale === 'vi'
+                  ? 'Ô nhập tự xóa trắng ngay khi bấm Lưu; khóa gốc không bao giờ ghi vào bộ nhớ trình duyệt hay hiển thị lại.'
+                  : 'Clears immediately on save; your raw key is never stored in browser storage, logged, or echoed back.'}
+              </span>
+            </div>
           </div>
+
+          {byokError && (
+            <div
+              id={`${baseId}-byok-err`}
+              className="field-error"
+              role="alert"
+              data-testid="byok-error"
+            >
+              <IconAlert size={16} />
+              <span>{byokError}</span>
+            </div>
+          )}
+
+          {byokNotice && (
+            <div
+              className="callout-banner callout-banner--info"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 'var(--space-2)',
+              }}
+              role="status"
+              data-testid="byok-notice"
+            >
+              <IconInfo size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <span>{byokNotice}</span>
+            </div>
+          )}
+
+          <div className="row-wrap">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              aria-describedby={`${baseId}-save-byok-micro`}
+              data-testid="byok-save-button"
+            >
+              {byokStatus.configured
+                ? locale === 'vi'
+                  ? 'Cập nhật khóa mới'
+                  : 'Rotate key'
+                : locale === 'vi'
+                  ? 'Lưu khóa một chiều'
+                  : 'Save write-only key'}
+            </button>
+            <span id={`${baseId}-save-byok-micro`} className="sr-only">
+              {locale === 'vi'
+                ? 'Áp dụng riêng cho tài khoản đang đăng nhập của bạn.'
+                : 'Applies strictly to your signed-in account.'}
+            </span>
+
+            {byokStatus.configured && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleTestByok}
+                  aria-describedby={`${baseId}-test-byok-micro`}
+                  data-testid="byok-test-button"
+                >
+                  {locale === 'vi' ? 'Kiểm tra kết nối' : 'Test connection'}
+                </button>
+                <span id={`${baseId}-test-byok-micro`} className="sr-only">
+                  {locale === 'vi'
+                    ? 'Gửi một yêu cầu kiểm tra ngắn và có thể tính vào hạn mức Azure của bạn.'
+                    : 'Sends a lightweight check that may count toward your Azure quota.'}
+                </span>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={handleDisconnectByok}
+                  aria-describedby={`${baseId}-disc-byok-micro`}
+                  data-testid="byok-disconnect-button"
+                >
+                  {locale === 'vi' ? 'Ngắt kết nối khóa' : 'Disconnect key'}
+                </button>
+                <span id={`${baseId}-disc-byok-micro`} className="sr-only">
+                  {locale === 'vi'
+                    ? 'Gỡ khóa khỏi tài khoản và chuyển Speaking về chế độ chấm nội dung qua bản chép lời.'
+                    : 'Removes the key binding and returns Speaking to transcript content feedback.'}
+                </span>
+              </>
+            )}
+          </div>
+        </form>
+      </section>
+
+      {/* 3. Usage & Quota Overview */}
+      <section
+        className="sheet-card stack-md"
+        aria-labelledby={`${baseId}-quota-h`}
+      >
+        <div className="stack-xs">
+          <h2 id={`${baseId}-quota-h`}>
+            {locale === 'vi'
+              ? 'Tổng quan hạn mức sử dụng'
+              : 'Usage & Quota Overview'}
+          </h2>
+          <small>
+            {locale === 'vi'
+              ? 'Tách bạch rõ hạn mức nhóm dùng chung và lượt gọi qua khóa cá nhân của bạn; hạn mức Azure thực tế phụ thuộc gói dịch vụ riêng trên tài khoản đám mây của từng người.'
+              : 'Separates shared cohort capacity from your personal key usage; external Azure Speech quotas vary by subscription and region without guaranteed free hours.'}
+          </small>
+        </div>
+
+        <div
+          tabIndex={0}
+          role="region"
+          aria-labelledby={`${baseId}-quota-cap`}
+          className="table-wrapper"
+          style={{
+            width: '100%',
+            maxInlineSize: '100%',
+            minInlineSize: 0,
+            overflowX: 'auto',
+          }}
+        >
+          <table className="data-table" data-testid="quota-ledger-table">
+            <caption id={`${baseId}-quota-cap`}>
+              {locale === 'vi'
+                ? 'Hạn mức nhóm dùng chung và khóa cá nhân'
+                : 'Shared cohort pool vs personal key usage'}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Nguồn hạn mức' : 'Quota Source'}
+                </th>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Đã dùng' : 'Used'}
+                </th>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Đang xử lý' : 'Reserved'}
+                </th>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Khả dụng' : 'Available'}
+                </th>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Xác minh' : 'Verification'}
+                </th>
+                <th scope="col" style={{ paddingInline: 'var(--space-3)' }}>
+                  {locale === 'vi' ? 'Chu kỳ làm mới' : 'Reset Window'}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th
+                  scope="row"
+                  data-label={
+                    locale === 'vi' ? 'Nguồn hạn mức' : 'Quota Source'
+                  }
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {locale === 'vi'
+                    ? 'Nhóm dùng chung (Shared)'
+                    : 'Shared Cohort Pool'}
+                </th>
+                <td
+                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {adapterMode === 'fixture'
+                    ? quota.shared.used
+                    : locale === 'vi'
+                      ? 'Chưa rõ'
+                      : 'Unknown'}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Đang xử lý' : 'Reserved'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {adapterMode === 'fixture'
+                    ? quota.shared.reserved
+                    : locale === 'vi'
+                      ? 'Chưa rõ'
+                      : 'Unknown'}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {adapterMode === 'fixture'
+                    ? quota.shared.available
+                    : locale === 'vi'
+                      ? 'Chưa rõ'
+                      : 'Unknown'}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Xác minh' : 'Verification'}
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  <span
+                    className="status-badge status-badge--neutral"
+                    style={{ whiteSpace: 'nowrap' }}
+                  >
+                    {formatVerificationLabel(quota.shared.verification, locale)}
+                  </span>
+                </td>
+                <td
+                  data-label={
+                    locale === 'vi' ? 'Chu kỳ làm mới' : 'Reset Window'
+                  }
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {quota.shared.resetAt ??
+                    (locale === 'vi' ? 'Chưa công bố' : 'Not reported')}
+                </td>
+              </tr>
+
+              <tr>
+                <th
+                  scope="row"
+                  data-label={
+                    locale === 'vi' ? 'Nguồn hạn mức' : 'Quota Source'
+                  }
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {locale === 'vi'
+                    ? 'Khóa cá nhân (Personal)'
+                    : 'Personal Azure Key'}
+                </th>
+                <td
+                  data-label={locale === 'vi' ? 'Đã dùng' : 'Used'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {adapterMode === 'fixture'
+                    ? quota.personalByok.used
+                    : locale === 'vi'
+                      ? 'Chưa rõ'
+                      : 'Unknown'}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Đang xử lý' : 'Reserved'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {adapterMode === 'fixture'
+                    ? quota.personalByok.reserved
+                    : locale === 'vi'
+                      ? 'Chưa rõ'
+                      : 'Unknown'}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Khả dụng' : 'Available'}
+                  className="tabular-readout"
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {quota.personalByok.available ??
+                    (locale === 'vi'
+                      ? 'Theo tài khoản Azure riêng'
+                      : 'Managed in Azure portal')}
+                </td>
+                <td
+                  data-label={locale === 'vi' ? 'Xác minh' : 'Verification'}
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  <span
+                    className="status-badge status-badge--neutral"
+                    style={{ whiteSpace: 'nowrap' }}
+                  >
+                    {formatVerificationLabel(
+                      quota.personalByok.verification,
+                      locale,
+                    )}
+                  </span>
+                </td>
+                <td
+                  data-label={
+                    locale === 'vi' ? 'Chu kỳ làm mới' : 'Reset Window'
+                  }
+                  style={{ paddingInline: 'var(--space-3)' }}
+                >
+                  {quota.personalByok.resetAt ??
+                    (locale === 'vi' ? 'Chưa công bố' : 'Not reported')}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <small className="tabular-nums">
+          {locale === 'vi'
+            ? `Số dịch vụ chấm đang khai báo trên máy chủ: ${capabilities?.providers.length ?? 0}.`
+            : `Active scoring providers reported by server: ${capabilities?.providers.length ?? 0}.`}
+        </small>
+      </section>
+
+      {/* 4. Local Device Data & Privacy Actions */}
+      <section
+        className="sheet-card stack-md"
+        aria-labelledby={`${baseId}-local-data-h`}
+      >
+        <div className="stack-xs">
+          <h2 id={`${baseId}-local-data-h`}>
+            {locale === 'vi'
+              ? 'Dữ liệu trên thiết bị & Quyền xuất / xóa'
+              : 'Local Device Data & Privacy Actions'}
+          </h2>
+          <p className="field-hint">
+            {locale === 'vi'
+              ? 'Kiểm kê dữ liệu học tập đang lưu trên trình duyệt này hoặc dọn sạch toàn bộ bản nháp, lịch sử và sổ từ vựng cục bộ của riêng tài khoản hiện tại.'
+              : 'Inspect study records stored in this browser or wipe all local drafts, history, and vocabulary notes strictly for your active account scope.'}
+          </p>
+        </div>
+
+        <div className="row-wrap">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={sessionLoading}
+            onClick={() => exportDialogRef.current?.showModal()}
+            aria-describedby={`${baseId}-exp-micro`}
+            data-testid="open-export-dialog-button"
+          >
+            {locale === 'vi'
+              ? 'Kiểm tra & xuất dữ liệu cá nhân'
+              : 'Check & export personal data'}
+          </button>
+          <span id={`${baseId}-exp-micro`} className="sr-only">
+            {locale === 'vi'
+              ? 'Mở hộp thoại xác nhận kiểm kê bản nháp cục bộ và trạng thái xuất dữ liệu phía máy chủ.'
+              : 'Opens confirmation dialog to check local study records and server export availability.'}
+          </span>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={sessionLoading}
+            onClick={() => deleteDialogRef.current?.showModal()}
+            aria-describedby={`${baseId}-del-micro`}
+            data-testid="open-delete-dialog-button"
+          >
+            {locale === 'vi'
+              ? 'Xóa dữ liệu cục bộ trên thiết bị'
+              : 'Clear local data on this device'}
+          </button>
+          <span id={`${baseId}-del-micro`} className="sr-only">
+            {locale === 'vi'
+              ? 'Chỉ xóa phạm vi tài khoản hiện tại trên trình duyệt này mà không ảnh hưởng tới tài khoản khác.'
+              : 'Wipes only the active account scope in this browser without affecting other users.'}
+          </span>
         </div>
 
         {privacyActionResult && (
           <div
-            className="callout-box"
+            className="callout-banner callout-banner--info"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 'var(--space-2)',
+            }}
             role="status"
             data-testid="privacy-action-status"
           >
-            {privacyActionResult}
+            <IconInfo size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{privacyActionResult}</span>
           </div>
         )}
       </section>
@@ -642,54 +848,74 @@ export default function AiConnectionsSettingsPage() {
         }}
       >
         <div className="dialog-inner">
-          <h2 id={`${baseId}-exp-dlg-title`}>
-            {locale === 'vi'
-              ? 'Xác nhận kiểm tra & xuất dữ liệu'
-              : 'Confirm Data Export Check'}
-          </h2>
+          <div className="dialog-header">
+            <h2 id={`${baseId}-exp-dlg-title`}>
+              {locale === 'vi'
+                ? 'Kiểm tra dữ liệu cá nhân'
+                : 'Personal Data Export Check'}
+            </h2>
+            <button
+              type="button"
+              className="rail-icon-btn"
+              onClick={() => exportDialogRef.current?.close()}
+              aria-label={
+                locale === 'vi' ? 'Đóng hộp thoại' : 'Close dialog'
+              }
+              aria-describedby={`${baseId}-exp-x-m`}
+            >
+              <IconClose size={18} />
+            </button>
+            <span id={`${baseId}-exp-x-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Đóng hộp thoại kiểm tra xuất dữ liệu.'
+                : 'Closes the data export check dialog.'}
+            </span>
+          </div>
+
           <p>
             {locale === 'vi'
-              ? 'Hệ thống sẽ kiểm tra các bản nháp cục bộ của bạn và trạng thái capability xuất dữ liệu phía máy chủ.'
-              : 'Checks your local browser records and backend archive export capability.'}
+              ? 'Ứng dụng sẽ thống kê các bản nháp và lịch sử đang lưu trên thiết bị này, đồng thời thông báo trung thực trạng thái hỗ trợ xuất hồ sơ từ máy chủ.'
+              : 'The studio will summarize your local browser drafts and history and report honest backend archive export availability.'}
           </p>
-          <div className="row-wrap">
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                autoFocus
-                onClick={() => exportDialogRef.current?.close()}
-                aria-describedby={`${baseId}-exp-cancel-m`}
-              >
-                {locale === 'vi' ? 'Hủy' : 'Cancel'}
-              </button>
-              <span id={`${baseId}-exp-cancel-m`} className="microtext">
-                {locale === 'vi'
-                  ? 'Đóng hộp thoại không thực hiện thao tác.'
-                  : 'Closes dialog without action.'}
-              </span>
-            </div>
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleConfirmedExport}
-                aria-describedby={`${baseId}-exp-confirm-m`}
-                data-testid="confirm-export-button"
-              >
-                {locale === 'vi' ? 'Xác nhận kiểm tra xuất' : 'Confirm export check'}
-              </button>
-              <span id={`${baseId}-exp-confirm-m`} className="microtext">
-                {locale === 'vi'
-                  ? 'Không bao giờ báo xuất DB thành công giả khi route BE chưa bật.'
-                  : 'Never fakes backend export completion when unsupported.'}
-              </span>
-            </div>
+
+          <div
+            className="row-wrap"
+            style={{ justifyContent: 'flex-end', marginBlockStart: 'var(--space-2)' }}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary"
+              autoFocus
+              onClick={() => exportDialogRef.current?.close()}
+              aria-describedby={`${baseId}-exp-cancel-m`}
+            >
+              {locale === 'vi' ? 'Đóng' : 'Cancel'}
+            </button>
+            <span id={`${baseId}-exp-cancel-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Đóng hộp thoại không thực hiện thao tác.'
+                : 'Closes dialog without running the check.'}
+            </span>
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleConfirmedExport}
+              aria-describedby={`${baseId}-exp-confirm-m`}
+              data-testid="confirm-export-button"
+            >
+              {locale === 'vi' ? 'Xác nhận kiểm tra' : 'Confirm export check'}
+            </button>
+            <span id={`${baseId}-exp-confirm-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Thực hiện kiểm kê dữ liệu cục bộ và báo trạng thái máy chủ thực tế.'
+                : 'Summarizes local data and reports actual server capability.'}
+            </span>
           </div>
         </div>
       </dialog>
 
-      {/* Native confirmation <dialog> for Delete (autofocus on Cancel per modern-web-guidance Rule 1) */}
+      {/* Native confirmation <dialog> for Delete (autofocus on Cancel) */}
       <dialog
         ref={deleteDialogRef}
         aria-labelledby={`${baseId}-del-dlg-title`}
@@ -698,50 +924,70 @@ export default function AiConnectionsSettingsPage() {
         }}
       >
         <div className="dialog-inner">
-          <h2 id={`${baseId}-del-dlg-title`}>
-            {locale === 'vi'
-              ? 'Xác nhận xóa toàn bộ dữ liệu trình duyệt của phiên này?'
-              : 'Confirm wiping all local browser data for this account?'}
-          </h2>
+          <div className="dialog-header">
+            <h2 id={`${baseId}-del-dlg-title`}>
+              {locale === 'vi'
+                ? 'Xóa dữ liệu cục bộ của tài khoản này?'
+                : 'Clear local data for this account?'}
+            </h2>
+            <button
+              type="button"
+              className="rail-icon-btn"
+              onClick={() => deleteDialogRef.current?.close()}
+              aria-label={
+                locale === 'vi' ? 'Đóng hộp thoại' : 'Close dialog'
+              }
+              aria-describedby={`${baseId}-del-x-m`}
+            >
+              <IconClose size={18} />
+            </button>
+            <span id={`${baseId}-del-x-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Đóng hộp thoại xác nhận xóa dữ liệu.'
+                : 'Closes the local data deletion dialog.'}
+            </span>
+          </div>
+
           <p>
             {locale === 'vi'
-              ? 'Thao tác này xóa ngay bản nháp, lịch sử và sổ từ vựng cục bộ trên thiết bị, đồng thời báo trạng thái thực tế của chức năng xóa tài khoản trên máy chủ.'
-              : 'Immediately deletes local drafts, history, and vocabulary notes on this device, and reports real backend erasure availability.'}
+              ? 'Thao tác này sẽ xóa ngay các bản nháp chưa nộp, lịch sử đã xem và sổ từ vựng lưu trên trình duyệt này của riêng phiên tài khoản hiện tại. Dữ liệu của các tài khoản khác trên cùng máy không bị ảnh hưởng.'
+              : 'This immediately removes unsent drafts, local history, and vocabulary notes stored in this browser for your active account scope. Other accounts on this device remain untouched.'}
           </p>
-          <div className="row-wrap">
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn"
-                autoFocus
-                onClick={() => deleteDialogRef.current?.close()}
-                aria-describedby={`${baseId}-del-cancel-m`}
-              >
-                {locale === 'vi' ? 'Giữ lại dữ liệu (Hủy)' : 'Keep data (Cancel)'}
-              </button>
-              <span id={`${baseId}-del-cancel-m`} className="microtext">
-                {locale === 'vi'
-                  ? 'Hủy thao tác xóa và quay lại cài đặt.'
-                  : 'Cancels deletion safely.'}
-              </span>
-            </div>
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={sessionLoading}
-                onClick={handleConfirmedDelete}
-                aria-describedby={`${baseId}-del-confirm-m`}
-                data-testid="confirm-delete-button"
-              >
-                {locale === 'vi' ? 'Xác nhận xóa cục bộ' : 'Confirm local wipe'}
-              </button>
-              <span id={`${baseId}-del-confirm-m`} className="microtext">
-                {locale === 'vi'
-                  ? 'Không thể hoàn tác đối với các bản nháp chỉ lưu trên thiết bị.'
-                  : 'Cannot be undone for device-only drafts.'}
-              </span>
-            </div>
+
+          <div
+            className="row-wrap"
+            style={{ justifyContent: 'flex-end', marginBlockStart: 'var(--space-2)' }}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary"
+              autoFocus
+              onClick={() => deleteDialogRef.current?.close()}
+              aria-describedby={`${baseId}-del-cancel-m`}
+            >
+              {locale === 'vi' ? 'Giữ lại dữ liệu' : 'Keep data'}
+            </button>
+            <span id={`${baseId}-del-cancel-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Hủy thao tác xóa và giữ nguyên toàn bộ bản nháp.'
+                : 'Cancels deletion and keeps all local data intact.'}
+            </span>
+
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={sessionLoading}
+              onClick={handleConfirmedDelete}
+              aria-describedby={`${baseId}-del-confirm-m`}
+              data-testid="confirm-delete-button"
+            >
+              {locale === 'vi' ? 'Xóa dữ liệu cục bộ' : 'Clear local data'}
+            </button>
+            <span id={`${baseId}-del-confirm-m`} className="sr-only">
+              {locale === 'vi'
+                ? 'Xác nhận xóa vĩnh viễn các bản nháp chỉ lưu trên thiết bị này.'
+                : 'Permanently clears device-only drafts for the active scope.'}
+            </span>
           </div>
         </div>
       </dialog>
