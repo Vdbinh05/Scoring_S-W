@@ -1355,3 +1355,342 @@ def test_learner_defect_04_has_verified_mock_calibration_requires_at_least_two_d
     assert has_verified_mock_calibration("cal-single-model", registry=reg) is False
     assert has_verified_mock_calibration("cal-same-family", registry=reg) is False
     assert has_verified_mock_calibration("cal-dual-family", registry=reg) is True
+
+
+# ==============================================================================
+# CAMPAIGN 12 C1 — Verifier Grapheme/Offset Hardening, Repair Pre-Check, & Dispute Criterion Guard
+# ==============================================================================
+@pytest.mark.unit
+def test_be12_015_verifier_rejects_ccc0_grapheme_splits_and_zero_or_corrupt_repeated_quote_offsets() -> None:
+    # 1. Variation Selector-16 (U+FE0F, category Mn, combining == 0)
+    heart_text = f"[{DISCLAIMER}] Community transit ❤️ reduces emissions."
+    heart_idx = heart_text.index("\u2764")
+    res_vs_split = verify_text_evidence_batch(
+        heart_text,
+        [
+            CandidateTextEvidence(
+                id="ev-vs-end",
+                criterion="TR",
+                quote=heart_text[: heart_idx + 1],
+                start=0,
+                end=heart_idx + 1,
+            ),
+            CandidateTextEvidence(
+                id="ev-vs-start",
+                criterion="CC",
+                quote=heart_text[heart_idx + 1 :],
+                start=heart_idx + 1,
+                end=len(heart_text),
+            ),
+        ],
+    )
+    assert res_vs_split.ok is False
+    assert len(res_vs_split.issues) == 2
+
+    # 2. Emoji Fitzpatrick skin-tone modifier (U+1F3FD, combining == 0)
+    skin_text = f"[{DISCLAIMER}] Reliable rail 👍🏽 improves mobility."
+    thumb_idx = skin_text.index("\U0001f44d")
+    res_skin_split = verify_text_evidence_batch(
+        skin_text,
+        [
+            CandidateTextEvidence(
+                id="ev-skin-end",
+                criterion="TR",
+                quote=skin_text[: thumb_idx + 1],
+                start=0,
+                end=thumb_idx + 1,
+            ),
+            CandidateTextEvidence(
+                id="ev-skin-start",
+                criterion="CC",
+                quote=skin_text[thumb_idx + 1 :],
+                start=thumb_idx + 1,
+                end=len(skin_text),
+            ),
+        ],
+    )
+    assert res_skin_split.ok is False
+    assert len(res_skin_split.issues) == 2
+
+    # 3. ZWJ emoji sequence (👩 + U+200D + 🔬)
+    zwj_seq = "\U0001f469\u200d\U0001f52c"
+    zwj_text = f"[{DISCLAIMER}] Urban planners {zwj_seq} design transit."
+    w_idx = zwj_text.index("\U0001f469")
+    res_zwj_split = verify_text_evidence_batch(
+        zwj_text,
+        [
+            CandidateTextEvidence("ev-zwj-before", "TR", zwj_text[: w_idx + 1], 0, w_idx + 1),
+            CandidateTextEvidence("ev-zwj-on", "CC", zwj_text[w_idx + 1 :], w_idx + 1, len(zwj_text)),
+            CandidateTextEvidence("ev-zwj-after", "LR", zwj_text[w_idx + 2 :], w_idx + 2, len(zwj_text)),
+        ],
+    )
+    assert res_zwj_split.ok is False
+    assert len(res_zwj_split.issues) == 3
+
+    # 4. NFD Hangul Conjoining Jamo ('한글' -> L + V + T + L + V + T, all ccc == 0)
+    hangul_nfd = unicodedata.normalize("NFD", "한글")
+    assert len(hangul_nfd) == 6
+    hangul_text = f"[{DISCLAIMER}] Example {hangul_nfd} script."
+    h_idx = hangul_text.index(hangul_nfd)
+    res_hangul_split = verify_text_evidence_batch(
+        hangul_text,
+        [
+            CandidateTextEvidence("ev-jamo-lv", "TR", hangul_text[: h_idx + 1], 0, h_idx + 1),
+            CandidateTextEvidence("ev-jamo-vt", "CC", hangul_text[h_idx + 1 : h_idx + 3], h_idx + 1, h_idx + 3),
+        ],
+    )
+    assert res_hangul_split.ok is False
+    assert len(res_hangul_split.issues) == 2
+    # Intact Hangul syllable boundary ('한' = first 3 Jamo) succeeds
+    res_hangul_intact = verify_text_evidence_batch(
+        hangul_text,
+        [CandidateTextEvidence("ev-jamo-ok", "TR", hangul_text[h_idx : h_idx + 3], h_idx, h_idx + 3)],
+    )
+    assert res_hangul_intact.ok is True
+
+    # 5. Regional Indicator flag pairs ('🇻🇳🇫🇷' = 4 RIs)
+    flags = "\U0001f1fb\U0001f1f3\U0001f1eb\U0001f1f7"
+    flag_text = f"[{DISCLAIMER}] Corridors {flags} connect."
+    f_idx = flag_text.index("\U0001f1fb")
+    res_flag_torn = verify_text_evidence_batch(
+        flag_text,
+        [
+            CandidateTextEvidence("ev-flag-half", "TR", flag_text[f_idx : f_idx + 1], f_idx, f_idx + 1),
+            CandidateTextEvidence("ev-flag-cross", "CC", flag_text[f_idx + 1 : f_idx + 3], f_idx + 1, f_idx + 3),
+        ],
+    )
+    assert res_flag_torn.ok is False
+    assert len(res_flag_torn.issues) == 2
+    res_flag_intact = verify_text_evidence_batch(
+        flag_text,
+        [CandidateTextEvidence("ev-flag-vn", "TR", flag_text[f_idx : f_idx + 2], f_idx, f_idx + 2)],
+    )
+    assert res_flag_intact.ok is True
+
+    # 6. Step-4 repeated-quote disambiguation rejects placeholder start=0,end=0 and corrupt end
+    repeated_text = "However, cities grow. However, costs rise."
+    res_rep_zero = verify_text_evidence_batch(
+        repeated_text,
+        [
+            CandidateTextEvidence("ev-rep-00", "TR", "However", 0, 0),
+            CandidateTextEvidence("ev-rep-bad-end", "CC", "However", 0, 3),
+        ],
+    )
+    assert res_rep_zero.ok is False
+    assert [iss.reason for iss in res_rep_zero.issues] == [
+        "ambiguous_repeated_quote_offset",
+        "ambiguous_repeated_quote_offset",
+    ]
+
+    # Valid UTF-16 offset for 2nd occurrence after surrogate-pair emoji + CRLF disambiguates uniquely
+    utf16_text = "🌍\r\nHowever, cities grow. However, costs rise."
+    second_cp_start = utf16_text.rindex("However")
+    utf16_start = len(utf16_text[:second_cp_start].encode("utf-16-le")) // 2
+    utf16_end = len((utf16_text[:second_cp_start] + "However").encode("utf-16-le")) // 2
+    res_rep_utf16 = verify_text_evidence_batch(
+        utf16_text,
+        [CandidateTextEvidence("ev-rep-utf16", "TR", "However", utf16_start, utf16_end)],
+    )
+    assert res_rep_utf16.ok is True
+    assert res_rep_utf16.verified[0].start == second_cp_start
+    assert res_rep_utf16.verified[0].end == second_cp_start + len("However")
+    assert res_rep_utf16.verified[0].relocalized is True
+
+
+@pytest.mark.unit
+async def test_be12_016_unrepairable_pass1_evidence_skips_wasted_metered_repair_call() -> None:
+    # 1. Empty pass-1 evidence=[] cannot be span-only repaired under BE-RR-001 -> must make 0 repair calls
+    empty_ev_eval = _make_eval("groq:openai/gpt-oss-120b", (6.5, 6.5, 6.5, 6.5), evidence=[])
+    would_be_repair = _make_eval("groq:openai/gpt-oss-120b", (6.5, 6.5, 6.5, 6.5))
+    ex_empty = ScriptedNonFixtureExaminer(
+        provider_id="groq",
+        responses=[empty_ev_eval, would_be_repair],
+    )
+    res_empty = await execute_blind_task2_scoring(
+        prompt=SYNTHETIC_PROMPT,
+        answer=SYNTHETIC_ANSWER,
+        mode="daily",
+        locale="en",
+        consent_cloud_text=True,
+        primary_examiner=ex_empty,
+        max_repairs=1,
+    )
+    assert len(ex_empty.seen_inputs) == 1
+    assert res_empty.quality == "needs_human_review"
+    assert res_empty.overall_estimate is None
+    assert all(c.band is None for c in res_empty.criteria)
+    assert res_empty.evidence == []
+    assert any(lim.code == "evidence_verification_failed" for lim in res_empty.limitations)
+
+    # 2. Pass-1 evidence with wrong-task criterion ('P') is structurally unrepairable -> 0 repair calls
+    wrong_crit_ev = RawEvidenceItem(
+        id="ev-wrong-crit",
+        criterion="P",
+        quote="missing quote",
+        start=0,
+        end=5,
+        comment="Wrong task criterion.",
+    )
+    ex_wrong_crit = ScriptedNonFixtureExaminer(
+        provider_id="groq",
+        responses=[
+            _make_eval("groq:openai/gpt-oss-120b", (6.5, 6.5, 6.5, 6.5), evidence=[wrong_crit_ev]),
+            would_be_repair,
+        ],
+    )
+    res_wrong = await execute_blind_task2_scoring(
+        prompt=SYNTHETIC_PROMPT,
+        answer=SYNTHETIC_ANSWER,
+        mode="daily",
+        locale="en",
+        consent_cloud_text=True,
+        primary_examiner=ex_wrong_crit,
+        max_repairs=1,
+    )
+    assert len(ex_wrong_crit.seen_inputs) == 1
+    assert res_wrong.quality == "needs_human_review"
+    assert res_wrong.overall_estimate is None
+
+
+@pytest.mark.integration
+async def test_be12_017_disputes_reject_cross_skill_and_evidence_mismatched_criterion(tmp_path: Path) -> None:
+    db_url = f"sqlite+aiosqlite:///{(tmp_path / 'be12_017_disputes.db').as_posix()}"
+    cfg = Settings(
+        APP_ENV="test",
+        DATABASE_URL=db_url,
+        COOKIE_SECURE=False,
+        ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=True,
+        PRIVATE_STORAGE_DIR=tmp_path / "priv_disputes",
+    )
+    app = create_app(cfg)
+    try:
+        async with app.state.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        accounts = await seed_ephemeral_dev_users(database_url=db_url, create_schema_if_sqlite=False)
+        learner = next(a for a in accounts if a["email"] == "learner1@example.invalid")
+        worker = AssessmentWorker(
+            session_factory=app.state.session_factory,
+            examiner_resolver=app.state.examiner_resolver,
+            retriever=app.state.retriever,
+        )
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            csrf = await authenticate_client(client, learner["email"], learner["password"])
+            sub = await client.post(
+                "/api/v1/submissions",
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "sub-be12-017"},
+                json={
+                    "skill": "writing",
+                    "task": "task2",
+                    "mode": "daily",
+                    "prompt": SYNTHETIC_PROMPT,
+                    "answer": SYNTHETIC_ANSWER,
+                    "consent": {"cloud_text": False},
+                },
+            )
+            assert sub.status_code == 201
+            ass = await client.post(
+                "/api/v1/assessments",
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "ass-be12-017"},
+                json={"submission_id": sub.json()["submission_id"]},
+            )
+            assert ass.status_code == 202
+            ass_id = ass.json()["assessment_id"]
+            await worker.process_one(target_job_id=ass.json()["job_id"])
+
+            dto = (await client.get(f"/api/v1/assessments/{ass_id}")).json()
+            tr_ev = next(ev for ev in dto["evidence"] if ev["criterion"] == "TR")
+
+            # 1. Cross-skill criterion ('P' Speaking and 'TA' Task 1) on Task 2 assessment -> 422 invalid_dispute_criterion
+            for bad_crit in ("P", "FC", "TA"):
+                resp_cross = await client.post(
+                    f"/api/v1/assessments/{ass_id}/disputes",
+                    headers={"X-CSRF-Token": csrf, "Idempotency-Key": f"disp-cross-{bad_crit}"},
+                    json={
+                        "criterion": bad_crit,
+                        "reason": "band_too_low",
+                        "description": f"[{DISCLAIMER}] Cross-skill criterion check.",
+                        "reference_kind": "human_same_submission",
+                        "reported_band": 7.0,
+                    },
+                )
+                assert resp_cross.status_code == 422, resp_cross.text
+                assert resp_cross.json()["error"]["code"] == "invalid_dispute_criterion"
+
+            # 2. Valid Task 2 criterion ('GRA') mismatched against 'TR' evidence_id -> 422 invalid_dispute_criterion
+            resp_mismatch = await client.post(
+                f"/api/v1/assessments/{ass_id}/disputes",
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "disp-ev-mismatch"},
+                json={
+                    "criterion": "GRA",
+                    "evidence_id": tr_ev["id"],
+                    "reason": "quote_context_mismatch",
+                    "description": f"[{DISCLAIMER}] Criterion does not match evidence criterion.",
+                    "reference_kind": "observable_error",
+                },
+            )
+            assert resp_mismatch.status_code == 422, resp_mismatch.text
+            assert resp_mismatch.json()["error"]["code"] == "invalid_dispute_criterion"
+
+            # 3. Matching criterion ('TR') + matching TR evidence_id -> 201 Created
+            resp_ok = await client.post(
+                f"/api/v1/assessments/{ass_id}/disputes",
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "disp-ev-ok"},
+                json={
+                    "criterion": "TR",
+                    "evidence_id": tr_ev["id"],
+                    "reason": "band_delta_review",
+                    "description": f"[{DISCLAIMER}] Valid TR dispute.",
+                    "reference_kind": "human_same_submission",
+                    "reported_band": 7.0,
+                },
+            )
+            assert resp_ok.status_code == 201, resp_ok.text
+    finally:
+        await app.state.engine.dispose()
+
+
+@pytest.mark.unit
+async def test_chal_12_c1_01_fixture_examiner_skips_leading_combining_marks_and_zwj_boundaries() -> None:
+    """CHAL-12-C1-01: `DeterministicFixtureExaminer._extract_verbatim_quotes()` must advance past
+    leading combining marks, Variation Selectors, and ZWJ continuations (`quote_starts_on_combining_mark`)
+    rather than checking dead reason strings and degrading to `needs_human_review`.
+    """
+    from services.providers.fixture_examiner import _extract_verbatim_quotes
+    from services.verifier.text_verifier import has_combining_boundary_split
+
+    for prefix in ("\u0301", "\u0301\u0302", "\ufe0f", "\u200d"):
+        ans = (
+            f"{prefix}Public transit reduces urban congestion across metropolitan corridors "
+            "and lowers commuter carbon emissions."
+        )
+        res = await execute_blind_task2_scoring(
+            prompt=SYNTHETIC_PROMPT,
+            answer=ans,
+            mode="daily",
+            locale="en",
+            consent_cloud_text=False,
+            primary_examiner=DeterministicFixtureExaminer(),
+        )
+        assert res.quality == "provisional", f"prefix={prefix!r} degraded to {res.quality}: {res.limitations}"
+        assert res.overall_estimate is not None
+        assert len(res.evidence) == 4
+        for ev in res.evidence:
+            assert ans[ev.start : ev.end] == ev.quote
+            assert has_combining_boundary_split(ans, ev.start, ev.end) is None
+
+    # Also verify fallback extraction when line 1 is the synthetic disclaimer header and line 2 starts with combining mark
+    fallback_ans = "[synthetic_input; not an accuracy measurement]\n\u0301   "
+    fallback_ans_with_text = "[synthetic_input; not an accuracy measurement]\n\u0301Transit helps."
+    raw_quotes = _extract_verbatim_quotes(fallback_ans_with_text, "en")
+    assert all(
+        has_combining_boundary_split(fallback_ans_with_text, q.start, q.end) is None for q in raw_quotes
+    )
+    # Pure whitespace + disclaimer fallback path with leading combining mark before non-stripped text
+    ws_comb_ans = "\u0301\n[synthetic_input; not an accuracy measurement]"
+    ws_quotes = _extract_verbatim_quotes(ws_comb_ans, "en")
+    assert all(has_combining_boundary_split(ws_comb_ans, q.start, q.end) is None for q in ws_quotes)
+    _ = fallback_ans

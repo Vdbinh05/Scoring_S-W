@@ -19,11 +19,17 @@ def build_async_engine(database_url: str) -> AsyncEngine:
         "pool_pre_ping": True,
     }
     if database_url.startswith("postgresql"):
+        connect_args: dict[str, Any] = (
+            {"options": "-c statement_timeout=30000"}
+            if database_url.startswith("postgresql+psycopg")
+            else {"command_timeout": 30.0}
+        )
         kwargs.update(
             {
                 "pool_size": 5,
                 "max_overflow": 5,
                 "pool_recycle": 1800,
+                "connect_args": connect_args,
             }
         )
     engine = create_async_engine(database_url, **kwargs)

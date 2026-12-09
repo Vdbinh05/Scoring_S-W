@@ -9,7 +9,7 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Assessment, Dispute
+from app.db.models import Assessment, Dispute, Submission
 from app.deps import AuthDep, CsrfAuthDep, DbSessionDep, IdempotencyKeyDep, RateLimitDep
 from app.errors import AppError
 from app.ids import utc_now, uuid7_str
@@ -21,6 +21,11 @@ from app.schemas import (
 )
 from app.services.idempotency import execute_idempotent
 from services.scoring.invariants import normalize_band_or_none
+from services.scoring.rubric import (
+    SPEAKING_CRITERIA_ORDER,
+    TASK1_CRITERIA_ORDER,
+    TASK2_CRITERIA_ORDER,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["disputes"])
 
@@ -28,6 +33,12 @@ _CLASSIFICATION_BY_REF_KIND: dict[str, str] = {
     "self_report": "unverified_dispute",
     "human_same_submission": "same_submission_delta",
     "observable_error": "observable_defect_triage",
+}
+
+_TASK_CRITERIA_MAP: dict[str, frozenset[str]] = {
+    "task2": frozenset(TASK2_CRITERIA_ORDER),
+    "task1": frozenset(TASK1_CRITERIA_ORDER),
+    "speaking_full": frozenset(SPEAKING_CRITERIA_ORDER),
 }
 
 
@@ -80,13 +91,50 @@ async def create_dispute(
             )
 
         # 3. Unknown evidence_id guard (#10): verify evidence_id exists on this assessment
+        target_evidence = None
         if payload.evidence_id is not None:
-            known_ev_ids = {ev.evidence_key for ev in assessment.evidence_rows}
-            if payload.evidence_id not in known_ev_ids:
+            ev_by_key = {ev.evidence_key: ev for ev in assessment.evidence_rows}
+            target_evidence = ev_by_key.get(payload.evidence_id)
+            if target_evidence is None:
                 raise AppError(
                     status_code=422,
                     code="unknown_evidence_id",
                     message=f"evidence_id '{payload.evidence_id}' does not belong to assessment '{ass_id_str}'.",
+                    retryable=False,
+                )
+
+        # 3b. Task/materialized criterion membership & evidence-criterion consistency guard (`BE-12-017`)
+        if payload.criterion is not None:
+            if assessment.criteria_rows:
+                allowed_criteria: set[str] | frozenset[str] = {c.code for c in assessment.criteria_rows}
+            else:
+                sub_task = (
+                    await db.execute(
+                        select(Submission.task).where(Submission.id == assessment.submission_id)
+                    )
+                ).scalar_one_or_none()
+                allowed_criteria = _TASK_CRITERIA_MAP.get(
+                    sub_task if isinstance(sub_task, str) else "task2",
+                    frozenset(TASK2_CRITERIA_ORDER),
+                )
+            if payload.criterion not in allowed_criteria:
+                raise AppError(
+                    status_code=422,
+                    code="invalid_dispute_criterion",
+                    message=(
+                        f"Criterion '{payload.criterion}' is not valid for assessment '{ass_id_str}' "
+                        f"(allowed: {sorted(allowed_criteria)})."
+                    ),
+                    retryable=False,
+                )
+            if target_evidence is not None and payload.criterion != target_evidence.criterion:
+                raise AppError(
+                    status_code=422,
+                    code="invalid_dispute_criterion",
+                    message=(
+                        f"Criterion '{payload.criterion}' does not match evidence_id '{payload.evidence_id}' "
+                        f"criterion '{target_evidence.criterion}'."
+                    ),
                     retryable=False,
                 )
 

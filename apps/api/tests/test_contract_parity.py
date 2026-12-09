@@ -42,26 +42,34 @@ def test_canonical_openapi_lock_and_validator_pass() -> None:
 
 @pytest.mark.contract
 def test_fastapi_routes_and_status_codes_match_canonical_openapi() -> None:
-    canonical = json.loads((REPO_ROOT / "packages" / "contracts" / "openapi.json").read_text(encoding="utf-8"))
+    canonical_v1 = json.loads((REPO_ROOT / "packages" / "contracts" / "openapi.json").read_text(encoding="utf-8"))
+    canonical_v2 = json.loads((REPO_ROOT / "packages" / "contracts" / "v2" / "openapi.json").read_text(encoding="utf-8"))
     app = create_app()
     generated: dict[str, Any] = app.openapi()
 
-    canonical_paths: dict[str, Any] = canonical["paths"]
+    v1_paths: dict[str, Any] = canonical_v1["paths"]
+    v2_paths: dict[str, Any] = canonical_v2["paths"]
     generated_paths: dict[str, Any] = generated["paths"]
 
-    # Exact 1:1 public route set parity
-    assert set(generated_paths.keys()) == set(canonical_paths.keys())
+    gen_v1_paths = {p: obj for p, obj in generated_paths.items() if p.startswith("/api/v1/")}
+    gen_v2_paths = {p: obj for p, obj in generated_paths.items() if p.startswith("/api/v2/")}
 
-    for route_path, methods_obj in canonical_paths.items():
-        gen_methods_obj = generated_paths[route_path]
-        canon_methods = {m for m in methods_obj if m in {"get", "post", "put", "patch", "delete"}}
-        gen_methods = {m for m in gen_methods_obj if m in {"get", "post", "put", "patch", "delete"}}
-        assert gen_methods == canon_methods, f"Method mismatch on {route_path}"
+    # Exact 1:1 public route set parity for sw-api-v1, sw-api-v2, and zero undocumented stray paths
+    assert set(gen_v1_paths.keys()) == set(v1_paths.keys())
+    assert set(gen_v2_paths.keys()) == set(v2_paths.keys())
+    assert set(generated_paths.keys()) == (set(v1_paths.keys()) | set(v2_paths.keys()))
 
-        for method in canon_methods:
-            canon_2xx = {code for code in methods_obj[method]["responses"] if code.startswith("2")}
-            gen_2xx = {code for code in gen_methods_obj[method]["responses"] if code.startswith("2")}
-            assert gen_2xx == canon_2xx, f"2xx status code mismatch on {method.upper()} {route_path}"
+    for canonical_paths in (v1_paths, v2_paths):
+        for route_path, methods_obj in canonical_paths.items():
+            gen_methods_obj = generated_paths[route_path]
+            canon_methods = {m for m in methods_obj if m in {"get", "post", "put", "patch", "delete"}}
+            gen_methods = {m for m in gen_methods_obj if m in {"get", "post", "put", "patch", "delete"}}
+            assert gen_methods == canon_methods, f"Method mismatch on {route_path}"
+
+            for method in canon_methods:
+                canon_2xx = {code for code in methods_obj[method]["responses"] if code.startswith("2")}
+                gen_2xx = {code for code in gen_methods_obj[method]["responses"] if code.startswith("2")}
+                assert gen_2xx == canon_2xx, f"2xx status code mismatch on {method.upper()} {route_path}"
 
 
 @pytest.mark.contract

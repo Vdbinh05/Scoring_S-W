@@ -21,7 +21,7 @@ from services.scoring.invariants import (
     compute_task_overall_band,
     normalize_band_or_none,
 )
-from services.scoring.rubric import TASK2_CRITERIA_ORDER
+from services.scoring.rubric import get_task_criteria_order
 
 ADJUDICATION_DISAGREEMENT_THRESHOLD = Decimal("0.5")
 
@@ -35,28 +35,32 @@ class AdjudicationResult:
     consensus_candidates: tuple[RawExaminerEvaluation, ...] = ()
 
 
-def _extract_bands(ev: RawExaminerEvaluation) -> dict[str, Decimal | None]:
-    if len(ev.criteria) != len(TASK2_CRITERIA_ORDER):
-        raise ScoringInvariantError("Examiner evaluation criteria count does not match Task 2 rubric.")
+def _extract_bands(ev: RawExaminerEvaluation, *, task: str = "task2") -> dict[str, Decimal | None]:
+    criteria_order = get_task_criteria_order(task)
+    if len(ev.criteria) != len(criteria_order):
+        raise ScoringInvariantError(f"Examiner evaluation criteria count does not match {task} rubric.")
     by_code: dict[str, Decimal | None] = {}
     for crit in ev.criteria:
-        if crit.code in by_code or crit.code not in TASK2_CRITERIA_ORDER:
-            raise ScoringInvariantError(f"Unexpected or duplicate Task 2 criterion code: {crit.code!r}")
+        if crit.code in by_code or crit.code not in criteria_order:
+            raise ScoringInvariantError(f"Unexpected or duplicate {task} criterion code: {crit.code!r}")
         by_code[crit.code] = normalize_band_or_none(crit.band)
-    return {code: by_code.get(code) for code in TASK2_CRITERIA_ORDER}
+    return {code: by_code.get(code) for code in criteria_order}
 
 
 def _deltas(
     b1: dict[str, Decimal | None],
     b2: dict[str, Decimal | None],
+    *,
+    task: str = "task2",
 ) -> tuple[Decimal, Decimal] | None:
-    o1 = compute_task_overall_band("task2", b1)
-    o2 = compute_task_overall_band("task2", b2)
+    criteria_order = get_task_criteria_order(task)
+    o1 = compute_task_overall_band(task, b1)
+    o2 = compute_task_overall_band(task, b2)
     if o1 is None or o2 is None:
         return None
     crit_deltas = [
         abs((b1[c] or Decimal("0")) - (b2[c] or Decimal("0")))
-        for c in TASK2_CRITERIA_ORDER
+        for c in criteria_order
     ]
     return abs(o1 - o2), max(crit_deltas)
 
@@ -66,10 +70,11 @@ async def adjudicate_blind_evaluations(
     eval_b: RawExaminerEvaluation,
     *,
     tie_breaker: Callable[[], Awaitable[RawExaminerEvaluation]] | None = None,
+    task: str = "task2",
 ) -> AdjudicationResult:
-    bands_a = _extract_bands(eval_a)
-    bands_b = _extract_bands(eval_b)
-    pair = _deltas(bands_a, bands_b)
+    bands_a = _extract_bands(eval_a, task=task)
+    bands_b = _extract_bands(eval_b, task=task)
+    pair = _deltas(bands_a, bands_b, task=task)
     if pair is None:
         return AdjudicationResult(
             selected=None,
@@ -92,9 +97,9 @@ async def adjudicate_blind_evaluations(
     # Disagreement (>= 0.5 on overall or any criterion): NEVER mechanically average A and B!
     if tie_breaker is not None:
         eval_c = await tie_breaker()
-        bands_c = _extract_bands(eval_c)
-        ca = _deltas(bands_c, bands_a)
-        cb = _deltas(bands_c, bands_b)
+        bands_c = _extract_bands(eval_c, task=task)
+        ca = _deltas(bands_c, bands_a, task=task)
+        cb = _deltas(bands_c, bands_b, task=task)
         c_matches_a = (
             ca is not None
             and ca[0] < ADJUDICATION_DISAGREEMENT_THRESHOLD

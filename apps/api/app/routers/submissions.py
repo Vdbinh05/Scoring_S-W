@@ -41,7 +41,45 @@ async def create_submission(
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
 ) -> CreateSubmissionResponse:
-    if payload.task != "task2":
+    if payload.task == "task1":
+        if not settings.enable_writing_task1_local_vertical:
+            raise AppError(
+                status_code=403,
+                code="feature_unavailable",
+                message="Writing Task 1 is currently feature-gated; only task='task2' is active.",
+                retryable=False,
+            )
+        if not settings.enable_deterministic_fixture_examiner:
+            raise AppError(
+                status_code=403,
+                code="feature_unavailable",
+                message=(
+                    "Writing Task 1 local vertical requires ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=true; "
+                    "live/cloud Task 1 remains closed."
+                ),
+                retryable=False,
+            )
+        if payload.mode != "daily":
+            raise AppError(
+                status_code=403,
+                code="feature_unavailable",
+                message=(
+                    f"Writing Task 1 local vertical supports only mode='daily'; mode='{payload.mode}' "
+                    "remains closed until multimodal chart contract and Task 1 calibration exist."
+                ),
+                retryable=False,
+            )
+        if payload.provider_id is not None and payload.provider_id != "deterministic-synthetic-stub":
+            raise AppError(
+                status_code=403,
+                code="provider_not_allowed",
+                message=(
+                    "Writing Task 1 local vertical executes strictly on 'deterministic-synthetic-stub' "
+                    f"(0 cloud calls); provider '{payload.provider_id}' is not permitted for task='task1'."
+                ),
+                retryable=False,
+            )
+    elif payload.task != "task2":
         raise AppError(
             status_code=403,
             code="feature_unavailable",
@@ -49,7 +87,13 @@ async def create_submission(
             retryable=False,
         )
 
-    if payload.provider_id is not None and payload.provider_id not in KNOWN_PROVIDER_IDS:
+    if payload.provider_id is not None and (
+        payload.provider_id not in KNOWN_PROVIDER_IDS
+        or (
+            payload.provider_id == "deterministic-synthetic-stub"
+            and not settings.enable_deterministic_fixture_examiner
+        )
+    ):
         raise AppError(
             status_code=403,
             code="provider_not_allowed",

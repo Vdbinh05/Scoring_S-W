@@ -7,6 +7,7 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
+import sqlalchemy as sa
 from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -37,6 +38,52 @@ def _resolved_url(offline: bool) -> str:
     return url
 
 
+ALEMBIC_VERSION_NUM_LEN = 128
+
+
+def _configure_wide_version_table() -> None:
+    """Configure Alembic's internal version table metadata to VARCHAR(128) for descriptive revision IDs (`C13-BE-01`)."""
+    ctx = context.get_context()
+    vt = sa.Table(
+        ctx.version_table,
+        sa.MetaData(),
+        sa.Column("version_num", sa.String(ALEMBIC_VERSION_NUM_LEN), nullable=False),
+        schema=ctx.version_table_schema,
+    )
+    vt.append_constraint(
+        sa.PrimaryKeyConstraint("version_num", name=f"{ctx.version_table}_pkc")
+    )
+    ctx._version = vt
+
+
+def _ensure_existing_pg_version_table_widened(connection: Connection) -> None:
+    """Widen pre-existing PostgreSQL `alembic_version.version_num` (< 128 chars, e.g. legacy 0001..0003 DBs)
+    inside the active migration transaction before `context.run_migrations()` (`C13-BE-01`).
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    ctx = context.get_context()
+    insp = sa.inspect(connection)
+    if not insp.has_table(ctx.version_table, schema=ctx.version_table_schema):
+        return
+    cols = insp.get_columns(ctx.version_table, schema=ctx.version_table_schema)
+    for col in cols:
+        if col.get("name") == "version_num":
+            col_len = getattr(col.get("type"), "length", None)
+            if col_len is not None and int(col_len) < ALEMBIC_VERSION_NUM_LEN:
+                qualified = (
+                    f'"{ctx.version_table_schema}"."{ctx.version_table}"'
+                    if ctx.version_table_schema
+                    else f'"{ctx.version_table}"'
+                )
+                connection.execute(
+                    sa.text(
+                        f"ALTER TABLE {qualified} ALTER COLUMN version_num TYPE VARCHAR({ALEMBIC_VERSION_NUM_LEN})"
+                    )
+                )
+            break
+
+
 def run_migrations_offline() -> None:
     url = _resolved_url(offline=True)
     context.configure(
@@ -46,6 +93,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
     )
+    _configure_wide_version_table()
     with context.begin_transaction():
         context.run_migrations()
 
@@ -56,7 +104,9 @@ def do_run_migrations(connection: Connection) -> None:
         target_metadata=target_metadata,
         compare_type=True,
     )
+    _configure_wide_version_table()
     with context.begin_transaction():
+        _ensure_existing_pg_version_table_widened(connection)
         context.run_migrations()
 
 

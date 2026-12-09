@@ -923,9 +923,11 @@ async def test_be010_unique_lease_token_and_slow_worker_a_fenced_after_worker_b_
     worker_a_entered = asyncio.Event()
     release_worker_a = asyncio.Event()
 
-    async def _slow_a_fn(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+    async def _hold_pre_dispatch_a(_handle: Any) -> None:
         worker_a_entered.set()
         await asyncio.wait_for(release_worker_a.wait(), timeout=5.0)
+
+    async def _slow_a_fn(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
         return _valid_eval(
             inp.answer,
             model_id="groq:stale-worker-a",
@@ -949,6 +951,7 @@ async def test_be010_unique_lease_token_and_slow_worker_a_fenced_after_worker_b_
         session_factory=app.state.session_factory,
         examiner_resolver=lambda _pid, **_kw: ex_a,
         quota_manager=qm,
+        pre_dispatch_hook=_hold_pre_dispatch_a,
         worker_id="shared-worker-name",
         lease_ttl_seconds=10,
         call_timeout_seconds=10.0,
@@ -971,8 +974,9 @@ async def test_be010_unique_lease_token_and_slow_worker_a_fenced_after_worker_b_
         assert claimed_row.lease_owner is not None
         assert claimed_row.lease_owner != "shared-worker-name"
         assert claimed_row.lease_owner.startswith("shared-worker-name:")
+        revoked_token = claimed_row.lease_owner
 
-    # Lease expires at t0 + 10s -> Reaper reconciles at t0 + 15s -> Worker B claims & completes at t0 + 30s
+    # Lease expires pre-dispatch at t0 + 10s -> Reaper reconciles at t0 + 15s -> Worker B claims & completes at t0 + 30s
     reaped = await worker_b.reconcile_stale_leases(now=t0 + timedelta(seconds=15))
     assert reaped == 1
 
@@ -980,11 +984,36 @@ async def test_be010_unique_lease_token_and_slow_worker_a_fenced_after_worker_b_
     assert out_b.processed is True
     assert out_b.final_state == "succeeded"
 
-    # Now Worker A wakes up late and tries to settle quota & overwrite result -> MUST abort cleanly!
+    # Now Worker A wakes up late and tries to dispatch / settle quota / overwrite result -> MUST abort cleanly!
     release_worker_a.set()
     out_a = await asyncio.wait_for(task_a, timeout=5.0)
     assert out_a.processed is False
     assert out_a.final_state == "stale_fenced"
+    assert len(ex_a.calls) == 0
+
+    # Also verify direct `_materialize_success` with Worker A's revoked fencing token cannot overwrite Worker B's 7.5
+    stale_mat = await worker_a._materialize_success(
+        job_id=jid,
+        lease_token=revoked_token,
+        assessment_id=aid,
+        result=MaterializedAssessmentResult(
+            quality="provisional",
+            overall_estimate=Decimal("4.0"),
+            criteria=[
+                ValidatedCriterionResult(code=c, band=Decimal("4.0"), rationale="STALE OVERWRITE", rationale_vi=None)
+                for c in ("TR", "CC", "LR", "GRA")
+            ],
+            evidence=[],
+            limitations=[MANDATORY_SINGLE_TASK_LIMITATION],
+            version_rubric="sw-rubric-v1",
+            version_protocol="sw-protocol-v1",
+            version_model="groq:stale-worker-a",
+            version_calibration=None,
+        ),
+        now=t0 + timedelta(seconds=35),
+    )
+    assert stale_mat.processed is False
+    assert stale_mat.final_state == "stale_fenced"
 
     async with app.state.session_factory() as db:
         job_final = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
@@ -1153,3 +1182,1277 @@ async def test_be010_crash_phases_and_db_persistence_error_isolated_per_job(
         good_job = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_good))).scalar_one()
         assert good_job.state == "succeeded"
         assert good_job.reconciled_count == 0
+
+
+# ==============================================================================
+# 6. Campaign 12 Phase B — BE-12-001..004 & BE-12-013 Strict TDD Regressions
+# ==============================================================================
+@pytest.mark.integration
+async def test_be12_001_reconcile_stale_leases_post_dispatch_fails_closed_without_blind_retry(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-001: If a worker lease expires AFTER `mark_dispatch_started`, `reconcile_stale_leases()`
+    must reconcile the reservation to `reconcile_pending_unknown_usage` AND fail the job terminally
+    (`reason_code='post_dispatch_lease_expired_ambiguous'`, `next_attempt_at=None`) so Worker B makes
+    ZERO blind cloud retries and ZERO double quota deductions.
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+    qm = QuotaManager(app.state.session_factory)
+    answer = "[synthetic_input; not an accuracy measurement] Public transit investment lowers urban traffic delays."
+    _, aid, jid = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="groq",
+        max_attempts=3,
+        answer=answer,
+    )
+
+    worker_a_dispatched = asyncio.Event()
+    release_worker_a = asyncio.Event()
+
+    async def _stalled_post_dispatch(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        worker_a_dispatched.set()
+        await asyncio.wait_for(release_worker_a.wait(), timeout=5.0)
+        return _valid_eval(inp.answer, model_id="groq:openai/gpt-oss-120b", band="6.0")
+
+    ex_a = _FakeCloudExaminer("groq", _stalled_post_dispatch, model_family="openai-oss")
+    ex_b = _FakeCloudExaminer(
+        "groq",
+        lambda inp, _i: _valid_eval(inp.answer, model_id="groq:openai/gpt-oss-120b", band="7.0"),
+        model_family="openai-oss",
+    )
+
+    t0 = utc_now()
+    worker_a = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: ex_a,
+        quota_manager=qm,
+        worker_id="c12-worker-a",
+        lease_ttl_seconds=10,
+        call_timeout_seconds=10.0,
+    )
+    worker_b = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: ex_b,
+        quota_manager=qm,
+        worker_id="c12-worker-b",
+        lease_ttl_seconds=10,
+        call_timeout_seconds=10.0,
+    )
+
+    task_a = asyncio.create_task(worker_a.process_one(target_job_id=jid, now=t0))
+    await asyncio.wait_for(worker_a_dispatched.wait(), timeout=5.0)
+
+    # Lease expired after outbound cloud dispatch started -> must NOT defer for blind retry!
+    reaped = await worker_b.reconcile_stale_leases(now=t0 + timedelta(seconds=15))
+    assert reaped == 1
+
+    async with app.state.session_factory() as db:
+        job_row = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+        res_row = (await db.execute(select(QuotaReservation).where(QuotaReservation.job_id == jid))).scalar_one()
+        assert res_row.state == "reconcile_pending_unknown_usage"
+        assert job_row.state == "failed"
+        assert job_row.reason_code == "post_dispatch_lease_expired_ambiguous"
+        assert job_row.next_attempt_at is None
+
+    # Worker B polls -> 0 blind retries, 0 second cloud calls!
+    out_b = await worker_b.process_one(target_job_id=jid, now=t0 + timedelta(seconds=30))
+    assert out_b.processed is False
+    assert len(ex_b.calls) == 0
+
+    # Release Worker A -> fenced (`stale_fenced`), 0 UsageEvents emitted, Assessment remains unmaterialized
+    release_worker_a.set()
+    out_a = await asyncio.wait_for(task_a, timeout=5.0)
+    assert out_a.processed is False
+    assert out_a.final_state == "stale_fenced"
+
+    async with app.state.session_factory() as db:
+        ass_row = (await db.execute(select(Assessment).where(Assessment.id == aid))).scalar_one()
+        events = (
+            await db.execute(select(UsageEvent).where(UsageEvent.reservation_id == res_row.id))
+        ).scalars().all()
+        ledger = (await db.execute(select(QuotaLedger).where(QuotaLedger.id == res_row.ledger_id))).scalar_one()
+        assert ass_row.is_materialized is False
+        assert events == []
+        assert ledger.unknown_reconcile_usage == 1
+        assert ledger.app_observed_usage == 0
+        assert ledger.reserved_usage == 0
+        assert ledger.active_in_flight == 0
+
+
+@pytest.mark.integration
+async def test_be12_002_post_dispatch_cancelled_error_reconciles_reservation_and_prevents_in_flight_leak(
+    test_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BE-12-002: If `asyncio.wait_for` cancels the task AFTER `_inner.evaluate()` returns (e.g. during
+    post-response `_is_lease_still_owned` or `commit_usage`), `QuotaMeteredExaminer` must still reconcile
+    the reservation (`reconcile_pending_unknown_usage`), release `active_in_flight`, and fail closed
+    without scheduling a blind retry.
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner2@example.invalid"]["user_id"]
+    qm = QuotaManager(app.state.session_factory)
+    _, _, jid = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="openrouter",
+        max_attempts=3,
+    )
+
+    async def _fast_eval(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        return _valid_eval(inp.answer, model_id="openrouter:google/gemma-4-31b-it:free", band="6.5")
+
+    ex = _FakeCloudExaminer("openrouter", _fast_eval, model_family="google")
+    worker = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: ex,
+        quota_manager=qm,
+        call_timeout_seconds=1.0,
+    )
+
+    orig_lease_check = worker._is_lease_still_owned
+    lease_check_calls = 0
+
+    async def _slow_post_response_lease_check(job_id: str, lease_token: str) -> bool:
+        nonlocal lease_check_calls
+        lease_check_calls += 1
+        # Calls 1 & 2 happen pre-dispatch; call 3 happens AFTER `_inner.evaluate()` returns!
+        if lease_check_calls >= 3:
+            await asyncio.sleep(5.0)
+        return await orig_lease_check(job_id, lease_token)
+
+    monkeypatch.setattr(worker, "_is_lease_still_owned", _slow_post_response_lease_check)
+
+    outcome = await worker.process_one(target_job_id=jid)
+    assert outcome.final_state == "failed"
+    assert outcome.reason_code == "worker_timeout"
+    assert len(ex.calls) == 1
+
+    async with app.state.session_factory() as db:
+        res_row = (await db.execute(select(QuotaReservation).where(QuotaReservation.job_id == jid))).scalar_one()
+        ledger = (await db.execute(select(QuotaLedger).where(QuotaLedger.id == res_row.ledger_id))).scalar_one()
+        assert res_row.state == "reconcile_pending_unknown_usage"
+        assert ledger.reserved_usage == 0
+        assert ledger.active_in_flight == 0
+        assert ledger.unknown_reconcile_usage == 1
+
+
+@pytest.mark.integration
+async def test_be12_003_mark_dispatch_started_rejects_non_reserved_state_and_fences_stale_worker(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-003: `QuotaManager.mark_dispatch_started()` must reject reservations no longer in `state='reserved'`
+    (e.g., `released_pre_dispatch` after reaper takeover) so a stale worker in the TOCTOU window between
+    `_verify_lease_fn()` and `mark_dispatch_started()` aborts with `stale_fenced` and `0` cloud calls.
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+    qm = QuotaManager(app.state.session_factory)
+
+    # 1. Direct unit check on QuotaManager.mark_dispatch_started
+    l_id = await qm.ensure_ledger(
+        stable_resource_key="be12-003-direct",
+        modality_meter="writing_text",
+        period_bucket="2026-12-08",
+        user_id=uid,
+        budget_limit=10,
+    )
+    h = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-003-ev1", amount=1)
+    await qm.release_pre_dispatch(h.reservation_id)
+    with pytest.raises(QuotaError) as exc_info:
+        await qm.mark_dispatch_started(h.reservation_id)
+    assert exc_info.value.code == "invalid_reservation_state"
+
+    # Idempotent repeat call while still in `state='reserved'` with `dispatch_started_at` set MUST still succeed
+    h2 = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-003-ev2", amount=1)
+    await qm.mark_dispatch_started(h2.reservation_id)
+    await qm.mark_dispatch_started(h2.reservation_id)
+    await qm.commit_usage(h2.reservation_id, actual_units=1)
+
+    # 2. Worker TOCTOU simulation: reaper revokes lease inside `pre_dispatch_hook` (after `_verify_lease_fn` passed!)
+    _, _, jid = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="groq",
+    )
+    ex_stale = _FakeCloudExaminer("groq", lambda inp, _i: _valid_eval(inp.answer))
+    t0 = utc_now()
+
+    reaper = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: DeterministicFixtureExaminer(),
+        quota_manager=qm,
+        lease_ttl_seconds=10,
+    )
+
+    async def _reap_inside_toctou_window(_handle: Any) -> None:
+        reaped = await reaper.reconcile_stale_leases(now=t0 + timedelta(seconds=15))
+        assert reaped == 1
+
+    worker_stale = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: ex_stale,
+        quota_manager=qm,
+        pre_dispatch_hook=_reap_inside_toctou_window,
+        lease_ttl_seconds=10,
+    )
+    out = await worker_stale.process_one(target_job_id=jid, now=t0)
+    assert out.processed is False
+    assert out.final_state == "stale_fenced"
+    assert out.reason_code == "lease_lost"
+    assert len(ex_stale.calls) == 0  # ZERO unmetered cloud calls dispatched!
+
+    async with app.state.session_factory() as db:
+        job_after = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+        res_after = (await db.execute(select(QuotaReservation).where(QuotaReservation.job_id == jid))).scalar_one()
+        assert job_after.state == "deferred"
+        assert job_after.reason_code == "lease_expired_reconciled"
+        assert res_after.state == "released_pre_dispatch"
+
+
+@pytest.mark.integration
+async def test_be12_004_reconcile_stale_leases_sweeps_orphaned_reserved_rows_after_partial_crash(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-004: If a prior crash left an `AssessmentJob` out of `'processing'` while its linked
+    `QuotaReservation` remained stuck in `state='reserved'`, `reconcile_stale_leases()` must sweep and
+    reconcile the orphaned reservation idempotently (releasing `active_in_flight` and `reserved_usage`).
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner2@example.invalid"]["user_id"]
+    qm = QuotaManager(app.state.session_factory)
+
+    # Pre-dispatch orphan on a job already in `deferred`
+    _, _, j_pre = await _create_job_bundle(app.state.session_factory, user_id=uid, provider_id="groq")
+    # Post-dispatch orphan on a job already in `failed`
+    _, _, j_post = await _create_job_bundle(app.state.session_factory, user_id=uid, provider_id="groq")
+
+    l_id = await qm.ensure_ledger(
+        stable_resource_key="be12-004-orphan-ledger",
+        modality_meter="writing_text",
+        period_bucket="2026-12-08",
+        user_id=uid,
+        budget_limit=10,
+        max_concurrent=2,
+    )
+    h_pre = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key=f"orphan-pre-{j_pre}", amount=1, job_id=j_pre)
+    h_post = await qm.reserve(
+        ledger_id=l_id,
+        user_id=uid,
+        usage_event_key=f"orphan-post-{j_post}",
+        amount=1,
+        job_id=j_post,
+    )
+    await qm.mark_dispatch_started(h_post.reservation_id)
+
+    async with app.state.session_factory() as db, db.begin():
+        j2 = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_post))).scalar_one()
+        j2.state = "failed"
+        j2.reason_code = "worker_timeout"
+
+    # Both jobs have `state != 'processing'` (`queued`/`failed`), yet both reservations are stuck in `reserved`
+    snap_before = await qm.get_ledger_snapshot(l_id)
+    assert snap_before["active_in_flight"] == 2
+    assert snap_before["reserved_usage"] == 2
+
+    worker = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: DeterministicFixtureExaminer(),
+        quota_manager=qm,
+    )
+    await worker.reconcile_stale_leases()
+    # Second sweep must be 100% idempotent (0 double-counting)
+    await worker.reconcile_stale_leases()
+
+    snap_after = await qm.get_ledger_snapshot(l_id)
+    assert snap_after["active_in_flight"] == 0
+    assert snap_after["reserved_usage"] == 0
+    assert snap_after["unknown_reconcile_usage"] == 1
+    assert snap_after["app_observed_usage"] == 0
+
+    async with app.state.session_factory() as db:
+        r_pre_row = (
+            await db.execute(select(QuotaReservation).where(QuotaReservation.id == h_pre.reservation_id))
+        ).scalar_one()
+        r_post_row = (
+            await db.execute(select(QuotaReservation).where(QuotaReservation.id == h_post.reservation_id))
+        ).scalar_one()
+        assert r_pre_row.state == "released_pre_dispatch"
+        assert r_post_row.state == "reconcile_pending_unknown_usage"
+
+
+@pytest.mark.unit
+async def test_be12_013_quota_released_pre_dispatch_concurrency_vs_exhausted_and_key_amount_conflict(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-013: Re-acquiring a `released_pre_dispatch` reservation when `active_in_flight >= max_concurrent`
+    (with budget remaining) must raise `QuotaConcurrencyError` (retryable) rather than `QuotaExhaustedError`,
+    and reusing an existing `usage_event_key` with a mismatched `amount` must raise `usage_event_key_conflict`.
+    """
+    from services.quota.manager import QuotaConcurrencyError
+
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+    qm = QuotaManager(app.state.session_factory)
+
+    l_id = await qm.ensure_ledger(
+        stable_resource_key="be12-013-ledger",
+        modality_meter="writing_text",
+        period_bucket="2026-12-08",
+        user_id=uid,
+        budget_limit=100,
+        max_concurrent=1,
+    )
+    h1 = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-013-k1", amount=10)
+
+    # Amount mismatch on same usage_event_key -> usage_event_key_conflict
+    with pytest.raises(QuotaError) as exc_amt:
+        await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-013-k1", amount=20)
+    assert exc_amt.value.code == "usage_event_key_conflict"
+
+    # Release h1 pre-dispatch, occupy the single concurrency slot with h2, then re-acquire h1
+    await qm.release_pre_dispatch(h1.reservation_id)
+    h2 = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-013-k2", amount=10)
+
+    with pytest.raises(QuotaConcurrencyError):
+        await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-013-k1", amount=10)
+
+    await qm.release_pre_dispatch(h2.reservation_id)
+    h1_reacq = await qm.reserve(ledger_id=l_id, user_id=uid, usage_event_key="be12-013-k1", amount=10)
+    assert h1_reacq.reused_existing is True
+    assert h1_reacq.state == "reserved"
+
+
+@pytest.mark.integration
+async def test_be12_006_012_014_alembic_apps_api_ini_0004_sqlite_fk_overage_downgrade_and_constraints(
+    tmp_path: Path,
+) -> None:
+    """BE-12-006, BE-12-012, BE-12-014:
+    1. `alembic -c apps/api/alembic.ini` succeeds from `REPO_ROOT` (both online SQLite & offline PG `--sql`).
+    2. Migration `0004` adds speech modality meters (`speech_stt_audio`, `speech_pa_audio`),
+       `disputes.model_band_snapshot` half-band CHECK, `usage_events.modality_meter` CHECK,
+       refined `ix_assessment_jobs_claimable`, and SQLite `assessment_jobs.byok_connection_id` FK (`ON DELETE SET NULL`).
+    3. Recording overage (`actual=120 > budget=100`) preserves `(100, 120)` across `downgrade 0003 -> upgrade head`,
+       refuses `downgrade base` cleanly via `0003 -> 0002` pre-flight check while overage exists,
+       and passes compatible `downgrade base -> upgrade head` once overage is reconciled.
+    """
+    from app.db.models import ByokConnection, Dispute
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    mig_db = tmp_path / "c12_alembic_0004.sqlite3"
+    db_url = f"sqlite+aiosqlite:///{mig_db.as_posix()}"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = db_url
+
+    # 1. Must work from REPO_ROOT using `-c apps/api/alembic.ini` (`BE-12-006`)
+    up_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert up_res.returncode == 0, f"alembic upgrade head failed: {up_res.stderr}"
+
+    # Offline PostgreSQL DDL via `-c apps/api/alembic.ini` (`0` port-5432 socket probes!)
+    pg_env = os.environ.copy()
+    pg_env["DATABASE_URL"] = "postgresql+asyncpg://u:p@127.0.0.1:5432/disposable_offline_ddl"
+    pg_ddl_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head", "--sql"],
+        cwd=str(REPO_ROOT),
+        env=pg_env,
+        capture_output=True,
+        text=True,
+    )
+    assert pg_ddl_res.returncode == 0, f"offline PG DDL failed: {pg_ddl_res.stderr}"
+    assert "speech_stt_audio" in pg_ddl_res.stdout
+    assert "speech_pa_audio" in pg_ddl_res.stdout
+    assert "ck_disputes_dispute_model_band_snapshot_valid" in pg_ddl_res.stdout
+    assert "ck_usage_events_usage_modality_valid" in pg_ddl_res.stdout
+
+    accounts = await seed_ephemeral_dev_users(database_url=db_url, create_schema_if_sqlite=False)
+    uid = accounts[0]["user_id"]
+
+    engine = build_async_engine(db_url)
+    factory = build_session_factory(engine)
+    try:
+        qm = QuotaManager(factory)
+        # 2a. New speech modality meters (`speech_stt_audio`, `speech_pa_audio`) accepted + overage recorded
+        stt_ledger = await qm.ensure_ledger(
+            stable_resource_key="provider:groq-whisper",
+            modality_meter="speech_stt_audio",
+            period_bucket="2026-12-08",
+            user_id=uid,
+            budget_limit=100,
+        )
+        pa_ledger = await qm.ensure_ledger(
+            stable_resource_key="byok:azure-f0-resource",
+            modality_meter="speech_pa_audio",
+            period_bucket="2026-12-08",
+            user_id=uid,
+            budget_limit=100,
+        )
+        assert stt_ledger != pa_ledger
+
+        txt_ledger = await qm.ensure_ledger(
+            stable_resource_key="provider:groq-overage-downgrade",
+            modality_meter="writing_text",
+            period_bucket="2026-12-08",
+            user_id=uid,
+            budget_limit=100,
+        )
+        h_ov = await qm.reserve(ledger_id=txt_ledger, user_id=uid, usage_event_key="c12-ov-120", amount=60)
+        await qm.mark_dispatch_started(h_ov.reservation_id)
+        await qm.commit_usage(h_ov.reservation_id, actual_units=120)
+
+        # 2b. SQLite FK `assessment_jobs.byok_connection_id -> byok_connections.id ON DELETE SET NULL` enforced!
+        _, aid, jid = await _create_job_bundle(factory, user_id=uid, provider_id="groq")
+        async with factory() as db:
+            with pytest.raises(IntegrityError):
+                async with db.begin():
+                    job = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+                    job.byok_connection_id = "non-existent-byok-id"
+
+        conn_id = uuid7_str()
+        now = utc_now()
+        async with factory() as db, db.begin():
+            db.add(
+                ByokConnection(
+                    id=conn_id,
+                    user_id=uid,
+                    provider="azure_speech",
+                    stable_resource_key="az-res-fk-test",
+                    region="eastasia",
+                    endpoint_host="eastasia.stt.speech.microsoft.com",
+                    tier="F0",
+                    shared_f0_opt_in=False,
+                    guaranteed_pa=False,
+                    ciphertext_b64="dGVzdA==",
+                    nonce_b64="bm9uY2U=",
+                    key_version=1,
+                    status="active",
+                    created_at=now,
+                )
+            )
+            await db.flush()
+            job = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+            job.byok_connection_id = conn_id
+
+        # Deleting the ByokConnection row cascades `ON DELETE SET NULL` onto `assessment_jobs.byok_connection_id`
+        async with factory() as db, db.begin():
+            await db.execute(text("DELETE FROM byok_connections WHERE id = :cid"), {"cid": conn_id})
+        async with factory() as db:
+            job_after_del = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+            assert job_after_del.byok_connection_id is None
+
+        # 2c. Invalid `model_band_snapshot` (e.g. 6.3, not a half-band) rejected by DB CHECK constraint!
+        async with factory() as db:
+            with pytest.raises(IntegrityError):
+                async with db.begin():
+                    db.add(
+                        Dispute(
+                            id=uuid7_str(),
+                            user_id=uid,
+                            assessment_id=aid,
+                            criterion="TR",
+                            reason="band_check",
+                            description="[synthetic_input; not an accuracy measurement] Invalid snapshot check.",
+                            reference_kind="self_report",
+                            reported_band=Decimal("6.5"),
+                            model_band_snapshot=Decimal("6.3"),
+                            status="new",
+                            created_at=now,
+                        )
+                    )
+    finally:
+        await engine.dispose()
+
+    # 3a. `downgrade 0003 -> upgrade head` preserves `(budget_limit=100, app_observed_usage=120)` without mutating budget!
+    import sqlite3
+
+    down_0003 = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "downgrade", "0003_quota_overage_decouple"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert down_0003.returncode == 0, f"alembic downgrade 0003 failed: {down_0003.stderr}"
+    with sqlite3.connect(str(mig_db)) as con:
+        row_0003 = con.execute(
+            "SELECT budget_limit, app_observed_usage FROM quota_ledgers WHERE id = ?",
+            (txt_ledger,),
+        ).fetchone()
+        assert row_0003 == (100, 120)
+
+    reup_0005 = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert reup_0005.returncode == 0, f"alembic upgrade head from 0003 failed: {reup_0005.stderr}"
+    with sqlite3.connect(str(mig_db)) as con:
+        row_head = con.execute(
+            "SELECT budget_limit, app_observed_usage FROM quota_ledgers WHERE id = ?",
+            (txt_ledger,),
+        ).fetchone()
+        assert row_head == (100, 120)
+
+    # 3b. `downgrade base` refuses at `0003 -> 0002` pre-flight check while overage `(100, 120)` exists!
+    refused_base = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "downgrade", "base"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    refused_combined = f"{refused_base.stdout}\n{refused_base.stderr}"
+    assert refused_base.returncode != 0
+    assert "0003_quota_overage_decouple" in refused_combined
+    with sqlite3.connect(str(mig_db)) as con:
+        row_after_refusal = con.execute(
+            "SELECT budget_limit, app_observed_usage FROM quota_ledgers WHERE id = ?",
+            (txt_ledger,),
+        ).fetchone()
+        assert row_after_refusal == (100, 120)
+        con.execute("UPDATE quota_ledgers SET app_observed_usage = 80 WHERE id = ?", (txt_ledger,))
+        con.commit()
+
+    # 3c. Compatible `downgrade base -> upgrade head` passes cleanly once overage is reconciled (`80 <= 100`).
+    down_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "downgrade", "base"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert down_res.returncode == 0, f"alembic downgrade base failed: {down_res.stderr}"
+
+    reup_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert reup_res.returncode == 0, f"alembic re-upgrade head failed: {reup_res.stderr}"
+
+
+@pytest.mark.unit
+def test_be12_014_postgres_engine_configures_bounded_command_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BE-12-014: `build_async_engine` configures bounded statement/command timeout on PostgreSQL URLs
+    without probing any socket at engine construction time.
+    """
+    import app.db.session as session_mod
+
+    captured: dict[str, Any] = {}
+    orig_create = session_mod.create_async_engine
+
+    def _spy_create_async_engine(url: str, **kwargs: Any) -> Any:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return orig_create("sqlite+aiosqlite:///:memory:")
+
+    monkeypatch.setattr(session_mod, "create_async_engine", _spy_create_async_engine)
+    eng = session_mod.build_async_engine("postgresql+asyncpg://u:p@127.0.0.1:18132/disposable_test")
+    assert "connect_args" in captured["kwargs"]
+    assert captured["kwargs"]["connect_args"].get("command_timeout") == 30.0
+    asyncio.run(eng.dispose())
+
+
+@pytest.mark.integration
+async def test_be12_007_process_one_samples_fresh_post_io_timestamp_when_now_not_injected(
+    test_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BE-12-007: When `now` is NOT injected (`now=None`), `process_one()` must sample a fresh
+    post-I/O completion timestamp for `_transition_non_success` and `_materialize_success` so a
+    24s LLM call returning `Retry-After: 15` schedules `next_attempt_at >= finish_ts + 15s`
+    (in the future, not 9s in the past!) and stamps `materialized_at` at completion time.
+    """
+    import services.worker.runner as runner_mod
+
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+
+    base_clock = utc_now() + timedelta(seconds=10)
+    simulated_elapsed_sec = 0
+
+    def _fake_clock() -> Any:
+        return base_clock + timedelta(seconds=simulated_elapsed_sec)
+
+    monkeypatch.setattr(runner_mod, "utc_now", _fake_clock)
+
+    # 1. 24s elapsed before 429 Retry-After: 15 -> next_attempt_at must be >= base_clock + 39s!
+    async def _slow_429(_inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        nonlocal simulated_elapsed_sec
+        simulated_elapsed_sec += 24
+        raise ProviderRateLimitError("groq", retry_after_seconds=15, message="429 after 24s")
+
+    _, _, j_429 = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="groq",
+    )
+    w_429 = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _slow_429),
+    )
+    out_429 = await w_429.process_one(target_job_id=j_429)  # now=None -> real clock path!
+    assert out_429.final_state == "deferred"
+
+    from datetime import UTC
+
+    def _as_utc(dt: Any) -> Any:
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+    async with app.state.session_factory() as db:
+        row_429 = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_429))).scalar_one()
+        assert row_429.next_attempt_at is not None
+        # Must NOT be scheduled in the past relative to wall-clock finish time (base_clock + 24s)!
+        assert _as_utc(row_429.next_attempt_at) >= _as_utc(base_clock) + timedelta(seconds=24 + 15)
+
+    # 2. 18s elapsed before success -> materialized_at reflects post-I/O completion time!
+    start_sec_2 = simulated_elapsed_sec
+
+    async def _slow_ok(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        nonlocal simulated_elapsed_sec
+        simulated_elapsed_sec += 18
+        return _valid_eval(inp.answer)
+
+    _, aid_ok, j_ok = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="groq",
+    )
+    w_ok = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _slow_ok),
+    )
+    out_ok = await w_ok.process_one(target_job_id=j_ok)
+    assert out_ok.final_state == "succeeded"
+
+    async with app.state.session_factory() as db:
+        ass_ok = (await db.execute(select(Assessment).where(Assessment.id == aid_ok))).scalar_one()
+        assert ass_ok.materialized_at is not None
+        assert _as_utc(ass_ok.materialized_at) >= _as_utc(base_clock) + timedelta(seconds=start_sec_2 + 18)
+
+
+@pytest.mark.integration
+async def test_be12_008_worker_clamps_overflow_retry_after_without_stranding_processing_job(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-008: Huge upstream `retry_after_seconds` (e.g. `10**18`) must be clamped to
+    `MAX_RETRY_AFTER_SECONDS = 31_536_000` (`<= 2**31 - 1` PG int4) instead of raising `OverflowError`
+    inside `_transition_non_success` and stranding the job in `state='processing'`.
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner2@example.invalid"]["user_id"]
+
+    async def _overflow_429(_inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        raise ProviderRateLimitError("groq", retry_after_seconds=10**18, message="Malformed epoch-ns Retry-After")
+
+    _, _, jid = await _create_job_bundle(
+        app.state.session_factory,
+        user_id=uid,
+        consent_cloud_text=True,
+        provider_id="groq",
+    )
+    worker = AssessmentWorker(
+        session_factory=app.state.session_factory,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _overflow_429),
+    )
+    out = await worker.process_one(target_job_id=jid)
+    assert out.processed is True
+    assert out.final_state == "deferred"
+
+    async with app.state.session_factory() as db:
+        job_row = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == jid))).scalar_one()
+        assert job_row.state == "deferred"
+        assert job_row.retry_after_seconds == 31_536_000
+        assert job_row.next_attempt_at is not None
+
+
+@pytest.mark.unit
+async def test_be12_009_settings_worker_timeouts_and_quota_knobs_wired_and_validated(
+    tmp_path: Path,
+) -> None:
+    """BE-12-009: `Settings` exposes `QUOTA_BUDGET_LIMIT`, `QUOTA_MAX_CONCURRENT`,
+    `WORKER_CALL_TIMEOUT_SECONDS` (default 110.0), and `WORKER_LEASE_TTL_SECONDS` (default 150,
+    validated `>= WORKER_CALL_TIMEOUT_SECONDS + 30`), and `create_worker_from_settings()` wires them.
+    """
+    from pydantic import ValidationError
+
+    db_url = f"sqlite+aiosqlite:///{(tmp_path / 'be12_009.db').as_posix()}"
+    s_default = Settings(APP_ENV="test", DATABASE_URL=db_url)
+    assert s_default.quota_budget_limit == 100
+    assert s_default.quota_max_concurrent == 2
+    assert s_default.worker_call_timeout_seconds == 110.0
+    assert s_default.worker_lease_ttl_seconds == 150
+
+    with pytest.raises(ValidationError, match="WORKER_LEASE_TTL_SECONDS"):
+        Settings(
+            APP_ENV="test",
+            DATABASE_URL=db_url,
+            WORKER_CALL_TIMEOUT_SECONDS=120.0,
+            WORKER_LEASE_TTL_SECONDS=140,  # < 120 + 30 -> rejected!
+        )
+
+    s_custom = Settings(
+        APP_ENV="test",
+        DATABASE_URL=db_url,
+        QUOTA_BUDGET_LIMIT=250,
+        QUOTA_MAX_CONCURRENT=4,
+        WORKER_CALL_TIMEOUT_SECONDS=95.0,
+        WORKER_LEASE_TTL_SECONDS=140,
+    )
+    worker, engine = create_worker_from_settings(s_custom)
+    try:
+        assert worker._quota_budget_limit == 250
+        assert worker._quota_max_concurrent == 4
+        assert worker._call_timeout_seconds == 95.0
+        assert worker._lease_ttl_seconds == 140
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+async def test_be12_010_worker_cli_release_config_holds_wakes_only_satisfied_holds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BE-12-010 & OPS-002: `python -m app.worker` supports `--release-config-holds` and automatically
+    wakes ONLY currently satisfied `CONFIG_HOLD_REASONS` at startup (waking `missing_credentials` when
+    fixture/provider becomes ready while keeping unsatisfied `mock_calibration_unavailable` parked).
+    """
+    import app.worker as worker_cli_mod
+
+    db_file = tmp_path / "be12_010_cli.db"
+    db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    accounts = await seed_ephemeral_dev_users(database_url=db_url, create_schema_if_sqlite=True)
+    uid = accounts[0]["user_id"]
+
+    engine = build_async_engine(db_url)
+    factory = build_session_factory(engine)
+    try:
+        _, _, j_cred = await _create_job_bundle(
+            factory,
+            user_id=uid,
+            mode="daily",
+            consent_cloud_text=False,
+            provider_id=None,
+        )
+        _, _, j_mock = await _create_job_bundle(
+            factory,
+            user_id=uid,
+            mode="mock",
+            consent_cloud_text=False,
+            provider_id=None,
+        )
+
+        # Step 1: Run worker with zero credentials & fixture disabled -> both jobs park in `deferred` (`next_attempt_at=None`)
+        cfg_zero = Settings(
+            APP_ENV="test",
+            DATABASE_URL=db_url,
+            ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=False,
+        )
+        w_zero, eng_zero = create_worker_from_settings(cfg_zero)
+        try:
+            assert (await w_zero.process_one(target_job_id=j_cred)).reason_code == "missing_credentials"
+            assert (await w_zero.process_one(target_job_id=j_mock)).reason_code == "mock_calibration_unavailable"
+        finally:
+            await eng_zero.dispose()
+
+        # Step 2: Operator enables deterministic fixture examiner and runs `_run_cli` with `--release-config-holds` + `--once`
+        cfg_ready = Settings(
+            APP_ENV="test",
+            DATABASE_URL=db_url,
+            ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=True,
+        )
+        monkeypatch.setattr(worker_cli_mod, "get_settings", lambda: cfg_ready)
+
+        parser = worker_cli_mod.build_worker_arg_parser()
+        parsed = parser.parse_args(["--release-config-holds", "--once"])
+        assert parsed.release_config_holds is True
+        assert parsed.once is True
+
+        await worker_cli_mod._run_cli(
+            once=True,
+            reconcile_only=False,
+            poll_seconds=0.1,
+            release_config_holds=True,
+        )
+
+        async with factory() as db:
+            cred_after = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_cred))).scalar_one()
+            mock_after = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_mock))).scalar_one()
+            assert cred_after.state == "succeeded"
+            # Unsatisfied `mock_calibration_unavailable` MUST NOT be needlessly woken!
+            assert mock_after.state == "deferred"
+            assert mock_after.reason_code == "mock_calibration_unavailable"
+            assert mock_after.next_attempt_at is None
+            assert mock_after.attempt_count == 1
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+async def test_be12_011_outbox_dispatched_at_synced_across_byok_cancel_retry_rollback_and_fencing(
+    test_env: dict[str, Any],
+) -> None:
+    """BE-12-011: `OutboxEvent.dispatched_at` stays synchronized across:
+    1. Pre-claim `ByokVaultService.disconnect_connection()` cancellation (`dispatched_at IS NOT NULL`);
+    2. `429` scheduled retry (`dispatched_at IS NULL` while awaiting retry, stamped on final claim/completion);
+    3. Stale-worker fencing (`stale_fenced` MUST NOT mutate `OutboxEvent.dispatched_at`).
+    """
+    from app.db.models import OutboxEvent
+
+    from services.byok.vault import ByokVaultService
+
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+    sf = app.state.session_factory
+
+    # 1. Pre-claim BYOK disconnect stamps OutboxEvent.dispatched_at
+    vault = ByokVaultService(master_key_bytes=b"M" * 32)
+    _, _, j_byok = await _create_job_bundle(sf, user_id=uid, provider_id="deterministic-synthetic-stub")
+    now = utc_now()
+
+    async with sf() as db, db.begin():
+        view = await vault.store_azure_connection(
+            db,
+            user_id=uid,
+            region="eastasia",
+            resource_slug="az-outbox-sync",
+            endpoint_url="https://eastasia.stt.speech.microsoft.com",
+            plaintext_api_key="0123456789abcdef0123456789abcdef",
+            shared_f0_opt_in=False,
+        )
+        job_row = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_byok))).scalar_one()
+        job_row.byok_connection_id = view.connection_id
+        db.add(
+            OutboxEvent(
+                event_type="assessment.requested",
+                job_id=j_byok,
+                payload_json='{"synthetic": true}',
+                created_at=now,
+                dispatched_at=None,
+            )
+        )
+
+    async with sf() as db, db.begin():
+        _, cancelled_count = await vault.disconnect_connection(
+            db,
+            connection_id=view.connection_id,
+            acting_user_id=uid,
+        )
+        assert cancelled_count == 1
+
+    async with sf() as db:
+        ob_byok = (await db.execute(select(OutboxEvent).where(OutboxEvent.job_id == j_byok))).scalar_one()
+        assert ob_byok.dispatched_at is not None
+
+    # 2. Scheduled retry resets `dispatched_at` to `None`, completion stamps `dispatched_at`, and stale writer is fenced!
+    _, _, j_retry = await _create_job_bundle(sf, user_id=uid, consent_cloud_text=True, provider_id="groq")
+    async with sf() as db, db.begin():
+        db.add(
+            OutboxEvent(
+                event_type="assessment.requested",
+                job_id=j_retry,
+                payload_json='{"synthetic": true}',
+                created_at=now,
+                dispatched_at=None,
+            )
+        )
+
+    attempts = 0
+
+    async def _fail_429_then_succeed(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ProviderRateLimitError("groq", retry_after_seconds=10, message="429 once")
+        return _valid_eval(inp.answer)
+
+    worker = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _fail_429_then_succeed),
+    )
+    t0 = utc_now()
+    s1 = await worker.process_one(target_job_id=j_retry, now=t0)
+    assert s1.final_state == "deferred"
+
+    async with sf() as db:
+        ob_deferred = (await db.execute(select(OutboxEvent).where(OutboxEvent.job_id == j_retry))).scalar_one()
+        assert ob_deferred.dispatched_at is None  # Ready for retry relay!
+
+    s2 = await worker.process_one(target_job_id=j_retry, now=t0 + timedelta(seconds=30))
+    assert s2.final_state == "succeeded"
+
+    async with sf() as db:
+        ob_done = (await db.execute(select(OutboxEvent).where(OutboxEvent.job_id == j_retry))).scalar_one()
+        assert ob_done.dispatched_at is not None
+        committed_dispatched_at = ob_done.dispatched_at
+
+    # Stale _transition_non_success with forged/revoked lease_token MUST NOT clear OutboxEvent.dispatched_at!
+    fenced = await worker._transition_non_success(
+        job_id=j_retry,
+        lease_token="forged-stale-worker:deadbeef",
+        new_state="deferred",
+        reason_code="provider_rate_limited",
+        retry_after_seconds=10,
+        now=t0 + timedelta(seconds=45),
+    )
+    assert fenced.final_state == "stale_fenced"
+    async with sf() as db:
+        ob_after_fence = (await db.execute(select(OutboxEvent).where(OutboxEvent.job_id == j_retry))).scalar_one()
+        assert ob_after_fence.dispatched_at == committed_dispatched_at
+
+
+@pytest.mark.integration
+async def test_chal_12_b_01_alembic_0004_downgrade_cleans_speech_quota_reservations_without_sqlite_fk_orphans(
+    tmp_path: Path,
+) -> None:
+    """CHAL-12-B-01: Downgrading `0004_campaign12_integrity_and_speech_meters -> 0003_quota_overage_decouple`
+    on SQLite (where Alembic runs with `PRAGMA foreign_keys=OFF`) must delete child `quota_reservations`
+    for `'speech_stt_audio'` and `'speech_pa_audio'` ledgers before deleting parent `quota_ledgers`,
+    leaving `PRAGMA foreign_key_check == []` while preserving `'writing_text'` rows.
+    """
+    import sqlite3
+
+    mig_db = tmp_path / "chal_12_b_01_alembic.db"
+    db_url = f"sqlite+aiosqlite:///{mig_db.as_posix()}"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = db_url
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join([str(REPO_ROOT / "apps" / "api"), str(REPO_ROOT)])
+
+    subprocess.run(
+        [sys.executable, "-B", "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    accounts = await seed_ephemeral_dev_users(database_url=db_url, create_schema_if_sqlite=False)
+    uid = accounts[0]["user_id"]
+
+    engine = build_async_engine(db_url)
+    factory = build_session_factory(engine)
+    try:
+        qm = QuotaManager(factory)
+        stt_lid = await qm.ensure_ledger(
+            stable_resource_key="provider:groq",
+            modality_meter="speech_stt_audio",
+            period_bucket="2026-12-08",
+            user_id=uid,
+            budget_limit=7200,
+        )
+        stt_res = await qm.reserve(ledger_id=stt_lid, user_id=uid, usage_event_key="chal-b01-stt-1", amount=5)
+        await qm.mark_dispatch_started(stt_res.reservation_id)
+        await qm.commit_usage(stt_res.reservation_id, actual_units=5)
+
+        pa_lid = await qm.ensure_ledger(
+            stable_resource_key="azure_speech:eastus:test",
+            modality_meter="speech_pa_audio",
+            period_bucket="2026-12",
+            user_id=uid,
+            budget_limit=18_000,
+        )
+        # Keep one uncommitted/reconciled reservation as well (no UsageEvent row, only QuotaReservation -> QuotaLedger)
+        pa_res = await qm.reserve(ledger_id=pa_lid, user_id=uid, usage_event_key="chal-b01-pa-1", amount=3)
+        await qm.mark_dispatch_started(pa_res.reservation_id)
+        await qm.reconcile_failure_or_crash(pa_res.reservation_id)
+
+        wt_lid = await qm.ensure_ledger(
+            stable_resource_key="provider:groq",
+            modality_meter="writing_text",
+            period_bucket="2026-12-08",
+            user_id=uid,
+            budget_limit=10,
+        )
+        wt_res = await qm.reserve(ledger_id=wt_lid, user_id=uid, usage_event_key="chal-b01-wt-1", amount=5)
+        await qm.mark_dispatch_started(wt_res.reservation_id)
+        await qm.commit_usage(wt_res.reservation_id, actual_units=25)
+    finally:
+        await engine.dispose()
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "alembic",
+            "-c",
+            "apps/api/alembic.ini",
+            "downgrade",
+            "0003_quota_overage_decouple",
+        ],
+        cwd=str(REPO_ROOT),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    con = sqlite3.connect(str(mig_db))
+    try:
+        con.execute("PRAGMA foreign_keys=ON")
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        rem_res_keys = [
+            row[0] for row in con.execute("SELECT usage_event_key FROM quota_reservations").fetchall()
+        ]
+        assert rem_res_keys == ["chal-b01-wt-1"]
+    finally:
+        con.close()
+
+
+@pytest.mark.integration
+async def test_chal_12_p2_b_01_release_config_holds_wakeup_after_prior_att1_reservation_succeeds_same_and_switched_provider(
+    test_env: dict[str, Any],
+) -> None:
+    """CHAL-12-P2-B-01: Waking a config-held job (`release_config_holds()` resetting `attempt_count=0`)
+    after a prior `att:1` `QuotaReservation` was already committed (e.g. HTTP 429 0-unit commit on
+    Attempt 1 followed by `missing_credentials` on Attempt 2) must NOT collide on `usage_event_key`
+    for either the same provider (`groq -> groq`) or a switched provider (`groq -> openrouter`).
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner1@example.invalid"]["user_id"]
+    sf = app.state.session_factory
+    qm = QuotaManager(sf)
+    _, _, j_same = await _create_job_bundle(sf, user_id=uid, consent_cloud_text=True, provider_id=None)
+    _, _, j_switch = await _create_job_bundle(sf, user_id=uid, consent_cloud_text=True, provider_id=None)
+    t0 = utc_now()
+
+    async def _raise_429(_inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        raise ProviderRateLimitError("groq", retry_after_seconds=10, message="429 on initial att:1")
+
+    w_429 = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _raise_429),
+        quota_manager=qm,
+    )
+    r1_same = await w_429.process_one(target_job_id=j_same, now=t0)
+    r1_switch = await w_429.process_one(target_job_id=j_switch, now=t0)
+    assert r1_same.final_state == "deferred"
+    assert r1_switch.final_state == "deferred"
+
+    def _missing_creds(_pid: str | None, **_kw: Any) -> Any:
+        raise ProviderMissingCredentialsError("groq")
+
+    w_miss = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=_missing_creds,
+        quota_manager=qm,
+    )
+    r2_same = await w_miss.process_one(target_job_id=j_same, now=t0 + timedelta(seconds=30))
+    r2_switch = await w_miss.process_one(target_job_id=j_switch, now=t0 + timedelta(seconds=30))
+    assert r2_same.final_state == "deferred" and r2_same.reason_code == "missing_credentials"
+    assert r2_switch.final_state == "deferred" and r2_switch.reason_code == "missing_credentials"
+
+    released = await w_miss.release_config_holds(now=t0 + timedelta(seconds=60))
+    assert released >= 2
+
+    async def _ok_groq(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        return _valid_eval(inp.answer, model_id="groq:openai/gpt-oss-120b")
+
+    async def _ok_openrouter(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        return _valid_eval(inp.answer, model_id="openrouter:google/gemma-4-31b-it:free")
+
+    w_groq_ok = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _ok_groq),
+        quota_manager=qm,
+    )
+    w_or_ok = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer(
+            "openrouter",
+            _ok_openrouter,
+            model_family="google",
+        ),
+        quota_manager=qm,
+    )
+
+    out_same = await w_groq_ok.process_one(target_job_id=j_same, now=t0 + timedelta(seconds=65))
+    out_switch = await w_or_ok.process_one(target_job_id=j_switch, now=t0 + timedelta(seconds=65))
+
+    assert out_same.processed is True
+    assert out_same.final_state == "succeeded"
+    assert out_switch.processed is True
+    assert out_switch.final_state == "succeeded"
+
+    async with sf() as db:
+        row_same = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_same))).scalar_one()
+        row_switch = (await db.execute(select(AssessmentJob).where(AssessmentJob.id == j_switch))).scalar_one()
+        res_same = list(
+            (await db.execute(select(QuotaReservation).where(QuotaReservation.job_id == j_same))).scalars().all()
+        )
+        res_switch = list(
+            (await db.execute(select(QuotaReservation).where(QuotaReservation.job_id == j_switch))).scalars().all()
+        )
+
+    assert row_same.state == "succeeded" and row_same.lease_owner is None
+    assert row_switch.state == "succeeded" and row_switch.lease_owner is None
+    assert len(res_same) == 2 and all(len(r.usage_event_key) <= 128 and ":lease:" in r.usage_event_key for r in res_same)
+    assert len(res_switch) == 2 and all(
+        len(r.usage_event_key) <= 128 and ":lease:" in r.usage_event_key for r in res_switch
+    )
+
+
+@pytest.mark.integration
+async def test_chal_12_p2_b_02_fenced_non_success_reconcile_and_savepoint_rollback_on_stale_reap_miss(
+    test_env: dict[str, Any],
+) -> None:
+    """CHAL-12-P2-B-02:
+    1. `_transition_non_success()` must reconcile reservations atomically inside its lease-fenced
+       transaction (never running unfenced post-commit `reconcile_job_reservations(job_id)` that can
+       clobber a concurrent Worker B's fresh `reserved` row), and `QuotaManager.reconcile_job_reservations()`
+       must refuse to touch reservations belonging to an active `processing` lease.
+    2. `reconcile_stale_leases()` must wrap each job reap in a nested `SAVEPOINT` (`session.begin_nested()`)
+       and roll back pre-fence reservation/ledger mutations if the fenced `AssessmentJob` `UPDATE` misses (`rowcount != 1`).
+    """
+    app = test_env["app"]
+    uid = test_env["accounts"]["learner2@example.invalid"]["user_id"]
+    sf = app.state.session_factory
+    qm = QuotaManager(sf)
+    # Part 1: Post-commit race on `_transition_non_success()` + active-lease guard on `reconcile_job_reservations`
+    _, _, j_race = await _create_job_bundle(sf, user_id=uid, consent_cloud_text=True, provider_id="groq")
+    _, _, j_savepoint = await _create_job_bundle(sf, user_id=uid, consent_cloud_text=True, provider_id="openrouter")
+    t0 = utc_now()
+
+    async def _raise_429(_inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        raise ProviderRateLimitError("groq", retry_after_seconds=10)
+
+    w_a = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _raise_429),
+        quota_manager=qm,
+        worker_id="worker-a",
+    )
+    async def _ok_b(inp: BlindScoringInput, _info: dict[str, Any]) -> RawExaminerEvaluation:
+        return _valid_eval(inp.answer)
+
+    w_b = AssessmentWorker(
+        session_factory=sf,
+        examiner_resolver=lambda _pid, **_kw: _FakeCloudExaminer("groq", _ok_b),
+        quota_manager=qm,
+        worker_id="worker-b",
+    )
+
+    unscoped_reconcile_calls = 0
+    orig_reconcile_job = qm.reconcile_job_reservations
+
+    async def _spy_unscoped_reconcile(target_jid: str) -> list[str]:
+        nonlocal unscoped_reconcile_calls
+        if target_jid == j_race:
+            unscoped_reconcile_calls += 1
+        return await orig_reconcile_job(target_jid)
+
+    qm.reconcile_job_reservations = _spy_unscoped_reconcile  # type: ignore[method-assign]
+    try:
+        out_a = await w_a.process_one(target_job_id=j_race, now=t0)
+        assert out_a.final_state == "deferred"
+    finally:
+        qm.reconcile_job_reservations = orig_reconcile_job  # type: ignore[method-assign]
+
+    # `_transition_non_success` must NOT call unfenced `reconcile_job_reservations` after committing!
+    assert unscoped_reconcile_calls == 0
+
+    # Even if Worker B claims `j_race`, reserves pre-dispatch, and a delayed caller invokes `qm.reconcile_job_reservations(j_race)`,
+    # Worker B's active `processing` reservation MUST stay `'reserved'`!
+    claimed_b = await w_b.claim_next_job(target_job_id=j_race, now=t0 + timedelta(minutes=5))
+    assert claimed_b is not None
+    lid = await qm.ensure_ledger(
+        stable_resource_key="provider:groq",
+        modality_meter="writing_text",
+        period_bucket=t0.strftime("%Y-%m-%d"),
+        user_id=uid,
+        budget_limit=100,
+        max_concurrent=4,
+    )
+    res_b = await qm.reserve(
+        ledger_id=lid,
+        user_id=uid,
+        usage_event_key=f"job:{j_race}:att:{claimed_b.attempt_count}:manual-worker-b",
+        amount=1,
+        job_id=j_race,
+    )
+    late_reconciled = await qm.reconcile_job_reservations(j_race)
+    assert late_reconciled == []
+    async with sf() as db:
+        rb_row = (await db.execute(select(QuotaReservation).where(QuotaReservation.id == res_b.reservation_id))).scalar_one()
+        assert rb_row.state == "reserved"
+    await qm.release_pre_dispatch(res_b.reservation_id)
+    await w_b._transition_non_success(
+        job_id=j_race,
+        lease_token=claimed_b.lease_token,
+        new_state="cancelled",
+        reason_code="test_cleanup",
+        retry_after_seconds=None,
+        now=t0 + timedelta(minutes=5),
+    )
+
+    # Part 2: `reconcile_stale_leases()` SAVEPOINT rollback when fenced `AssessmentJob` UPDATE gets `rowcount == 0`
+    claimed_sp = await w_a.claim_next_job(target_job_id=j_savepoint, now=t0)
+    assert claimed_sp is not None
+    lid_sp = await qm.ensure_ledger(
+        stable_resource_key="provider:openrouter-sp",
+        modality_meter="writing_text",
+        period_bucket=t0.strftime("%Y-%m-%d"),
+        user_id=uid,
+        budget_limit=50,
+        max_concurrent=2,
+    )
+    res_sp = await qm.reserve(
+        ledger_id=lid_sp,
+        user_id=uid,
+        usage_event_key=f"job:{j_savepoint}:att:1:savepoint-probe",
+        amount=1,
+        job_id=j_savepoint,
+    )
+
+    orig_in_session = qm.reconcile_job_reservations_in_session
+
+    async def _interpose_lease_change_before_fence_upd(session: Any, **kwargs: Any) -> bool:
+        had_post = await orig_in_session(session, **kwargs)
+        if kwargs.get("job_id") == j_savepoint:
+            # Simulate concurrent lease renewal/change before `reconcile_stale_leases` runs its fenced UPDATE
+            from sqlalchemy import update as sa_update
+
+            await session.execute(
+                sa_update(AssessmentJob)
+                .where(AssessmentJob.id == j_savepoint)
+                .values(lease_owner="concurrent-fresh-owner:1234567890abcdef")
+            )
+        return had_post
+
+    qm.reconcile_job_reservations_in_session = _interpose_lease_change_before_fence_upd  # type: ignore[method-assign]
+    try:
+        reaped_count = await w_b.reconcile_stale_leases(now=t0 + timedelta(minutes=10))
+    finally:
+        qm.reconcile_job_reservations_in_session = orig_in_session  # type: ignore[method-assign]
+
+    assert reaped_count == 0
+    async with sf() as db:
+        sp_res_row = (
+            await db.execute(select(QuotaReservation).where(QuotaReservation.id == res_sp.reservation_id))
+        ).scalar_one()
+        sp_ledger = (await db.execute(select(QuotaLedger).where(QuotaLedger.id == lid_sp))).scalar_one()
+        assert sp_res_row.state == "reserved"
+        assert sp_ledger.reserved_usage == 1
+        assert sp_ledger.active_in_flight == 1
+    await qm.release_pre_dispatch(res_sp.reservation_id)

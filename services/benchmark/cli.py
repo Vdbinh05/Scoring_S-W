@@ -1,12 +1,14 @@
 """`sw-bench` CLI for manifest validation, dry-run / cached / `--no-cache` benchmark execution, and reporting.
 
-Enforces (`BE-012`, `BE-013`):
+Enforces (`BE-012`, `BE-013`, `BE-12-025`):
 - Authoritative cloud provider resolution via `app.services.provider_policy` (never accessing learner BYOK vault keys).
 - Triple gate on every cloud item: `(opt_in_cloud AND item_consent_cloud_text AND verified_free_only_provider_policy)`.
   Zero outbound calls by default (`--opt-in-cloud` defaults to `False`).
 - Fixture honesty: `DeterministicFixtureExaminer` (`is_fixture=True`) records `cache_mode="fixture_simulation"`,
-  `live_rerun_count=0`, and `accuracy_status="not_measured"` regardless of manifest metadata.
+  `live_rerun_count=0`, and `accuracy_status="not_measured"` (`harness_status="ready"`) regardless of manifest metadata.
 - Hard `--max-requests` budget counted at the adapter `evaluate()` dispatch boundary (including repairs).
+- Per-item `ProviderError` resilience (`429`/`5xx`/policy errors recorded into structured skip reasons rather than crashing).
+- Task & mode cache-key isolation + opt-in local fixture `task="task1"` support when `ENABLE_WRITING_TASK1_LOCAL_VERTICAL=true`.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -43,11 +46,19 @@ from services.benchmark.metrics import (
 from services.benchmark.validator import (
     ManifestValidationError,
     extract_item_cloud_consent,
+    item_has_synthetic_marker,
     load_and_validate_manifest,
 )
-from services.providers.base import ExaminerPort, RawExaminerEvaluation
+from services.providers.base import (
+    ExaminerPort,
+    ProviderError,
+    RawExaminerEvaluation,
+)
 from services.providers.fixture_examiner import DeterministicFixtureExaminer
-from services.scoring.engine import execute_blind_task2_scoring
+from services.scoring.engine import (
+    execute_blind_task2_scoring,
+    execute_blind_writing_scoring,
+)
 from services.scoring.prompts import BlindScoringInput
 from services.scoring.retrieval import SafeBM25Retriever
 from services.scoring.rubric import PROTOCOL_VERSION, RUBRIC_VERSION
@@ -118,6 +129,8 @@ def _cache_key(item: dict[str, Any], model_tag: str, *, is_fixture: bool) -> str
     payload = json.dumps(
         {
             "item_id": item["item_id"],
+            "task": str(item.get("task") or "task2"),
+            "mode": str(item.get("mode") or "daily"),
             "prompt": item["prompt"],
             "answer": item["answer"],
             "rubric": RUBRIC_VERSION,
@@ -192,7 +205,11 @@ async def run_benchmark(
     settings: Settings | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    manifest = load_and_validate_manifest(manifest_path)
+    cfg = settings if settings is not None else Settings()
+    manifest = load_and_validate_manifest(
+        manifest_path,
+        allow_synthetic_fixture_probe=bool(allow_fixture_examiner),
+    )
     dataset_id = str(manifest["dataset_id"])
 
     active_examiner: ExaminerPort | None = None
@@ -203,7 +220,7 @@ async def run_benchmark(
             allow_fixture_examiner=allow_fixture_examiner,
             provider_id=provider_id,
             opt_in_cloud=opt_in_cloud,
-            settings=settings,
+            settings=cfg,
             transport=transport,
         )
 
@@ -213,6 +230,7 @@ async def run_benchmark(
         else None
     )
     examiner_is_fixture = bool(budgeted_examiner.is_fixture) if budgeted_examiner is not None else False
+    task1_local_allowed = bool(examiner_is_fixture and cfg.enable_writing_task1_local_vertical)
 
     ds_ref = REPO_ROOT / "datasets" / "synthetic_writing_task2.json"
     retriever = SafeBM25Retriever(ds_ref) if ds_ref.exists() else None
@@ -223,6 +241,14 @@ async def run_benchmark(
         split = str(item["split"])
         source_kind = str(item["source_kind"])
         task = str(item["task"])
+        mode = str(item.get("mode") or "daily")
+        prompt_str = str(item["prompt"])
+        answer_str = str(item["answer"])
+        word_count = len(re.findall(r"\S+", answer_str))
+        prompt_group = str(item["prompt_group"]) if item.get("prompt_group") else None
+        slice_tag = str(item["slice_tag"]) if item.get("slice_tag") else None
+        has_syn = item_has_synthetic_marker(manifest, item)
+
         hl = item.get("human_labels") if source_kind == "human_scored_sample" else None
         h_overall = float(hl["overall"]) if isinstance(hl, dict) and hl.get("overall") is not None else None
         h_criteria: dict[str, float | None] = {}
@@ -232,31 +258,39 @@ async def run_benchmark(
                 for k, v in hl["criteria"].items()
             }
 
+        common_meta: dict[str, Any] = {
+            "item_id": item_id,
+            "split": split,
+            "source_kind": source_kind,
+            "task": task,
+            "human_overall": h_overall,
+            "human_criteria": h_criteria,
+            "has_synthetic_marker": has_syn,
+            "word_count": word_count,
+            "prompt_group": prompt_group,
+            "slice_tag": slice_tag,
+        }
+
         if dry_run:
-            records.append(
-                BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
-                    execution_status="dry_run",
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
-                )
-            )
+            records.append(BenchmarkItemRecord(execution_status="dry_run", **common_meta))
             continue
 
-        if task != "task2":
+        if task == "task1":
+            if not task1_local_allowed or mode != "daily":
+                records.append(
+                    BenchmarkItemRecord(
+                        execution_status="skipped",
+                        skip_reason="task_feature_gated",
+                        **common_meta,
+                    )
+                )
+                continue
+        elif task != "task2":
             records.append(
                 BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
                     execution_status="skipped",
                     skip_reason="task_feature_gated",
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
+                    **common_meta,
                 )
             )
             continue
@@ -264,14 +298,9 @@ async def run_benchmark(
         if budgeted_examiner is None:
             records.append(
                 BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
                     execution_status="skipped",
                     skip_reason=provider_skip_reason or "missing_credentials",
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
+                    **common_meta,
                 )
             )
             continue
@@ -280,28 +309,18 @@ async def run_benchmark(
             if not opt_in_cloud:
                 records.append(
                     BenchmarkItemRecord(
-                        item_id=item_id,
-                        split=split,
-                        source_kind=source_kind,
-                        task=task,
                         execution_status="skipped",
                         skip_reason="cloud_opt_in_required",
-                        human_overall=h_overall,
-                        human_criteria=h_criteria,
+                        **common_meta,
                     )
                 )
                 continue
             if not extract_item_cloud_consent(item):
                 records.append(
                     BenchmarkItemRecord(
-                        item_id=item_id,
-                        split=split,
-                        source_kind=source_kind,
-                        task=task,
                         execution_status="skipped",
                         skip_reason="item_cloud_consent_missing",
-                        human_overall=h_overall,
-                        human_criteria=h_criteria,
+                        **common_meta,
                     )
                 )
                 continue
@@ -317,18 +336,13 @@ async def run_benchmark(
             cached_is_fix = bool(cached.get("is_fixture", examiner_is_fixture))
             records.append(
                 BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
                     execution_status="scored",
                     cache_mode="cache_hit",
                     quality=cached["quality"],
                     predicted_overall=cached["predicted_overall"],
                     predicted_criteria=cached["predicted_criteria"],
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
                     is_fixture=cached_is_fix,
+                    **common_meta,
                 )
             )
             continue
@@ -336,39 +350,51 @@ async def run_benchmark(
         if max_requests is not None and (max_requests <= 0 or budgeted_examiner.calls_made >= max_requests):
             records.append(
                 BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
                     execution_status="skipped",
                     skip_reason="max_requests_budget_reached",
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
+                    **common_meta,
                 )
             )
             continue
 
         try:
-            res = await execute_blind_task2_scoring(
-                prompt=str(item["prompt"]),
-                answer=str(item["answer"]),
-                mode="daily",
-                locale="en",
-                consent_cloud_text=effective_consent,
-                primary_examiner=budgeted_examiner,
-                retriever=retriever,
-            )
+            if task == "task1":
+                res = await execute_blind_writing_scoring(
+                    task="task1",
+                    prompt=prompt_str,
+                    answer=answer_str,
+                    mode="daily",
+                    locale="en",
+                    consent_cloud_text=False,
+                    primary_examiner=budgeted_examiner,
+                    retriever=None,
+                )
+            else:
+                res = await execute_blind_task2_scoring(
+                    prompt=prompt_str,
+                    answer=answer_str,
+                    mode=mode,
+                    locale="en",
+                    consent_cloud_text=effective_consent,
+                    primary_examiner=budgeted_examiner,
+                    retriever=retriever,
+                )
         except _BenchmarkRequestBudgetExceeded:
             records.append(
                 BenchmarkItemRecord(
-                    item_id=item_id,
-                    split=split,
-                    source_kind=source_kind,
-                    task=task,
                     execution_status="skipped",
                     skip_reason="max_requests_budget_reached",
-                    human_overall=h_overall,
-                    human_criteria=h_criteria,
+                    **common_meta,
+                )
+            )
+            continue
+        except ProviderError as exc:
+            reason_tag = getattr(exc, "reason_code", None) or type(exc).__name__
+            records.append(
+                BenchmarkItemRecord(
+                    execution_status="skipped",
+                    skip_reason=f"provider_error:{reason_tag}",
+                    **common_meta,
                 )
             )
             continue
@@ -395,18 +421,13 @@ async def run_benchmark(
 
         records.append(
             BenchmarkItemRecord(
-                item_id=item_id,
-                split=split,
-                source_kind=source_kind,
-                task=task,
                 execution_status="scored",
                 cache_mode="fixture_simulation" if examiner_is_fixture else "live_rerun",
                 quality=res.quality,
                 predicted_overall=p_overall,
                 predicted_criteria=p_crit,
-                human_overall=h_overall,
-                human_criteria=h_criteria,
                 is_fixture=examiner_is_fixture,
+                **common_meta,
             )
         )
 

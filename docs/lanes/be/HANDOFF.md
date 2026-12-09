@@ -1,32 +1,22 @@
-# Backend Lane HANDOFF (`overnight/be` — v2 Checkpoint)
+# Backend Lane HANDOFF (`overnight/be` — Campaign 21-LQ Accepted -> Campaign 22 Ready)
 
 ## 1. Mục tiêu hiện tại
-Lưu checkpoint nhánh `overnight/be` từ base `95a4aec39d9eed8d63ef2f728ad844670d235f03` với bản vá tích lũy BE v2 (`D:\Code Web\sw-fix-05-20261207-2030\bundle-v2-05r\be-v2.patch`, SHA-256 `dc26682ed6ab35b45c602b6458297cdb82cd1e0033bf26ff0f6d0fec94f1ad7c`), ghi nhận đầy đủ trạng thái kiểm toán vòng 06 (`D:\Code Web\sw-audit-06-20261207\`) làm mốc đối chứng cho tuần sau. SHA commit mới ghi tại biên nhận ngoài repo.
+Hoàn tất nghiệm thu và checkpoint **Campaign 21-LQ** trên `overnight/be` (fast-forward từ `5612d57169c0f65871a35ed79d80968bd81824f3`): đóng 21/21 phát hiện Campaign 20 (`20 VERIFIED_FIXED`, `1 GATED_LIMITATION` cho `T17` metadata-only privacy export), giữ nguyên `sw-api-v1` (`64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e`), phát hành khóa `sw-api-v2` (`5d08067e8b7ee2ba8682705a0526f662d7b5b888a8a58f1b2b54d0ed3a3c71e8`, lock `39af1db5651ea04eef2ebf7181f1946fcac71fd6949f5c54ff7c1efc921c77a2`), `0` thay đổi ở lane FE và `main`. Chuẩn bị chuyển sang **Campaign 22 — Custom Practice**.
 
 ## 2. Vừa hoàn thành & Quyết định thiết kế
-- **Verdict vòng 06**: `BE_LOCAL_COMMIT=RECOMMEND`, **chỉ áp dụng cho Writing Task 2 Daily local fixture**.
-- **Bằng chứng BE vòng 06** (`D:\Code Web\sw-audit-06-20261207\evidence\be\reviewer-result.md`):
-  - `pytest`: `108 pass, 0 fail, 5 PG skip` (trên 113 selected) do thiếu DSN PostgreSQL 16 disposable.
-  - `uv sync --offline`, `validate.py`, `ruff`, Alembic SQLite up/down/re-up + PostgreSQL DDL offline, `dev_smoke.py`, `sw-bench --dry-run` (`not_measured`), probe 04B (`3/3`), probe persisted/GET (`4/4`, `0` network calls), drain ASGI (`6/6` HTTP 422, `0` downstream) đều `PASS`.
-- **Thiết kế đã đóng băng trong `be-v2.patch`**:
-  - `BE-RR-001` (`services/scoring/engine.py`, `prompts.py`, `adapters.py`): bỏ blacklist từ khóa; repair chỉ thay span và giữ nguyên `(id, criterion, comment, band, rationale, model_id)` từ `selected_eval`, mọi lệch chuẩn chuyển `needs_human_review` (`band=null`, `evidence=[]`).
-  - `BE-RR-002` (`provider_policy.py`, `capabilities.py`, `worker.py`, `runner.py`): `/api/v1/capabilities` khớp 1:1 đường chạy worker; `daily` local fixture chạy với `consent.cloud_text=false` kể cả khi `ENABLE_DUAL_EXAMINER=true` (`0` outbound); `advanced` bắt buộc `>=2` họ model cloud độc lập; `mock`/`calibrated` giữ đóng.
-  - `INT-008/BE` & `OPS-002` (`middleware.py`, `AGENTS.md:4`): thêm `_drain_request_bounded()` `O(1)` trần mặc định `1 MiB`/`1.0s` (áp theo ranh giới ASGI event) trước `422 payload_too_large`; cập nhật `AGENTS.md` đúng SQL outbox DB-polling worker.
-- **Tích hợp & FE liên quan**: vòng 06 ghi nhận Chromium `19/19`, learner `24/24` trên SQLite + fixture (`D:\Code Web\sw-audit-06-20261207\evidence\integration\`). Ma trận 75 lượt mới và báo cáo tổng hợp vòng 06 còn thiếu (`75/75` là của `05R`). FE v2 được push riêng dạng `CHECKPOINT_WIP` (`FE_LOCAL_COMMIT=NEEDS_FIX`).
-- **Lệnh commit checkpoint**: `git commit -m "chore(be): checkpoint reviewed Task 2 v2 and update handoff"`.
+- **Final Gate PASS trên snapshot `14-final` (130/130 manifest, 0 FE paths)**: `219` offline PASS, `17/17` PostgreSQL 16.14 PASS (`3/3` multi-process child-PID: `skip_locked`, `be008`, `be010`), `10/10` `B03/B06` (`C21_REQUIRE_PG16=1`), `38/38` C20 P1+contract regression, `app-smoke` (`MockTransport`), `dev_smoke.py`, `--dry-run --execute-live` conflict (`rc=2`), `validate.py`, `validate_v2.py` và `ruff check` đều PASS.
+- **Khắc phục cốt lõi đã kiểm chứng**: loại trừ cờ dry-run/execute (`T01`); làm tròn 1 lần `Fraction` Writing (`T02`); `UTCDateTime` RFC3339 SQLite/PG16 (`T03`); `academic_visual_grounded` & ràng buộc SHA-256/`approved_dataset` (`T04`/`T07`); pre-flight rollback Alembic `0005->0004` & `0003->0002` + bảo toàn overage `100/125` + `MIGRATION-ROLLBACK-POLICY.md` (`T05`/`T06`); khóa `P=null` khi thiếu rubric âm học & bỏ bịa/kẹp mốc ASR (`T08`/`T09`); reset F0 khi xoay khóa BYOK & đồng bộ `modality_readiness.py` (`T10`/`T11`); tách metering & preflight text trước ASR (`T12`/`T16`); `pending_cleanup` + consumer thu hồi idempotent (`T13`); nhãn `adapter_diagnostic` + `app-smoke` (`T14`); đồng bộ `pipeline_stage` & substages (`T15`); khóa `metadata_only` export (`T17`); multipart `part`, runtime `/openapi.json` 1:1 v1+v2, outbox 33 paths / 39 ops (`/api/v2/vocabulary`) và lineage `T21` (`T18`..`T21`).
+- **FE baseline hiện tại**: `overnight/fe` @ `cd0071349eb94251e3b5e782f05a513a1e896a8d` (*Modern Focus Lab Campaign 14*, đang dùng `sw-api-v1`).
 
 ## 3. Lối cụt đã thử nhưng FAIL (Cấm lặp lại)
-- Không dùng regex/keyword blacklist để bắt đảo nghĩa trong repair; không tách riêng ngân sách JSON repair và quote repair.
-- Không quảng bá `advanced` từ fixture hoặc 1 họ cloud; không đòi `consent.cloud_text=true` cho `daily` local fixture khi bật dual-examiner.
-- Không trả `422 payload_too_large` mà bỏ qua drain có trần trên `Connection: close` (gây Winsock `TCP RST`/`ECONNRESET` qua Next rewrite).
-- Không áp lại `be-v2.patch` lên commit đã chứa nó; không sửa lại báo cáo kiểm toán lịch sử và không upload thư mục bằng chứng audit 06.
+- Cấm dùng `postgresql+psycopg://` với async Alembic trên Windows `ProactorEventLoop` (dùng `postgresql+asyncpg://`).
+- Cấm giữ `default=True` trên `--dry-run` trong `mutually_exclusive_group()` của `argparse` hoặc hardcode `period_bucket` theo ngày cố định trong test.
+- Cấm sửa `packages/contracts/openapi.json` (`sw-api-v1`) hoặc thêm trường JSON trái `additionalProperties: false` vào `PrivacyExportV2Response`.
 
-## 4. Bước tiếp theo ngay lập tức
-1. Giữ nhánh BE v2 (`overnight/be`) làm mốc đối chứng ổn định khi tuần sau quay lại sửa FE (`FE-06-01` P1 rồi `FE-06-02` P2 trên nhánh `overnight/fe`).
-2. Khi có PostgreSQL 16 disposable, cấu hình `SW_TEST_POSTGRES_DSN` và chạy `uv run --project apps/api pytest -m postgres` để kiểm chứng runtime cho `BE-008` (contention quota) và `BE-010` (stale-writer fencing).
-3. Sau khi FE đóng `FE-06-01`/`FE-06-02`, chạy lại tích hợp liên làn bao gồm ma trận 75 lượt mới và lập báo cáo tổng hợp.
+## 4. Bước tiếp theo ngay lập tức (Campaign 22 Roadmap — Custom Practice)
+1. Bàn giao `docs/lanes/be/outbox/BE-TO-FE-OUTBOX-V2.md` + `packages/contracts/v2/` cho phiên FE (`overnight/fe` @ `cd0071349eb94251e3b5e782f05a513a1e896a8d`).
+2. Thiết kế & triển khai **Campaign 22 — Custom Practice** (roadmap cho phiên sau, chưa code ở commit này): Custom Writing prompts, upload ảnh đề Writing Academic, Custom Speaking questions, luyện Speaking từng câu / từng Part, lưu & tái sử dụng đề cá nhân, tái sử dụng scoring engine & media pipeline hiện tại, xuất contract handoff để Codex triển khai FE.
 
 ## 5. Bug / Cảnh báo tồn đọng
-- **`BE-008` & `BE-010` (`POSTGRES_CONCURRENCY=BLOCKED`)**: 5 test `@pytest.mark.postgres` skip vì thiếu DSN PostgreSQL 16 disposable; chưa có bằng chứng PG runtime hay đa tiến trình.
-- **Ngoài phạm vi kiểm chứng**: `LIVE_PROVIDER=NOT_TESTED`, `IELTS_ACCURACY=not_measured`, `DEPLOY=NOT_TESTED`.
-- **Caveat `INT-008/BE`**: kiểm tổng byte drain thực hiện ở ranh giới ASGI event nên event cuối có thể vượt nhẹ mốc mặc định `1 MiB` trước khi dừng/đóng kết nối.
+- `FE_V2_INTEGRATION=PENDING_FE_ACK`, `LIVE_PROVIDER=NOT_TESTED`, `IELTS_ACCURACY=NOT_MEASURED`, `CALIBRATION=CLOSED`, `MOCK_LIVE=GATED`, `DEPLOY=NOT_TESTED`.
+- `T17` (`C20-PRIV-02`) ở trạng thái `GATED_LIMITATION` (`metadata_only` privacy export; full media archive trả `422 media_archive_export_unsupported`).

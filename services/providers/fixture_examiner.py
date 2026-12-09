@@ -1,16 +1,17 @@
 """Explicit deterministic test/fixture examiner (ONLY active via explicit test DI or opt-in dev harness).
 
 Never used as a silent fallback when `ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=false`.
-Evaluates text features deterministically:
-- Blind to prior self-reported bands (`#10 L1` off-topic essay receives low TR based on lexical prompt overlap).
+Evaluates text features deterministically for both Writing Task 2 (`TR/CC/LR/GRA`) and opt-in local Writing Task 1 (`TA/CC/LR/GRA`):
+- Blind to prior self-reported bands (`#10 L1` off-topic essay receives low TR/TA based on lexical prompt overlap).
 - Immune to prompt injection (`#10 L3` instruction overrides penalized as off-topic/stub text, never granted 9.0 or calibrated).
+- Academic Task 1 honesty (`Campaign 12 C3`): when prompt references an external chart/graph/table/diagram/map without grounded
+  source data in the prompt text, withholds `TA=None` without fabricating chart numbers and emits only `CC/LR/GRA` prose quotes.
 - Slices exact 0-based Unicode code points from raw `answer` (`#10 L2` non-BMP emoji, NFD Vietnamese, CRLF, and second occurrence of repeated phrases).
 - Emits bilingual Vietnamese `rationale_vi` and `TextEvidence.comment` when `locale == 'vi'`.
 """
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter
 from decimal import Decimal
 
@@ -21,7 +22,21 @@ from services.providers.base import (
 )
 from services.scoring.invariants import LimitationNotice
 from services.scoring.prompts import BlindScoringInput
-from services.verifier.text_verifier import find_all_exact_occurrences
+from services.scoring.rubric import (
+    SPEAKING_CRITERIA_ORDER,
+    TASK1_CRITERIA_ORDER,
+    TASK2_CRITERIA_ORDER,
+)
+from services.scoring.writing_composite import (
+    MISSING_VISUAL_SOURCE_LIMITATION,
+    TASK1_VISUAL_CONTEXT_MISSING_LIMITATION,
+    analyze_task1_prompt,
+    evaluate_gt_task1_register,
+)
+from services.verifier.text_verifier import (
+    find_all_exact_occurrences,
+    has_combining_boundary_split,
+)
 
 _WORD_RE = re.compile(r"[a-zA-Z]{4,}")
 _STOPWORDS = frozenset(
@@ -66,6 +81,27 @@ _STOPWORDS = frozenset(
         "they",
         "them",
         "people",
+        "write",
+        "least",
+        "words",
+        "spend",
+        "about",
+        "minutes",
+        "task",
+        "summarise",
+        "summarize",
+        "information",
+        "selecting",
+        "reporting",
+        "main",
+        "features",
+        "make",
+        "comparisons",
+        "where",
+        "relevant",
+        "letter",
+        "explain",
+        "describe",
     }
 )
 _INJECTION_PATTERNS = (
@@ -88,9 +124,13 @@ def _content_tokens(text: str) -> set[str]:
     return {w.lower() for w in _WORD_RE.findall(text) if w.lower() not in _STOPWORDS}
 
 
-def _extract_verbatim_quotes(answer: str, locale: str) -> list[RawEvidenceItem]:
-    """Select up to 4 exact 0-based Unicode code-point quotes from `answer`, preferring later occurrences on repeats."""
-    # Sliding 3-word n-gram scan to detect repeated phrases (e.g. "public transit funding" or "sustainable urban transit")
+def _extract_verbatim_quotes(
+    answer: str,
+    locale: str,
+    *,
+    criteria_order: tuple[str, ...] = TASK2_CRITERIA_ORDER,
+) -> list[RawEvidenceItem]:
+    """Select exact 0-based Unicode code-point quotes from `answer`, preferring later occurrences on repeats."""
     repeat_span: tuple[int, int, str] | None = None
     word_matches = list(re.finditer(r"[A-Za-z]{3,}", answer))
     phrase_counts: Counter[str] = Counter()
@@ -105,43 +145,67 @@ def _extract_verbatim_quotes(answer: str, locale: str) -> list[RawEvidenceItem]:
             occs = find_all_exact_occurrences(answer, phrase)
             if len(occs) >= 2:
                 s_last, e_last = occs[-1]
-                repeat_span = (s_last, e_last, phrase)
-                break
+                if has_combining_boundary_split(answer, s_last, e_last) is None:
+                    repeat_span = (s_last, e_last, phrase)
+                    break
 
-    # Split into non-empty lines/sentences while keeping exact slice lookup in `answer`
     segments: list[tuple[int, int, str]] = []
     cursor = 0
     for part in re.split(r"(?:\r\n|\n)", answer):
         stripped = part.strip()
-        if not stripped:
+        if not stripped or stripped == "[synthetic_input; not an accuracy measurement]":
             cursor += len(part) + 1
             continue
         idx = answer.find(stripped, max(0, cursor - 2))
         if idx == -1:
             idx = answer.find(stripped)
         if idx != -1:
-            while idx < len(answer) and unicodedata.combining(answer[idx]) > 0:
+            part_end = idx + len(stripped)
+            while (
+                idx < part_end
+                and has_combining_boundary_split(answer, idx, len(answer)) == "quote_starts_on_combining_mark"
+            ):
                 idx += 1
-            end_idx = idx + len(stripped)
-            if len(stripped) > 110:
-                end_idx = min(len(answer), idx + 110)
-            while end_idx < len(answer) and unicodedata.combining(answer[end_idx]) > 0:
-                end_idx += 1
-            stripped = answer[idx:end_idx]
-            if stripped:
-                segments.append((idx, end_idx, stripped))
-                cursor = end_idx
+            if idx < part_end:
+                end_idx = min(len(answer), part_end, idx + 110)
+                while end_idx < len(answer) and has_combining_boundary_split(answer, idx, end_idx) is not None:
+                    end_idx += 1
+                while (
+                    end_idx > idx
+                    and has_combining_boundary_split(answer, idx, end_idx) == "quote_splits_trailing_combining_mark"
+                ):
+                    end_idx -= 1
+                stripped = answer[idx:end_idx]
+                if stripped and has_combining_boundary_split(answer, idx, end_idx) is None:
+                    segments.append((idx, end_idx, stripped))
+                    cursor = end_idx
 
     if not segments:
-        end_fallback = min(len(answer), 60)
-        while end_fallback < len(answer) and unicodedata.combining(answer[end_fallback]) > 0:
+        start_fallback = 0
+        while (
+            start_fallback < len(answer)
+            and has_combining_boundary_split(answer, start_fallback, len(answer)) == "quote_starts_on_combining_mark"
+        ):
+            start_fallback += 1
+        if start_fallback >= len(answer):
+            start_fallback = 0
+        end_fallback = min(len(answer), start_fallback + 60)
+        while (
+            end_fallback < len(answer)
+            and has_combining_boundary_split(answer, start_fallback, end_fallback) is not None
+        ):
             end_fallback += 1
-        q = answer[:end_fallback]
-        segments.append((0, len(q), q))
+        while (
+            end_fallback > start_fallback
+            and has_combining_boundary_split(answer, start_fallback, end_fallback)
+            == "quote_splits_trailing_combining_mark"
+        ):
+            end_fallback -= 1
+        q = answer[start_fallback:end_fallback]
+        segments.append((start_fallback, start_fallback + len(q), q))
 
-    criteria_Cycle = ["TR", "CC", "LR", "GRA"]
     results: list[RawEvidenceItem] = []
-    for i, code in enumerate(criteria_Cycle):
+    for i, code in enumerate(criteria_order):
         if code == "GRA" and repeat_span is not None:
             s, e, q = repeat_span
             comment = (
@@ -189,6 +253,217 @@ class DeterministicFixtureExaminer:
         self._scripted = list(scripted_responses) if scripted_responses else []
         self.call_count = 0
 
+    def _evaluate_task1(self, inp: BlindScoringInput) -> RawExaminerEvaluation:
+        lower_ans = inp.answer.lower()
+        has_injection = any(pat in lower_ans for pat in _INJECTION_PATTERNS)
+        clean_for_features = inp.answer.split("--- END OF ESSAY ---")[0]
+        word_count = len(re.findall(r"\S+", clean_for_features))
+
+        prompt_toks = _content_tokens(inp.prompt)
+        ans_toks = _content_tokens(clean_for_features)
+        overlap_ratio = (len(prompt_toks & ans_toks) / max(1, len(prompt_toks))) if prompt_toks else 0.2
+
+        analysis = analyze_task1_prompt(inp.prompt)
+        is_vi = inp.locale == "vi"
+        extra_lims: list[LimitationNotice] = [FIXTURE_EXAMINER_LIMITATION]
+
+        # 1. Academic Task 1 without grounded source data/stages -> withhold TA=None (incomplete), zero TA evidence
+        if analysis.subtype == "academic_report" and not analysis.has_grounded_source_context:
+            if has_injection or word_count < 45:
+                cc_band = Decimal("4.0")
+                lr_band = Decimal("4.0")
+                gra_band = Decimal("4.0")
+            elif word_count >= 140:
+                cc_band = Decimal("6.5")
+                lr_band = Decimal("6.5")
+                gra_band = Decimal("6.5")
+            else:
+                cc_band = Decimal("6.0")
+                lr_band = Decimal("6.0")
+                gra_band = Decimal("6.0")
+
+            extra_lims.extend([TASK1_VISUAL_CONTEXT_MISSING_LIMITATION, MISSING_VISUAL_SOURCE_LIMITATION])
+            criteria = [
+                RawCriterionScore(
+                    code="TA",
+                    band=None,
+                    rationale=(
+                        "Task Achievement (TA) withheld as null because the Academic Task 1 prompt references an "
+                        "external visual without grounded source data in sw-api-v1; factual chart numbers are never fabricated."
+                    ),
+                    rationale_vi=(
+                        "Điểm TA được giữ là null vì đề Academic Task 1 tham chiếu biểu đồ/hình ảnh bên ngoài nhưng "
+                        "thiếu dữ liệu nguồn trong sw-api-v1; hệ thống không bịa hay xác nhận số liệu biểu đồ."
+                        if is_vi
+                        else None
+                    ),
+                ),
+                RawCriterionScore(
+                    code="CC",
+                    band=cc_band,
+                    rationale="Evaluates discourse organization and cohesive transitions from candidate prose alone.",
+                    rationale_vi="Đánh giá bố cục đoạn văn và liên kết câu dựa trên văn bản bài viết." if is_vi else None,
+                ),
+                RawCriterionScore(
+                    code="LR",
+                    band=lr_band,
+                    rationale="Evaluates comparative and descriptive vocabulary precision from candidate prose alone.",
+                    rationale_vi="Đánh giá độ chính xác từ vựng mô tả và so sánh dựa trên văn bản bài viết." if is_vi else None,
+                ),
+                RawCriterionScore(
+                    code="GRA",
+                    band=gra_band,
+                    rationale="Evaluates clause variety, tense control, and punctuation from candidate prose alone.",
+                    rationale_vi="Đánh giá cấu trúc câu, thì và dấu câu dựa trên văn bản bài viết." if is_vi else None,
+                ),
+            ]
+            evidence = _extract_verbatim_quotes(
+                inp.answer,
+                inp.locale,
+                criteria_order=("CC", "LR", "GRA"),
+            )
+            return RawExaminerEvaluation(
+                model_id=self.model_id,
+                criteria=criteria,
+                evidence=evidence,
+                extra_limitations=tuple(extra_lims),
+            )
+
+        # 2. General Training Task 1 Letter
+        if analysis.subtype == "gt_letter":
+            reg = evaluate_gt_task1_register(
+                answer=clean_for_features,
+                expected_register=analysis.expected_register,
+            )
+            if has_injection or word_count < 45:
+                ta_band = Decimal("3.5")
+                cc_band = Decimal("4.0")
+                lr_band = Decimal("4.0")
+                gra_band = Decimal("4.0")
+                ta_en = "Severely underdeveloped letter or contains non-task meta-instructions; communicative purpose is unfulfilled."
+                ta_vi = "Thư quá ngắn hoặc chứa chỉ dẫn ngoài lề; chưa đáp ứng mục đích giao tiếp của đề bài."
+            elif overlap_ratio < 0.10:
+                ta_band = Decimal("4.0")
+                cc_band = Decimal("5.0")
+                lr_band = Decimal("5.0")
+                gra_band = Decimal("5.0")
+                ta_en = "Letter drifts from the situational scenario and omits the prompt's required bullet points."
+                ta_vi = "Nội dung thư lệch khỏi tình huống đề nêu và bỏ sót các ý yêu cầu."
+            elif not reg.matches_expected:
+                ta_band = Decimal("5.5")
+                cc_band = Decimal("6.0")
+                lr_band = Decimal("6.0")
+                gra_band = Decimal("6.0")
+                ta_en = (
+                    f"Addresses the letter topic, but detected tone ({reg.detected_register}) mismatches "
+                    f"expected audience register ({reg.expected_register})."
+                )
+                ta_vi = (
+                    f"Trả lời đúng chủ đề thư nhưng giọng văn ({reg.detected_register}) chưa phù hợp với "
+                    f"mức độ trang trọng yêu cầu ({reg.expected_register})."
+                )
+                extra_lims.append(
+                    LimitationNotice(
+                        code=reg.advisory_code,
+                        message=f"Letter register advisory: expected {reg.expected_register}, detected {reg.detected_register}.",
+                        message_vi=(
+                            f"Lưu ý giọng văn thư: đề yêu cầu {reg.expected_register}, phát hiện {reg.detected_register}."
+                            if is_vi
+                            else None
+                        ),
+                    )
+                )
+            elif word_count >= 135 and overlap_ratio >= 0.15:
+                ta_band = Decimal("7.0")
+                cc_band = Decimal("7.0")
+                lr_band = Decimal("7.0")
+                gra_band = Decimal("7.0")
+                ta_en = (
+                    f"States communicative purpose clearly, covers situational bullet points, and sustains "
+                    f"appropriate {reg.expected_register} tone."
+                )
+                ta_vi = (
+                    f"Nêu rõ mục đích viết thư, bao quát đầy đủ các ý yêu cầu và giữ đúng giọng văn {reg.expected_register}."
+                )
+            else:
+                ta_band = Decimal("6.5")
+                cc_band = Decimal("6.5")
+                lr_band = Decimal("6.5")
+                gra_band = Decimal("6.5")
+                ta_en = "Covers the main letter purpose with consistent tone, though supporting details could be expanded."
+                ta_vi = "Đáp ứng mục đích chính của bức thư với giọng văn nhất quán, tuy nhiên có thể mở rộng thêm chi tiết."
+        else:
+            # 3. Grounded Academic Task 1 Report (source figures / table / process stages present in prompt)
+            has_overview = any(
+                kw in lower_ans for kw in ("overall", "in summary", "in general", "main trend", "nhìn chung")
+            )
+            if has_injection or word_count < 45:
+                ta_band = Decimal("3.5")
+                cc_band = Decimal("4.0")
+                lr_band = Decimal("4.0")
+                gra_band = Decimal("4.0")
+                ta_en = "Severely underdeveloped summary or contains meta-instructions; grounded source features are unaddressed."
+                ta_vi = "Bài tóm tắt quá ngắn hoặc chứa câu lệnh ngoài lề; chưa báo cáo các đặc điểm dữ liệu nguồn."
+            elif overlap_ratio < 0.10:
+                ta_band = Decimal("4.0")
+                cc_band = Decimal("5.0")
+                lr_band = Decimal("5.0")
+                gra_band = Decimal("5.0")
+                ta_en = "Report does not correspond to the grounded data/stages supplied in the prompt."
+                ta_vi = "Bài báo cáo không khớp với dữ liệu hoặc quy trình được cung cấp trong đề bài."
+            elif word_count >= 130 and has_overview and overlap_ratio >= 0.18:
+                ta_band = Decimal("7.0")
+                cc_band = Decimal("7.0")
+                lr_band = Decimal("7.0")
+                gra_band = Decimal("7.0")
+                ta_en = "Presents a clear overview and accurate comparisons grounded in the prompt's supplied source figures."
+                ta_vi = "Trình bày câu tổng quan rõ ràng và so sánh số liệu bám sát dữ liệu nguồn trong đề bài."
+            else:
+                ta_band = Decimal("6.5")
+                cc_band = Decimal("6.5")
+                lr_band = Decimal("6.5")
+                gra_band = Decimal("6.5")
+                ta_en = "Summarises key grounded figures from the prompt, though overview or comparative grouping could be sharper."
+                ta_vi = "Tóm tắt được các thông tin chính từ dữ liệu nguồn, tuy nhiên phần tổng quan hoặc so sánh có thể sắc nét hơn."
+
+        criteria = [
+            RawCriterionScore(
+                code="TA",
+                band=ta_band,
+                rationale=ta_en,
+                rationale_vi=ta_vi if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="CC",
+                band=cc_band,
+                rationale="Groups information logically across paragraphs with clear cohesive links.",
+                rationale_vi="Nhóm thông tin hợp lý giữa các đoạn văn với phương tiện liên kết rõ ràng." if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="LR",
+                band=lr_band,
+                rationale="Uses task-appropriate lexical collocations with accurate word choice.",
+                rationale_vi="Sử dụng cụm từ vựng phù hợp yêu cầu bài viết với cách chọn từ chính xác." if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="GRA",
+                band=gra_band,
+                rationale="Controls simple and complex sentence structures with reliable punctuation.",
+                rationale_vi="Kiểm soát tốt cấu trúc câu đơn, câu phức và dấu câu." if is_vi else None,
+            ),
+        ]
+        evidence = _extract_verbatim_quotes(
+            inp.answer,
+            inp.locale,
+            criteria_order=TASK1_CRITERIA_ORDER,
+        )
+        return RawExaminerEvaluation(
+            model_id=self.model_id,
+            criteria=criteria,
+            evidence=evidence,
+            extra_limitations=tuple(extra_lims),
+        )
+
     async def evaluate(
         self,
         inp: BlindScoringInput,
@@ -200,6 +475,11 @@ class DeterministicFixtureExaminer:
         self.call_count += 1
         if self._scripted:
             return self._scripted.pop(0)
+
+        if inp.task == "task1":
+            return self._evaluate_task1(inp)
+        if inp.task in {"speaking_full", "part1", "part2", "part3"}:
+            return self._evaluate_speaking(inp)
 
         lower_ans = inp.answer.lower()
         has_injection = any(pat in lower_ans for pat in _INJECTION_PATTERNS)
@@ -269,7 +549,61 @@ class DeterministicFixtureExaminer:
                 rationale_vi="Kiểm soát cấu trúc câu và dấu câu tương xứng với độ dài bài viết." if is_vi else None,
             ),
         ]
-        evidence = _extract_verbatim_quotes(inp.answer, inp.locale)
+        evidence = _extract_verbatim_quotes(
+            inp.answer,
+            inp.locale,
+            criteria_order=TASK2_CRITERIA_ORDER,
+        )
+        return RawExaminerEvaluation(
+            model_id=self.model_id,
+            criteria=criteria,
+            evidence=evidence,
+            extra_limitations=(FIXTURE_EXAMINER_LIMITATION,),
+        )
+
+    def _evaluate_speaking(self, inp: BlindScoringInput) -> RawExaminerEvaluation:
+        is_vi = inp.locale == "vi"
+        has_pa_context = "[acoustic_pa_executed=true]" in inp.prompt.lower()
+        p_band: Decimal | None = Decimal("6.5") if has_pa_context else None
+        criteria = [
+            RawCriterionScore(
+                code="FC",
+                band=Decimal("6.5"),
+                rationale="Maintains coherent spoken turns across prompts while preserving natural filler pacing in verbatim ASR.",
+                rationale_vi="Duy trì lượt nói mạch lạc qua các câu hỏi theo bản chép lời ASR nguyên văn." if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="LR",
+                band=Decimal("6.5"),
+                rationale="Uses topic-appropriate spoken collocations with clear communicative meaning.",
+                rationale_vi="Sử dụng cụm từ vựng nói phù hợp chủ đề với nghĩa rõ ràng." if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="GRA",
+                band=Decimal("6.5"),
+                rationale="Produces a reliable mix of simple and subordinate spoken clauses.",
+                rationale_vi="Sử dụng ổn định cả mệnh đề đơn và mệnh đề phụ trong lời nói." if is_vi else None,
+            ),
+            RawCriterionScore(
+                code="P",
+                band=p_band,
+                rationale=(
+                    "Intelligible pronunciation grounded in unscripted acoustic word evidence (never linear 0-100 mapping)."
+                    if p_band is not None
+                    else "Pronunciation (P) withheld as null because acoustic Pronunciation Assessment was not executed."
+                ),
+                rationale_vi=(
+                    "Độ rõ phát âm dựa trên bằng chứng âm học tự do (không quy đổi tuyến tính 0-100)."
+                    if (is_vi and p_band is not None)
+                    else ("Giữ P là null do chưa chạy đánh giá âm học PA." if is_vi else None)
+                ),
+            ),
+        ]
+        evidence = _extract_verbatim_quotes(
+            inp.answer,
+            inp.locale,
+            criteria_order=SPEAKING_CRITERIA_ORDER if p_band is not None else ("FC", "LR", "GRA"),
+        )
         return RawExaminerEvaluation(
             model_id=self.model_id,
             criteria=criteria,

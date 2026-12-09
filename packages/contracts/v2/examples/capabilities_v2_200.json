@@ -1,0 +1,84 @@
+{
+  "contract_version": "sw-api-v2",
+  "endpoint_limits_bytes": {
+    "default_json_bytes": 65536,
+    "visual_asset_upload_bytes": 5242880,
+    "audio_artifact_upload_bytes": 26214400
+  },
+  "features": [
+    {
+      "id": "writing.task2.scoring",
+      "skill": "writing",
+      "task": "task2",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "Local deterministic fixture examiner enabled for Daily development; cloud providers unset.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "verified_free_text_provider_or_local_fixture"
+      ]
+    },
+    {
+      "id": "writing.task1.scoring",
+      "skill": "writing",
+      "task": "task1",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "GT letter and grounded Academic visual Task 1 active on v2 local fixture; missing visual yields incomplete.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "grounded_visual_or_gt_letter_context"
+      ]
+    },
+    {
+      "id": "speaking.assessment",
+      "skill": "speaking",
+      "task": "speaking_full",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "Local synthetic ASR/PA lifecycle active in dev fixture mode; Mock mode closed pending human calibration.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "verified_audio_artifact",
+        "consent_cloud_audio_for_live_providers"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "provider_id": "groq",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "missing_credentials: GROQ_API_KEY is unset.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_text",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "azure_speech",
+      "modality": "pronunciation",
+      "status": "unavailable",
+      "reason": "byok_master_key_missing: BYOK_MASTER_KEY_B64 is unset.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_audio",
+      "free_tier_only": true,
+      "supports_byok": true
+    }
+  ]
+}

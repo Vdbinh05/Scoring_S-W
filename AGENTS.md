@@ -2,28 +2,34 @@
 
 ## 1. Tech Stack & Layout
 - **Backend (`overnight/be`)**: Python 3.13 (`uv`), FastAPI modular monolith, strict Pydantic v2, SQLAlchemy 2.0 + Alembic, PostgreSQL 16, active SQL transactional-outbox DB-polling worker (`python -m app.worker` / `services/worker/runner.py`; Redis 7 + ARQ provisioned for proposed future queue relay only, not on the active runtime consumer path).
-- **Contract (`sw-api-v1`)**: `packages/contracts/openapi.json` (OpenAPI 3.1.0), `packages/contracts/contract.lock`, `packages/contracts/examples/`, `packages/contracts/capabilities.md`.
+- **Contracts (`sw-api-v1` frozen & `sw-api-v2` additive)**:
+  - `sw-api-v1` (byte-frozen): `packages/contracts/openapi.json` (OpenAPI 3.1.0), `packages/contracts/contract.lock`, `packages/contracts/examples/`, `packages/contracts/capabilities.md`.
+  - `sw-api-v2` (locked `/api/v2/*`): `packages/contracts/v2/openapi.json`, `packages/contracts/v2/contract-v2.lock`, `packages/contracts/v2/examples/`, `packages/contracts/v2/generated/`.
 - **Workspace Layout**:
-  - `packages/contracts/` — Canonical API contract, schemas, examples, SHA-256 lock, validator.
-  - `apps/api/` — FastAPI HTTP entrypoint, auth/CSRF/CORS middleware, routers, Pydantic DTOs, Alembic migrations.
-  - `services/` — Domain modules (`scoring/` clean-room rubric & Task 1/Speaking guards, `verifier/` deterministic 0-based Unicode code-point verifier, `providers/` cloud/fixture adapters, `byok/` AES-256-GCM Azure Speech vault, `quota/` atomic reservation & reconciliation, `worker/` outbox runner, `benchmark/` `sw-bench` CLI & metrics).
-  - `scripts/` — Cross-platform local loopback smoke walkthrough (`scripts/dev_smoke.py`).
+  - `packages/contracts/` — Canonical `sw-api-v1` & `sw-api-v2` API contracts, schemas, examples, SHA-256 locks, validators, and generated TS/JSON artifacts.
+  - `apps/api/` — FastAPI HTTP entrypoint (`/api/v1/*` + `/api/v2/*`), auth/CSRF/CORS/per-endpoint payload-cap middleware, zero-dependency RFC 7578 multipart parser, routers, Pydantic DTOs, Alembic migrations (`0001..0005`).
+  - `services/` — Domain modules (`scoring/` clean-room rubric, visual grounding & Task 1/Speaking/Writing `1:2` guards, `storage/` private visual/audio parsers & compensated deletion, `verifier/` deterministic 0-based Unicode code-point & asset-bound audio verifiers, `providers/` cloud/fixture adapters, scoped eval cache & `MandatorySpeechPolicyQuotaGateway`, `byok/` AES-256-GCM `v2:` region-bound Azure Speech `F0` vault, `quota/` atomic reservation & reconciliation, `worker/` outbox runner, `benchmark/` `sw-bench` CLI & metrics).
+  - `scripts/` — Cross-platform local loopback smoke (`scripts/dev_smoke.py`) and zero-outbound-by-default preflight/live smoke harness (`scripts/live_smoke.py`).
   - `infrastructure/` — Dev Docker Compose (`127.0.0.1` loopback-only Postgres & Redis) and operational configs.
   - `datasets/` — Dataset schemas and de-identified synthetic fixtures (`synthetic_input; not an accuracy measurement`).
   - `docs/lanes/be/` — Backend lane bootstrap, plan, research sources, skills audit, tickets, outbox, report.
   - `apps/web/`, `packages/ui/`, `docs/lanes/fe/` — Frontend lane ownership (BE agents MUST NOT modify).
 
 ## 2. Core Commands (Backend)
-- Validate contract & Unicode/CRLF examples: `uv run python packages/contracts/validate.py`
-- Sync backend dependencies: `uv sync --project apps/api`
+- Validate `sw-api-v1` contract & Unicode/CRLF examples: `uv run python packages/contracts/validate.py`
+- Validate `sw-api-v2` contract, lock, generated types & examples: `uv run python packages/contracts/v2/validate_v2.py`
+- Sync backend dependencies (locked): `uv sync --locked --project apps/api`
 - Lint backend & contract code: `uv run --project apps/api ruff check apps/api services packages/contracts scripts`
 - Run unit/contract/property/Schemathesis tests: `uv run --project apps/api pytest`
+- Run PostgreSQL 16 concurrency & multi-process suite: `uv run --project apps/api pytest -m postgres`
 - Run database migrations: `uv run --project apps/api alembic upgrade head`
 - Seed ephemeral invitation dev users: `uv run --project apps/api seed-dev-users`
 - Run local API (loopback only): `uv run --project apps/api uvicorn app.main:app --host 127.0.0.1 --port 8000`
+- Run continuous background outbox worker: `uv run --project apps/api python -m app.worker --poll-seconds 1.0`
 - Drain background worker once: `uv run --project apps/api python -m app.worker --once`
 - Run benchmark validation / dry-run: `uv run --project apps/api sw-bench run datasets/synthetic/task2_benchmark_manifest.json --dry-run`
 - Run zero-key loopback smoke walkthrough: `uv run --project apps/api python scripts/dev_smoke.py`
+- Run zero-outbound live provider preflight (default `--dry-run`): `uv run --project apps/api python scripts/live_smoke.py --dry-run`
 
 ## 3. Multi-AI Handoff & Governance Rules (Bắt buộc tuân thủ nguyên văn)
 - Giữ HANDOFF.md luôn dưới 100 dòng (ghi đè trạng thái mới, xóa việc cũ đã chốt, không nối đuôi).

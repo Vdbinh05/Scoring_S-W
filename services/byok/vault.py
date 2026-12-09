@@ -20,13 +20,14 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 from urllib.parse import urlparse
 
-from app.db.models import AssessmentJob, ByokConnection
+from app.db.models import AssessmentJob, ByokConnection, OutboxEvent
 from app.ids import utc_now, uuid7_str
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOWED_AZURE_REGIONS: frozenset[str] = frozenset(
@@ -121,6 +122,9 @@ class ByokConnectionSafeView:
     created_at: datetime
     rotated_at: datetime | None
     disconnected_at: datetime | None
+    f0_tier_verified: bool = False
+    f0_verification_source: Literal["none", "user_portal_attestation"] = "none"
+    provider_entitlement_verified: Literal[False] = False
 
 
 def decode_master_key_b64(master_key_b64: str | None) -> bytes:
@@ -135,8 +139,24 @@ def decode_master_key_b64(master_key_b64: str | None) -> bytes:
     return raw
 
 
-def _build_aad(*, user_id: str, connection_id: str, provider: str) -> bytes:
+CIPHERTEXT_V2_PREFIX = "v2:"
+
+
+def _build_aad(*, user_id: str, connection_id: str, provider: str, region: str) -> bytes:
+    norm_region = region.strip().lower()
+    return f"sw-byok-v2|{user_id}|{connection_id}|{provider}|{norm_region}".encode()
+
+
+def _build_legacy_v1_aad(*, user_id: str, connection_id: str, provider: str) -> bytes:
     return f"sw-byok-v1|{user_id}|{connection_id}|{provider}".encode()
+
+
+def build_azure_stt_endpoint(*, region: str) -> str:
+    """Construct official regional Azure Speech STT/PA base URL without arbitrary URL injection."""
+    norm_region = region.strip().lower()
+    if norm_region not in ALLOWED_AZURE_REGIONS:
+        raise ByokPolicyError("azure_region_not_allowed", f"Azure region '{region}' is not in the allowlist.")
+    return f"https://{norm_region}.stt.speech.microsoft.com"
 
 
 def validate_azure_speech_endpoint(*, endpoint_url: str, region: str) -> str:
@@ -209,6 +229,9 @@ def _to_safe_view(row: ByokConnection) -> ByokConnectionSafeView:
         created_at=row.created_at,
         rotated_at=row.rotated_at,
         disconnected_at=row.disconnected_at,
+        f0_tier_verified=bool(row.f0_tier_verified),
+        f0_verification_source="user_portal_attestation" if row.f0_tier_verified else "none",
+        provider_entitlement_verified=False,
     )
 
 
@@ -218,14 +241,30 @@ class ByokVaultService:
             raise ByokPolicyError("byok_master_key_invalid", "Master key must be 32 bytes.")
         self._aesgcm = AESGCM(master_key_bytes)
 
-    def _encrypt(self, *, plaintext_key: str, user_id: str, connection_id: str, provider: str) -> tuple[str, str]:
+    def _encrypt(
+        self,
+        *,
+        plaintext_key: str,
+        user_id: str,
+        connection_id: str,
+        provider: str,
+        region: str,
+    ) -> tuple[str, str]:
         clean = plaintext_key.strip()
         if len(clean) < 16 or len(clean) > 256:
             raise ByokPolicyError("invalid_api_key_length", "BYOK API key length is invalid.")
         nonce = os.urandom(12)
-        aad = _build_aad(user_id=user_id, connection_id=connection_id, provider=provider)
+        aad = _build_aad(
+            user_id=user_id,
+            connection_id=connection_id,
+            provider=provider,
+            region=region,
+        )
         ct = self._aesgcm.encrypt(nonce, clean.encode("utf-8"), aad)
-        return base64.b64encode(ct).decode("ascii"), base64.b64encode(nonce).decode("ascii")
+        return (
+            f"{CIPHERTEXT_V2_PREFIX}{base64.b64encode(ct).decode('ascii')}",
+            base64.b64encode(nonce).decode("ascii"),
+        )
 
     async def store_azure_connection(
         self,
@@ -245,8 +284,9 @@ class ByokVaultService:
                 "paid_s0_prosody_blocked",
                 "Paid S0 tier and paid Prosody add-ons are blocked by personal BYOK vault policy (F0 free tier only).",
             )
-        host = validate_azure_speech_endpoint(endpoint_url=endpoint_url, region=region)
-        stable_key = build_stable_azure_resource_key(region=region, resource_slug=resource_slug)
+        norm_region = region.strip().lower()
+        host = validate_azure_speech_endpoint(endpoint_url=endpoint_url, region=norm_region)
+        stable_key = build_stable_azure_resource_key(region=norm_region, resource_slug=resource_slug)
 
         existing = (
             await session.execute(
@@ -262,6 +302,8 @@ class ByokVaultService:
                 connection_id=existing.id,
                 acting_user_id=user_id,
                 new_plaintext_api_key=plaintext_api_key,
+                endpoint_url=endpoint_url,
+                shared_f0_opt_in=shared_f0_opt_in,
             )
 
         conn_id = uuid7_str()
@@ -270,6 +312,7 @@ class ByokVaultService:
             user_id=user_id,
             connection_id=conn_id,
             provider="azure_speech",
+            region=norm_region,
         )
         now = utc_now()
         row = ByokConnection(
@@ -277,7 +320,7 @@ class ByokVaultService:
             user_id=user_id,
             provider="azure_speech",
             stable_resource_key=stable_key,
-            region=region.strip().lower(),
+            region=norm_region,
             endpoint_host=host,
             tier="F0",
             shared_f0_opt_in=shared_f0_opt_in,
@@ -301,8 +344,15 @@ class ByokVaultService:
         connection_id: str,
         acting_user_id: str,
         new_plaintext_api_key: str,
+        endpoint_url: str | None = None,
+        shared_f0_opt_in: bool | None = None,
+        f0_portal_verified_ack: bool | None = None,
     ) -> ByokConnectionSafeView:
-        """Rotate ciphertext on the same `stable_resource_key` WITHOUT resetting any quota ledger!"""
+        """Rotate ciphertext (and optionally update host / revoke `shared_f0_opt_in`) on the same `stable_resource_key` WITHOUT resetting any quota ledger!
+
+        Resets `f0_tier_verified` to `False` whenever key material changes unless `f0_portal_verified_ack=True`
+        is explicitly supplied as a renewed user F0 portal attestation (`C20-BYOK-01`).
+        """
         row = (
             await session.execute(
                 select(ByokConnection).where(
@@ -314,17 +364,24 @@ class ByokVaultService:
         if row is None:
             raise ByokOwnershipError("not_found", "BYOK connection not found for current user.")
 
+        if endpoint_url is not None:
+            row.endpoint_host = validate_azure_speech_endpoint(endpoint_url=endpoint_url, region=row.region)
+        if shared_f0_opt_in is not None:
+            row.shared_f0_opt_in = bool(shared_f0_opt_in)
+
         ct_b64, nonce_b64 = self._encrypt(
             plaintext_key=new_plaintext_api_key,
             user_id=acting_user_id,
             connection_id=row.id,
             provider=row.provider,
+            region=row.region,
         )
         now = utc_now()
         row.ciphertext_b64 = ct_b64
         row.nonce_b64 = nonce_b64
         row.key_version += 1
         row.status = "active"
+        row.f0_tier_verified = bool(f0_portal_verified_ack)
         row.rotated_at = now
         row.disconnected_at = None
         await session.flush()
@@ -355,6 +412,9 @@ class ByokVaultService:
         row.status = "disconnected"
         row.disconnected_at = now
 
+        # Atomically cancel ONLY jobs currently in ('queued', 'deferred') and stamp OutboxEvent ONLY for
+        # those exact jobs returned by RETURNING id (never stamping concurrently claimed 'processing' jobs — C13-BE-04).
+        # C20-A-01: Keep pipeline_stage & speaking substages coherently terminal on cancellation.
         upd = (
             update(AssessmentJob)
             .where(
@@ -364,16 +424,78 @@ class ByokVaultService:
             )
             .values(
                 state="cancelled",
+                pipeline_stage="terminal",
+                asr_status=case(
+                    (AssessmentJob.asr_status.in_(("pending", "running")), "withheld"),
+                    else_=AssessmentJob.asr_status,
+                ),
+                pa_status=case(
+                    (AssessmentJob.pa_status.in_(("pending", "running")), "withheld"),
+                    else_=AssessmentJob.pa_status,
+                ),
                 reason_code="byok_disconnected",
                 retry_after_seconds=None,
                 next_attempt_at=None,
+                lease_owner=None,
+                lease_expires_at=None,
                 updated_at=now,
             )
+            .returning(AssessmentJob.id)
+            .execution_options(synchronize_session=False)
         )
-        res = await session.execute(upd)
-        cancelled_jobs = int(res.rowcount or 0)
+        actually_cancelled_ids = [str(jid) for jid in (await session.execute(upd)).scalars().all()]
+        cancelled_jobs = len(actually_cancelled_ids)
+        if actually_cancelled_ids:
+            await session.execute(
+                update(OutboxEvent)
+                .where(
+                    OutboxEvent.job_id.in_(actually_cancelled_ids),
+                    OutboxEvent.dispatched_at.is_(None),
+                )
+                .values(dispatched_at=now)
+                .execution_options(synchronize_session=False)
+            )
         await session.flush()
         return _to_safe_view(row), cancelled_jobs
+
+    async def upgrade_legacy_connection_to_v2(
+        self,
+        session: AsyncSession,
+        *,
+        connection_id: str,
+        acting_user_id: str,
+    ) -> ByokConnectionSafeView:
+        """Deterministically upgrade a verified legacy `sw-byok-v1` connection ciphertext to `v2:` region-bound AAD
+        in place without changing `stable_resource_key`, `key_version`, or quota ledgers (`C13-BE-04`).
+        """
+        row = (
+            await session.execute(
+                select(ByokConnection).where(
+                    ByokConnection.id == connection_id,
+                    ByokConnection.user_id == acting_user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise ByokOwnershipError("not_found", "BYOK connection not found for current user.")
+        if row.ciphertext_b64 and row.ciphertext_b64.startswith(CIPHERTEXT_V2_PREFIX):
+            return _to_safe_view(row)
+        secret = await self.decrypt_for_owner_execution(
+            session,
+            connection_id=connection_id,
+            job_owner_user_id=acting_user_id,
+        )
+        ct_b64, nonce_b64 = self._encrypt(
+            plaintext_key=secret.reveal_for_outbound_header_only(),
+            user_id=acting_user_id,
+            connection_id=row.id,
+            provider=row.provider,
+            region=row.region,
+        )
+        row.ciphertext_b64 = ct_b64
+        row.nonce_b64 = nonce_b64
+        await session.flush()
+        return _to_safe_view(row)
 
     async def get_safe_metadata_view(
         self,
@@ -413,9 +535,51 @@ class ByokVaultService:
         if row.status != "active" or not row.ciphertext_b64 or not row.nonce_b64:
             raise ByokPolicyError("byok_connection_disconnected", "BYOK connection is disconnected.")
 
-        aad = _build_aad(user_id=job_owner_user_id, connection_id=row.id, provider=row.provider)
+        # Re-validate region + endpoint_host against allowlist and verify versioned AEAD tag (`C13-BE-04`)
+        norm_region = (row.region or "").strip().lower()
+        if not norm_region or norm_region not in ALLOWED_AZURE_REGIONS:
+            raise ByokPolicyError(
+                "byok_reconnect_required",
+                "BYOK connection lacks an allowlisted region; rotate/reconnect key (row and quota preserved).",
+            )
+        validate_azure_speech_endpoint(
+            endpoint_url=f"https://{row.endpoint_host}",
+            region=norm_region,
+        )
+
+        raw_ct_field = row.ciphertext_b64
+        if raw_ct_field.startswith(CIPHERTEXT_V2_PREFIX):
+            ct_b64_payload = raw_ct_field[len(CIPHERTEXT_V2_PREFIX) :]
+            aad = _build_aad(
+                user_id=job_owner_user_id,
+                connection_id=row.id,
+                provider=row.provider,
+                region=norm_region,
+            )
+        elif ":" in raw_ct_field:
+            # Unknown ciphertext envelope version: preserve row & quota and demand explicit reconnect
+            raise ByokPolicyError(
+                "byok_reconnect_required",
+                "Unsupported BYOK ciphertext envelope version; rotate/reconnect key (row and quota preserved).",
+            )
+        else:
+            # Legacy unprefixed base-5612d57 (`sw-byok-v1`) record: verify region matches stable_resource_key
+            # (never brute-forcing multiple AADs; requiring reconnect if metadata is unverifiable/mismatched).
+            expected_prefix = f"{row.provider}:{norm_region}:"
+            if not (row.stable_resource_key or "").startswith(expected_prefix):
+                raise ByokPolicyError(
+                    "byok_reconnect_required",
+                    "Legacy v1 BYOK connection region does not match stable_resource_key; rotate/reconnect key to bind v2 AAD (row and quota preserved).",
+                )
+            ct_b64_payload = raw_ct_field
+            aad = _build_legacy_v1_aad(
+                user_id=job_owner_user_id,
+                connection_id=row.id,
+                provider=row.provider,
+            )
+
         try:
-            ct = base64.b64decode(row.ciphertext_b64, validate=True)
+            ct = base64.b64decode(ct_b64_payload, validate=True)
             nonce = base64.b64decode(row.nonce_b64, validate=True)
             pt_bytes = self._aesgcm.decrypt(nonce, ct, aad)
         except (InvalidTag, ValueError) as exc:

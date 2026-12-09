@@ -24,22 +24,15 @@ def _infer_adapter_family(examiner: ExaminerPort) -> str:
     fam = getattr(examiner, "model_family", None)
     if isinstance(fam, str) and fam and fam not in {"unknown", "fixture"}:
         return fam
-    model = str(getattr(examiner, "model", "") or getattr(examiner, "model_id", "")).lower()
-    if not model or model == "openrouter/free" or "synthetic-stub" in model:
-        return "unknown"
-    if "llama" in model:
-        return "meta-llama"
-    if "gpt-oss" in model or "openai/" in model:
-        return "openai-oss"
-    if "gemini" in model or "gemma" in model or "google/" in model:
-        return "google"
-    if "nemotron" in model or "nvidia/" in model:
-        return "nvidia-nemotron"
-    if "lfm" in model or "liquid/" in model:
-        return "liquid"
-    if "ernie" in model or "baidu/" in model:
-        return "baidu"
-    return "unknown"
+    from services.providers.base import infer_provider_model_family
+
+    model = getattr(examiner, "model", None) or getattr(examiner, "model_id", None)
+    resolved = infer_provider_model_family(
+        model if isinstance(model, str) else None,
+        provider_id=getattr(examiner, "provider_id", None),
+        is_fixture=bool(getattr(examiner, "is_fixture", False)),
+    )
+    return "unknown" if resolved == "fixture" else resolved
 
 
 def _build_fallback_dual_resolvers(
@@ -148,6 +141,26 @@ def _resolve_worker_examiner_resolvers(
     return _build_fallback_dual_resolvers(cfg, breakers=breakers)
 
 
+def satisfied_config_hold_reasons(cfg: Settings) -> tuple[str, ...]:
+    """Return ONLY those `CONFIG_HOLD_REASONS` whose runtime capability is currently satisfied (`BE-12-010`),
+    preventing unconfigured jobs from tight-loop waking while automatically unparking remediated holds.
+    """
+    from app.services.provider_policy import (
+        has_distinct_dual_examiner_families,
+        is_task2_daily_mode_ready,
+        is_task2_mock_mode_ready,
+    )
+
+    satisfied: list[str] = []
+    if is_task2_daily_mode_ready(cfg):
+        satisfied.append("missing_credentials")
+    if has_distinct_dual_examiner_families(cfg):
+        satisfied.append("dual_examiner_family_unavailable")
+    if is_task2_mock_mode_ready(cfg):
+        satisfied.append("mock_calibration_unavailable")
+    return tuple(satisfied)
+
+
 def create_worker_from_settings(settings: Settings | None = None) -> tuple[AssessmentWorker, Any]:
     cfg = settings or get_settings()
     engine = build_async_engine(cfg.database_url)
@@ -157,6 +170,87 @@ def create_worker_from_settings(settings: Settings | None = None) -> tuple[Asses
     quota_manager = QuotaManager(session_factory)
     primary_resolver, secondary_resolver, tie_breaker_resolver = _resolve_worker_examiner_resolvers(cfg)
 
+    from app.services.provider_policy import is_task1_local_vertical_ready
+    from services.byok.vault import ByokError, ByokVaultService, decode_master_key_b64
+    from services.providers.cache import ScopedEvaluationCache
+    from services.providers.speech_adapters import (
+        AzurePronunciationAdapter,
+        FakeWhisperAsrAdapter,
+        GroqWhisperAsrAdapter,
+    )
+    from services.scoring.visual_grounding import (
+        DeterministicVisualFixtureExtractor,
+        GroqVisionExtractor,
+    )
+
+    shared_breakers = CircuitBreakerRegistry()
+    eval_cache = ScopedEvaluationCache() if cfg.enable_scoped_eval_cache else None
+
+    def _resolve_visual_extractor(claimed: Any) -> Any:
+        if (
+            cfg.groq_api_key is not None
+            and (cfg.groq_free_tier_verified or cfg.allow_paid_providers)
+            and cfg.groq_vision_model in cfg.groq_free_tier_model_allowlist
+            and bool(getattr(claimed, "consent_cloud_image", False))
+        ):
+            return GroqVisionExtractor(
+                api_key_getter=lambda: cfg.groq_api_key.get_secret_value() if cfg.groq_api_key else None,
+                model=cfg.groq_vision_model,
+                enforce_free_only=not cfg.allow_paid_providers,
+                free_tier_verified=cfg.groq_free_tier_verified,
+                free_tier_allowlist=cfg.groq_free_tier_model_allowlist,
+                breakers=shared_breakers,
+                quota_manager=quota_manager,
+                quota_budget_limit=cfg.quota_budget_limit,
+                quota_max_concurrent=cfg.quota_max_concurrent,
+            )
+        if cfg.enable_deterministic_fixture_examiner:
+            return DeterministicVisualFixtureExtractor(enable_deterministic_fixture_examiner=True)
+        return None
+
+    def _resolve_asr_adapter(claimed: Any) -> Any:
+        if (
+            cfg.groq_api_key is not None
+            and (cfg.groq_free_tier_verified or cfg.allow_paid_providers)
+            and bool(getattr(claimed, "consent_cloud_audio", False))
+        ):
+            return GroqWhisperAsrAdapter(
+                api_key_getter=lambda: cfg.groq_api_key.get_secret_value() if cfg.groq_api_key else None,
+                model=cfg.groq_whisper_model,
+                enforce_free_only=not cfg.allow_paid_providers,
+                free_tier_verified=cfg.groq_free_tier_verified or cfg.allow_paid_providers,
+                min_billed_seconds=cfg.groq_whisper_min_billed_seconds,
+                breakers=shared_breakers,
+            )
+        if cfg.enable_deterministic_fixture_examiner:
+            return FakeWhisperAsrAdapter()
+        if cfg.groq_api_key is not None and not bool(getattr(claimed, "consent_cloud_audio", False)):
+            raise ProviderPolicyError(
+                "groq_whisper",
+                "audio_consent_required",
+                "Explicit cloud_audio consent is required before dispatching audio to Groq Whisper ASR.",
+            )
+        from services.providers.base import ProviderMissingCredentialsError
+
+        raise ProviderMissingCredentialsError("groq_whisper")
+
+    def _resolve_pa_adapter(_claimed: Any) -> Any:
+        if cfg.byok_master_key_b64 is None:
+            return None
+        if cfg.enable_deterministic_fixture_examiner and cfg.groq_api_key is None:
+            # In offline local fixture mode without live cloud keys, let runner use FakeAzurePronunciationAdapter
+            return None
+        try:
+            mk_bytes = decode_master_key_b64(cfg.byok_master_key_b64.get_secret_value())
+        except ByokError:
+            return None
+        return AzurePronunciationAdapter(
+            vault=ByokVaultService(master_key_bytes=mk_bytes),
+            session_factory=session_factory,
+            require_verified_f0_tier=True,
+            breakers=shared_breakers,
+        )
+
     worker = AssessmentWorker(
         session_factory=session_factory,
         examiner_resolver=primary_resolver,
@@ -165,15 +259,40 @@ def create_worker_from_settings(settings: Settings | None = None) -> tuple[Asses
         retriever=retriever,
         calibration_version=cfg.calibration_version,
         quota_manager=quota_manager,
+        quota_budget_limit=cfg.quota_budget_limit,
+        quota_max_concurrent=cfg.quota_max_concurrent,
+        lease_ttl_seconds=cfg.worker_lease_ttl_seconds,
+        call_timeout_seconds=cfg.worker_call_timeout_seconds,
+        enable_writing_task1_local_vertical=is_task1_local_vertical_ready(cfg),
+        enable_deterministic_fixture_examiner=cfg.enable_deterministic_fixture_examiner,
+        private_storage_dir=cfg.private_storage_dir,
+        visual_extractor_resolver=_resolve_visual_extractor,
+        asr_adapter_resolver=_resolve_asr_adapter,
+        pa_adapter_resolver=_resolve_pa_adapter,
+        min_billed_stt_seconds=cfg.groq_whisper_min_billed_seconds,
+        eval_cache=eval_cache,
+        enable_scoped_eval_cache=cfg.enable_scoped_eval_cache,
     )
     return worker, engine
 
 
-async def _run_cli(once: bool, reconcile_only: bool, poll_seconds: float) -> None:
-    worker, engine = create_worker_from_settings()
+async def _run_cli(
+    once: bool,
+    reconcile_only: bool,
+    poll_seconds: float,
+    release_config_holds: bool = False,
+) -> None:
+    cfg = get_settings()
+    worker, engine = create_worker_from_settings(cfg)
     try:
         await worker.reconcile_stale_leases()
-        if reconcile_only:
+        if not reconcile_only or release_config_holds:
+            satisfied = satisfied_config_hold_reasons(cfg)
+            if satisfied:
+                released = await worker.release_config_holds(reason_codes=satisfied)
+                if released:
+                    logger.info("Released %d satisfied config-held assessment job(s).", released)
+        if reconcile_only or (release_config_holds and not once):
             return
         if once:
             while True:
@@ -194,13 +313,32 @@ async def _run_cli(once: bool, reconcile_only: bool, poll_seconds: float) -> Non
         await engine.dispose()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run IELTS AI Lab background assessment worker.")
+def build_worker_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run IELTS AI Lab SQL transactional-outbox DB-polling assessment worker."
+    )
     parser.add_argument("--once", action="store_true", help="Drain currently ready jobs and exit.")
     parser.add_argument("--reconcile-only", action="store_true", help="Reconcile expired leases and exit.")
+    parser.add_argument(
+        "--release-config-holds",
+        action="store_true",
+        help="Wake parked config-held jobs whose required credentials/capabilities are now satisfied.",
+    )
     parser.add_argument("--poll-seconds", type=float, default=1.0, help="Idle sleep interval between outbox checks.")
+    return parser
+
+
+def main() -> None:
+    parser = build_worker_arg_parser()
     args = parser.parse_args()
-    asyncio.run(_run_cli(once=args.once, reconcile_only=args.reconcile_only, poll_seconds=args.poll_seconds))
+    asyncio.run(
+        _run_cli(
+            once=args.once,
+            reconcile_only=args.reconcile_only,
+            poll_seconds=args.poll_seconds,
+            release_config_holds=args.release_config_holds,
+        )
+    )
 
 
 if __name__ == "__main__":

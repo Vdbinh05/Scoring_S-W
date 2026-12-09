@@ -1,0 +1,6116 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "IELTS AI Lab — Speaking & Writing Assessment API v2",
+    "summary": "Canonical sw-api-v2 contract for Writing (Task 2, GT Task 1, Academic Visual Task 1, Full Writing 1:2), Speaking (Part 1-3 private audio, ASR, unscripted Azure PA), Personal Azure F0 BYOK, history, and privacy self-service.",
+    "version": "2.0.0",
+    "description": "Contract ID: `sw-api-v2` (coexisting side-by-side with frozen `sw-api-v1`).\n\nCore invariants:\n1. Invitation-only `HttpOnly` + `SameSite=Lax` session cookie (`sw_session`) + `X-CSRF-Token` on all mutating routes.\n2. Mandatory `Idempotency-Key` on state-creating/transitioning `POST` routes; identical `(owner, route, key, payload)` replays original receipt while mutated payload returns `409 idempotency_conflict`.\n3. Strict anti-BOLA owner scoping (`404 not_found` on foreign resources) and explicit per-endpoint byte caps (`65,536` B JSON, `5,242,880` B visual upload, `26,214,400` B audio upload).\n4. Unassessed bands serialize strictly as `null` (`BandScoreOrNull` forbids `0`); `is_four_skill_ielts_overall` is strictly `false`.\n5. Text evidence uses 0-based Unicode code points on raw unmodified text; Audio evidence binds `(audio_artifact_id, part, start_ms, end_ms, evidence_source, source_model_version)`."
+  },
+  "x-contract-id": "sw-api-v2",
+  "x-example-schema-map": {
+    "assessment_create_v2_202.json": "#/components/schemas/CreateAssessmentV2Response",
+    "assessment_create_v2_request.json": "#/components/schemas/CreateAssessmentV2Request",
+    "assessment_history_v2_200.json": "#/components/schemas/AssessmentHistoryListV2Response",
+    "assessment_speaking_pa_provisional_200.json": "#/components/schemas/AssessmentV2Response",
+    "assessment_speaking_transcript_only_incomplete_200.json": "#/components/schemas/AssessmentV2Response",
+    "assessment_writing_academic_incomplete_200.json": "#/components/schemas/AssessmentV2Response",
+    "assessment_writing_academic_provisional_200.json": "#/components/schemas/AssessmentV2Response",
+    "auth_me_v2_200.json": "#/components/schemas/AuthSessionV2Response",
+    "byok_connection_201.json": "#/components/schemas/ByokConnectionV2Response",
+    "byok_connection_upsert_request.json": "#/components/schemas/UpsertByokConnectionV2Request",
+    "byok_disconnect_200.json": "#/components/schemas/ByokDisconnectV2Response",
+    "byok_verify_200.json": "#/components/schemas/ByokVerifyV2Response",
+    "capabilities_v2_200.json": "#/components/schemas/CapabilitiesV2Response",
+    "error_v2_403_consent_or_gate.json": "#/components/schemas/ErrorEnvelope",
+    "error_v2_422_payload_too_large.json": "#/components/schemas/ErrorEnvelope",
+    "job_v2_deferred_200.json": "#/components/schemas/JobStatusV2Response",
+    "privacy_delete_receipt_200.json": "#/components/schemas/PrivacyDeleteReceiptV2Response",
+    "speaking_audio_artifact_201.json": "#/components/schemas/AudioArtifactV2Response",
+    "speaking_submission_create_request.json": "#/components/schemas/CreateSpeakingSubmissionV2Request",
+    "submission_create_v2_201.json": "#/components/schemas/CreateSubmissionV2Response",
+    "user_preferences_patch_request.json": "#/components/schemas/UpdateUserPreferencesRequest",
+    "writing_composite_201.json": "#/components/schemas/WritingCompositeV2Response",
+    "writing_composite_create_request.json": "#/components/schemas/CreateWritingCompositeV2Request",
+    "writing_submission_academic_visual_request.json": "#/components/schemas/CreateWritingSubmissionV2Request",
+    "writing_submission_gt_request.json": "#/components/schemas/CreateWritingSubmissionV2Request",
+    "writing_visual_asset_201.json": "#/components/schemas/VisualAssetV2Response"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8000",
+      "description": "Loopback-only API server (127.0.0.1)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "auth",
+      "description": "Role-bearing session authentication, CSRF, and user preferences."
+    },
+    {
+      "name": "capabilities",
+      "description": "Runtime feature/provider capabilities, prerequisites, and byte caps."
+    },
+    {
+      "name": "writing",
+      "description": "Writing Task 1 (GT/Academic visual), Task 2, and Full Writing 1:2 composite."
+    },
+    {
+      "name": "speaking",
+      "description": "Private Speaking audio upload, Part 1-3 intake, ASR, and PA evidence."
+    },
+    {
+      "name": "assessments",
+      "description": "Asynchronous rubric assessment jobs and materialized results."
+    },
+    {
+      "name": "jobs",
+      "description": "Job status polling, cancellation, and safe bounded retry."
+    },
+    {
+      "name": "disputes",
+      "description": "Immutable learner dispute receipts."
+    },
+    {
+      "name": "byok",
+      "description": "Personal Azure Speech F0 BYOK write-only vault and quota metering."
+    },
+    {
+      "name": "history",
+      "description": "Owner-scoped cursor-paginated submission and assessment history."
+    },
+    {
+      "name": "learning",
+      "description": "Clean-room practice questions and capability-gated vocabulary."
+    },
+    {
+      "name": "admin",
+      "description": "Admin-only masked provider/queue health and capability-gated invitations."
+    },
+    {
+      "name": "privacy",
+      "description": "Self-service data export and step-up account erasure with storage compensation."
+    }
+  ],
+  "paths": {
+    "/api/v2/auth/csrf": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "getCsrfTokenV2",
+        "summary": "Issue or refresh CSRF token",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {},
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Issue or refresh CSRF token",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CsrfResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "loginSessionV2",
+        "summary": "Authenticate user and return role-bearing session + preferences",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session established",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "logoutSessionV2",
+        "summary": "Invalidate current session",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invalidate current session",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "getCurrentSessionV2",
+        "summary": "Return role-bearing user profile and preferences",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return role-bearing user profile and preferences",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/users/me/preferences": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "getUserPreferencesV2",
+        "summary": "Get account default consent & locale preferences",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Get account default consent & locale preferences",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferencesDTO"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "updateUserPreferencesV2",
+        "summary": "Update account default consent & locale preferences (never mutates past submissions)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserPreferencesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preferences updated",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferencesDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/capabilities": {
+      "get": {
+        "tags": [
+          "capabilities"
+        ],
+        "operationId": "getCapabilitiesV2",
+        "summary": "Return runtime capabilities, prerequisites, and exact per-endpoint byte limits",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {},
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return runtime capabilities, prerequisites, and exact per-endpoint byte limits",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/writing/visual-assets": {
+      "post": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "uploadWritingVisualAssetV2",
+        "summary": "Upload private owner-bound Academic Task 1 chart/diagram image (<= 5 MiB)",
+        "x-max-body-bytes": 5242880,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Upload private owner-bound Academic Task 1 chart/diagram image (<= 5 MiB)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualAssetV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "image/png"
+                  },
+                  "metadata_json": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/writing/visual-assets/{visual_asset_id}": {
+      "get": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "getWritingVisualAssetV2",
+        "summary": "Inspect owned private visual stimulus metadata",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect owned private visual stimulus metadata",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualAssetV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VisualAssetIdPath"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "deleteWritingVisualAssetV2",
+        "summary": "Delete owned private visual stimulus with outside-DB storage cleanup receipt",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VisualAssetIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visual asset deleted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDeleteReceiptV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/writing/submissions": {
+      "post": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "createWritingSubmissionV2",
+        "summary": "Store immutable Writing Task 1 (GT/Academic) or Task 2 submission (<= 65,536 bytes)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Store immutable Writing Task 1 (GT/Academic) or Task 2 submission (<= 65,536 bytes)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSubmissionV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWritingSubmissionV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/writing/composites": {
+      "post": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "createWritingCompositeV2",
+        "summary": "Compute and persist Full Writing 1:2 composite from compatible owned Task 1 + Task 2 assessments",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Compute and persist Full Writing 1:2 composite from compatible owned Task 1 + Task 2 assessments",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WritingCompositeV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWritingCompositeV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/writing/composites/{composite_id}": {
+      "get": {
+        "tags": [
+          "writing"
+        ],
+        "operationId": "getWritingCompositeV2",
+        "summary": "Retrieve owned Full Writing 1:2 composite result",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retrieve owned Full Writing 1:2 composite result",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WritingCompositeV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompositeIdPath"
+          }
+        ]
+      }
+    },
+    "/api/v2/speaking/audio-artifacts": {
+      "post": {
+        "tags": [
+          "speaking"
+        ],
+        "operationId": "uploadSpeakingAudioArtifactV2",
+        "summary": "Upload private owner-bound Speaking audio artifact with server duration verification (<= 25 MiB)",
+        "x-max-body-bytes": 26214400,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Upload private owner-bound Speaking audio artifact with server duration verification (<= 25 MiB)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioArtifactV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "part"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "audio/wav"
+                  },
+                  "part": {
+                    "$ref": "#/components/schemas/SpeakingPart"
+                  },
+                  "question_id": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "question_version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "source_recording": {
+                    "type": "string",
+                    "enum": [
+                      "microphone_live",
+                      "file_upload",
+                      "synthetic_fixture"
+                    ]
+                  },
+                  "metadata_json": {
+                    "type": "string",
+                    "description": "Optional JSON-encoded metadata object ({part, question_id?, question_version?, source_recording?}) accepted as an alternate form when uploading with required file."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/speaking/audio-artifacts/{audio_artifact_id}": {
+      "get": {
+        "tags": [
+          "speaking"
+        ],
+        "operationId": "getSpeakingAudioArtifactV2",
+        "summary": "Inspect owned private Speaking audio artifact metadata",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect owned private Speaking audio artifact metadata",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioArtifactV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AudioArtifactIdPath"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "speaking"
+        ],
+        "operationId": "deleteSpeakingAudioArtifactV2",
+        "summary": "Delete owned private Speaking audio artifact with outside-DB cleanup compensation receipt",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AudioArtifactIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Audio artifact deleted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDeleteReceiptV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/speaking/submissions": {
+      "post": {
+        "tags": [
+          "speaking"
+        ],
+        "operationId": "createSpeakingSubmissionV2",
+        "summary": "Store immutable Speaking Part 1/2/3 or Full Speaking submission referencing owned audio artifacts",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Store immutable Speaking Part 1/2/3 or Full Speaking submission referencing owned audio artifacts",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSubmissionV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSpeakingSubmissionV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/submissions": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "listSubmissionsV2",
+        "summary": "List owner-scoped cursor-paginated submission history",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List owner-scoped cursor-paginated submission history",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionHistoryListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "writing",
+                "speaking"
+              ]
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PracticeMode"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v2/submissions/{submission_id}": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "getSubmissionSnapshotV2",
+        "summary": "Read back immutable owned submission snapshot",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read back immutable owned submission snapshot",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionSnapshotV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SubmissionIdPath"
+          }
+        ]
+      }
+    },
+    "/api/v2/assessments": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "listAssessmentsV2",
+        "summary": "List owner-scoped cursor-paginated assessment history",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List owner-scoped cursor-paginated assessment history",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentHistoryListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "writing",
+                "speaking"
+              ]
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PracticeMode"
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "operationId": "createAssessmentV2",
+        "summary": "Enqueue asynchronous rubric assessment job via transactional SQL outbox",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Enqueue asynchronous rubric assessment job via transactional SQL outbox",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAssessmentV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssessmentV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/assessments/{assessment_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "operationId": "getAssessmentV2",
+        "summary": "Retrieve materialized v2 assessment with verified text/audio evidence, transcript/visual grounding, and provenance",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retrieve materialized v2 assessment with verified text/audio evidence, transcript/visual grounding, and provenance",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssessmentIdPath"
+          }
+        ]
+      }
+    },
+    "/api/v2/assessments/{assessment_id}/disputes": {
+      "get": {
+        "tags": [
+          "disputes"
+        ],
+        "operationId": "listAssessmentDisputesV2",
+        "summary": "List owned learner disputes on an assessment",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List owned learner disputes on an assessment",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssessmentIdPath"
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "disputes"
+        ],
+        "operationId": "createAssessmentDisputeV2",
+        "summary": "Record immutable learner dispute without mutating original assessment",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Record immutable learner dispute without mutating original assessment",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateDisputeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssessmentIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDisputeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "getJobStatusV2",
+        "summary": "Poll owned job lifecycle, pipeline stage, and ASR/PA substage status",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Poll owned job lifecycle, pipeline stage, and ASR/PA substage status",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobIdPath"
+          }
+        ]
+      }
+    },
+    "/api/v2/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "cancelJobV2",
+        "summary": "Cancel owned queued or deferred job atomically with outbox synchronization",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel owned queued or deferred job atomically with outbox synchronization",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ]
+      }
+    },
+    "/api/v2/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "retryJobV2",
+        "summary": "Re-queue eligible owned deferred/pre-dispatch-failed job (never blind-retrying post-dispatch ambiguity)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Re-queue eligible owned deferred/pre-dispatch-failed job (never blind-retrying post-dispatch ambiguity)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ]
+      }
+    },
+    "/api/v2/byok/connections": {
+      "get": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "listByokConnectionsV2",
+        "summary": "List owner's masked Personal Azure Speech F0 BYOK connections and quota summaries",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List owner's masked Personal Azure Speech F0 BYOK connections and quota summaries",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConnectionListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "upsertByokConnectionV2",
+        "summary": "Connect or rotate write-only Personal Azure Speech F0 BYOK key under region-bound AES-256-GCM AAD v2",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Connect or rotate write-only Personal Azure Speech F0 BYOK key under region-bound AES-256-GCM AAD v2",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConnectionV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertByokConnectionV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/byok/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "getByokConnectionV2",
+        "summary": "Inspect masked BYOK connection metadata and stable resource quota summary",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect masked BYOK connection metadata and stable resource quota summary",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConnectionV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionIdPath"
+          }
+        ]
+      }
+    },
+    "/api/v2/byok/connections/{connection_id}/verify": {
+      "post": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "verifyByokConnectionV2",
+        "summary": "Verify Personal Azure BYOK policy/F0 status (defaults to zero-outbound dry check unless verified & consented)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verify Personal Azure BYOK policy/F0 status (defaults to zero-outbound dry check unless verified & consented)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokVerifyV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyByokConnectionV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/byok/connections/{connection_id}/rotate": {
+      "post": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "rotateByokConnectionV2",
+        "summary": "Rotate BYOK subscription key or shared opt-in without resetting stable resource quota ledgers",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rotate BYOK subscription key or shared opt-in without resetting stable resource quota ledgers",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConnectionV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateByokConnectionV2Request"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/byok/connections/{connection_id}/disconnect": {
+      "post": {
+        "tags": [
+          "byok"
+        ],
+        "operationId": "disconnectByokConnectionV2",
+        "summary": "Zeroize stored BYOK secret, block new jobs, and cancel owned queued/deferred jobs atomically",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zeroize stored BYOK secret, block new jobs, and cancel owned queued/deferred jobs atomically",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokDisconnectV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ]
+      }
+    },
+    "/api/v2/questions": {
+      "get": {
+        "tags": [
+          "learning"
+        ],
+        "operationId": "listQuestionsV2",
+        "summary": "List clean-room practice prompts with explicit provenance metadata",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List clean-room practice prompts with explicit provenance metadata",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionBankListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/vocabulary": {
+      "get": {
+        "tags": [
+          "learning"
+        ],
+        "operationId": "listVocabularyV2",
+        "summary": "List learner vocabulary items (honestly gated 503 capability_disabled when ENABLE_LEARNING_FEATURES=false)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List learner vocabulary items (honestly gated 503 capability_disabled when ENABLE_LEARNING_FEATURES=false)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionBankListV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/admin/providers": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getAdminProvidersV2",
+        "summary": "Return admin-only masked provider policy, circuit-breaker, queue, and calibration readiness status",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return admin-only masked provider policy, circuit-breaker, queue, and calibration readiness status",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProvidersV2Response"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/api/v2/admin/invitations": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "createAdminInvitationV2",
+        "summary": "Admin invitation management (capability-gated 503 capability_disabled until invitation self-service is enabled)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Admin invitation management (capability-gated 503 capability_disabled until invitation self-service is enabled)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ]
+      }
+    },
+    "/api/v2/privacy/export": {
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "operationId": "exportMyPrivacyDataV2",
+        "summary": "Generate owner-scoped machine-readable data export and persisted privacy receipt (excluding BYOK ciphertexts)",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generate owner-scoped machine-readable data export and persisted privacy receipt (excluding BYOK ciphertexts)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyExportV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ]
+      }
+    },
+    "/api/v2/privacy/delete": {
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "operationId": "deleteMyAccountPrivacyV2",
+        "summary": "Execute step-up authenticated account erasure, private media unlink compensation, and session revocation",
+        "x-max-body-bytes": 65536,
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Execute step-up authenticated account erasure, private media unlink compensation, and session revocation",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyDeleteReceiptV2Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitedError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyDeleteV2Request"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sw_session",
+        "description": "HttpOnly, SameSite=Lax invitation session cookie."
+      },
+      "csrfHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "CSRF token issued by GET /api/v2/auth/csrf or GET /api/v2/auth/me."
+      }
+    },
+    "headers": {
+      "XRequestId": {
+        "description": "Correlation ID.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds before retry.",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "parameters": {
+      "IdempotencyKeyHeader": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[\\x21-\\x7E]+$"
+        }
+      },
+      "VisualAssetIdPath": {
+        "name": "visual_asset_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "CompositeIdPath": {
+        "name": "composite_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "AudioArtifactIdPath": {
+        "name": "audio_artifact_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "SubmissionIdPath": {
+        "name": "submission_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "AssessmentIdPath": {
+        "name": "assessment_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "JobIdPath": {
+        "name": "job_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "ConnectionIdPath": {
+        "name": "connection_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "BadRequestError": {
+        "description": "Malformed request or missing required header.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "UnauthenticatedError": {
+        "description": "Missing or invalid session cookie.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ForbiddenError": {
+        "description": "CSRF failure, role forbidden, capability gated, or consent declined.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "NotFoundError": {
+        "description": "Resource missing or not owned by authenticated user (anti-BOLA).",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ConflictError": {
+        "description": "Idempotency conflict, stale job state, or result_not_ready.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Domain or schema validation failure (including payload_too_large).",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "RateLimitedError": {
+        "description": "Rate or quota concurrency limit reached.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ServiceUnavailableError": {
+        "description": "Capability disabled or backing dependency unavailable.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "LocaleCode": {
+        "type": "string",
+        "enum": [
+          "en",
+          "vi"
+        ]
+      },
+      "UserRole": {
+        "type": "string",
+        "enum": [
+          "user",
+          "admin"
+        ]
+      },
+      "WritingModule": {
+        "type": "string",
+        "enum": [
+          "academic",
+          "general_training"
+        ]
+      },
+      "PracticeMode": {
+        "type": "string",
+        "enum": [
+          "daily",
+          "advanced",
+          "mock"
+        ]
+      },
+      "CapabilityStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unavailable",
+          "experimental"
+        ]
+      },
+      "JobState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "processing",
+          "succeeded",
+          "deferred",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "PipelineStage": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "visual_grounding",
+          "asr_transcribing",
+          "pronunciation_assessing",
+          "rubric_scoring",
+          "finalizing",
+          "terminal"
+        ]
+      },
+      "SubStageStatus": {
+        "type": "string",
+        "enum": [
+          "not_applicable",
+          "skipped_no_byok",
+          "pending",
+          "succeeded",
+          "deferred",
+          "withheld",
+          "failed"
+        ]
+      },
+      "AssessmentQuality": {
+        "type": "string",
+        "enum": [
+          "provisional",
+          "calibrated",
+          "incomplete",
+          "needs_human_review"
+        ]
+      },
+      "CriterionCode": {
+        "type": "string",
+        "enum": [
+          "TR",
+          "TA",
+          "CC",
+          "LR",
+          "GRA",
+          "FC",
+          "P"
+        ]
+      },
+      "SpeakingPart": {
+        "type": "string",
+        "enum": [
+          "part1",
+          "part2",
+          "part3"
+        ]
+      },
+      "SpeakingTask": {
+        "type": "string",
+        "enum": [
+          "part1",
+          "part2",
+          "part3",
+          "speaking_full"
+        ]
+      },
+      "StimulusKind": {
+        "type": "string",
+        "enum": [
+          "bar_chart",
+          "line_graph",
+          "pie_chart",
+          "table",
+          "map",
+          "process_diagram",
+          "mixed_chart"
+        ]
+      },
+      "StimulusSource": {
+        "type": "string",
+        "enum": [
+          "none",
+          "approved_dataset",
+          "private_upload",
+          "structured_inline"
+        ]
+      },
+      "DisputeReferenceKind": {
+        "type": "string",
+        "enum": [
+          "self_report",
+          "human_same_submission",
+          "observable_error"
+        ]
+      },
+      "BandScore": {
+        "type": "number",
+        "minimum": 1.0,
+        "maximum": 9.0,
+        "multipleOf": 0.5,
+        "enum": [
+          1.0,
+          1.5,
+          2.0,
+          2.5,
+          3.0,
+          3.5,
+          4.0,
+          4.5,
+          5.0,
+          5.5,
+          6.0,
+          6.5,
+          7.0,
+          7.5,
+          8.0,
+          8.5,
+          9.0
+        ],
+        "description": "Half-band score in [1.0, 9.0]. Band 0 is forbidden; unassessed bands MUST be null."
+      },
+      "BandScoreOrNull": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/BandScore"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Half-band score in [1.0, 9.0] or null when withheld/incomplete (never 0)."
+      },
+      "CsrfResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "csrf_token"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 256
+          },
+          "invitation_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 4,
+            "maxLength": 128
+          }
+        }
+      },
+      "UserSummaryV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "email",
+          "display_name",
+          "role",
+          "locale"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          }
+        }
+      },
+      "UserPreferencesDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "default_cloud_text_consent",
+          "default_cloud_image_consent",
+          "default_cloud_audio_consent",
+          "preferred_locale"
+        ],
+        "properties": {
+          "default_cloud_text_consent": {
+            "type": "boolean"
+          },
+          "default_cloud_image_consent": {
+            "type": "boolean"
+          },
+          "default_cloud_audio_consent": {
+            "type": "boolean"
+          },
+          "preferred_locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "UpdateUserPreferencesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "default_cloud_text_consent": {
+            "type": "boolean"
+          },
+          "default_cloud_image_consent": {
+            "type": "boolean"
+          },
+          "default_cloud_audio_consent": {
+            "type": "boolean"
+          },
+          "preferred_locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          }
+        }
+      },
+      "AuthSessionV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user",
+          "preferences",
+          "csrf_token",
+          "expires_at"
+        ],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserSummaryV2"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UserPreferencesDTO"
+          },
+          "csrf_token": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LogoutResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "logged_out"
+            ]
+          }
+        }
+      },
+      "EndpointLimitsBytesDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "default_json_bytes",
+          "visual_asset_upload_bytes",
+          "audio_artifact_upload_bytes"
+        ],
+        "properties": {
+          "default_json_bytes": {
+            "type": "integer",
+            "minimum": 1024
+          },
+          "visual_asset_upload_bytes": {
+            "type": "integer",
+            "minimum": 1024
+          },
+          "audio_artifact_upload_bytes": {
+            "type": "integer",
+            "minimum": 1024
+          }
+        }
+      },
+      "FeatureCapabilityV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "skill",
+          "task",
+          "module_support",
+          "status",
+          "reason",
+          "modes",
+          "prerequisites"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking",
+              "platform"
+            ]
+          },
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "task1",
+              "task2",
+              "full_writing",
+              "part1",
+              "part2",
+              "part3",
+              "speaking_full",
+              null
+            ]
+          },
+          "module_support": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WritingModule"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/CapabilityStatus"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeMode"
+            }
+          },
+          "prerequisites": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "ProviderCapabilityV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "modality",
+          "status",
+          "reason",
+          "requires_cloud_consent",
+          "consent_scope",
+          "free_tier_only",
+          "supports_byok"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "text",
+              "vision",
+              "audio_asr",
+              "pronunciation",
+              "tts"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/CapabilityStatus"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requires_cloud_consent": {
+            "type": "boolean"
+          },
+          "consent_scope": {
+            "type": "string",
+            "enum": [
+              "none",
+              "cloud_text",
+              "cloud_image",
+              "cloud_audio"
+            ]
+          },
+          "free_tier_only": {
+            "type": "boolean"
+          },
+          "supports_byok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CapabilitiesV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contract_version",
+          "endpoint_limits_bytes",
+          "features",
+          "providers"
+        ],
+        "properties": {
+          "contract_version": {
+            "type": "string",
+            "enum": [
+              "sw-api-v2"
+            ]
+          },
+          "endpoint_limits_bytes": {
+            "$ref": "#/components/schemas/EndpointLimitsBytesDTO"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeatureCapabilityV2"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderCapabilityV2"
+            }
+          }
+        }
+      },
+      "VisualAssetV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "visual_asset_id",
+          "owner_user_id",
+          "media_type",
+          "byte_length",
+          "sha256",
+          "width_px",
+          "height_px",
+          "stimulus_kind",
+          "created_at"
+        ],
+        "properties": {
+          "visual_asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ]
+          },
+          "byte_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5242880
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "width_px": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "height_px": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "stimulus_kind": {
+            "$ref": "#/components/schemas/StimulusKind"
+          },
+          "retention_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MediaDeleteReceiptV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_id",
+          "asset_kind",
+          "db_deleted",
+          "storage_cleanup_state",
+          "deleted_at"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asset_kind": {
+            "type": "string",
+            "enum": [
+              "visual_asset",
+              "audio_artifact"
+            ]
+          },
+          "db_deleted": {
+            "type": "boolean"
+          },
+          "storage_cleanup_state": {
+            "type": "string",
+            "enum": [
+              "deleted",
+              "pending_compensation_retry"
+            ]
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GtLetterContextDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purpose",
+          "required_bullets",
+          "expected_register"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "required_bullets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "expected_register": {
+            "type": "string",
+            "enum": [
+              "formal",
+              "semi_formal",
+              "informal"
+            ]
+          }
+        }
+      },
+      "StructuredVisualContextDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stimulus_kind",
+          "facts",
+          "source_provenance"
+        ],
+        "properties": {
+          "stimulus_kind": {
+            "$ref": "#/components/schemas/StimulusKind"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "time_points": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "facts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "stages": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          "source_provenance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "WritingConsentV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cloud_text",
+          "cloud_image"
+        ],
+        "properties": {
+          "cloud_text": {
+            "type": "boolean"
+          },
+          "cloud_image": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CreateWritingSubmissionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "module",
+          "task",
+          "task_subtype",
+          "mode",
+          "prompt",
+          "answer",
+          "consent"
+        ],
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/WritingModule"
+          },
+          "task": {
+            "type": "string",
+            "enum": [
+              "task1",
+              "task2"
+            ]
+          },
+          "task_subtype": {
+            "type": "string",
+            "enum": [
+              "gt_letter",
+              "academic_visual_report",
+              "academic_essay",
+              "gt_essay"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "prompt_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30000
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "$ref": "#/components/schemas/StimulusSource"
+          },
+          "approved_stimulus_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "visual_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "consent": {
+            "$ref": "#/components/schemas/WritingConsentV2"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocaleCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CreateSubmissionV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "skill",
+          "task",
+          "created_at"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateWritingCompositeV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task1_assessment_id",
+          "task2_assessment_id"
+        ],
+        "properties": {
+          "task1_assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task2_assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "WritingCompositeV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "composite_id",
+          "skill",
+          "module",
+          "rounding_version",
+          "weight_policy",
+          "task1_assessment_id",
+          "task2_assessment_id",
+          "task1_band",
+          "task2_band",
+          "writing_band_estimate",
+          "quality",
+          "is_four_skill_ielts_overall",
+          "limitations",
+          "created_at"
+        ],
+        "properties": {
+          "composite_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing"
+            ]
+          },
+          "module": {
+            "$ref": "#/components/schemas/WritingModule"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rounding_version": {
+            "type": "string",
+            "enum": [
+              "sw-rounding-v1"
+            ]
+          },
+          "weight_policy": {
+            "type": "string",
+            "enum": [
+              "sw-writing-1to2-v1"
+            ]
+          },
+          "task1_assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task2_assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task1_band": {
+            "$ref": "#/components/schemas/BandScore"
+          },
+          "task2_band": {
+            "$ref": "#/components/schemas/BandScore"
+          },
+          "writing_band_estimate": {
+            "$ref": "#/components/schemas/BandScore"
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "provisional",
+              "calibrated"
+            ]
+          },
+          "is_four_skill_ielts_overall": {
+            "type": "boolean",
+            "const": false,
+            "enum": [
+              false
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/LimitationItem"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AudioArtifactV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audio_artifact_id",
+          "owner_user_id",
+          "part",
+          "question_version",
+          "source_recording",
+          "media_type",
+          "byte_length",
+          "sha256",
+          "duration_ms",
+          "duration_verified",
+          "pa_short_audio_eligible",
+          "pa_mode_supported",
+          "created_at"
+        ],
+        "properties": {
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "question_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "question_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "source_recording": {
+            "type": "string",
+            "enum": [
+              "microphone_live",
+              "file_upload",
+              "synthetic_fixture"
+            ]
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "audio/wav",
+              "audio/ogg",
+              "audio/webm",
+              "audio/flac",
+              "audio/mpeg"
+            ]
+          },
+          "codec_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "byte_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 26214400
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "duration_verified": {
+            "type": "boolean"
+          },
+          "sample_rate_hz": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "channels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "pa_short_audio_eligible": {
+            "type": "boolean"
+          },
+          "pa_mode_supported": {
+            "type": "string",
+            "enum": [
+              "short_rest",
+              "chunked_unscripted_rest_gated",
+              "ineligible"
+            ]
+          },
+          "pa_ineligible_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "retention_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SpeakingSubmissionPartV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "prompt",
+          "audio_artifact_id"
+        ],
+        "properties": {
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "question_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "question_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SpeakingConsentV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cloud_text",
+          "cloud_audio"
+        ],
+        "properties": {
+          "cloud_text": {
+            "type": "boolean"
+          },
+          "cloud_audio": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CreateSpeakingSubmissionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "mode",
+          "parts",
+          "consent"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/SpeakingTask"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/SpeakingSubmissionPartV2"
+            }
+          },
+          "consent": {
+            "$ref": "#/components/schemas/SpeakingConsentV2"
+          },
+          "byok_connection_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocaleCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CreateAssessmentV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CreateAssessmentV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assessment_id",
+          "job_id",
+          "submission_id",
+          "state"
+        ],
+        "properties": {
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          }
+        }
+      },
+      "JobStatusV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "assessment_id",
+          "submission_id",
+          "skill",
+          "task",
+          "state",
+          "pipeline_stage",
+          "asr_status",
+          "pa_status",
+          "reason_code",
+          "attempt_count",
+          "max_attempts",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "pipeline_stage": {
+            "$ref": "#/components/schemas/PipelineStage"
+          },
+          "asr_status": {
+            "$ref": "#/components/schemas/SubStageStatus"
+          },
+          "pa_status": {
+            "$ref": "#/components/schemas/SubStageStatus"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "retry_after_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "attempt_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CriterionEvaluation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "band",
+          "rationale"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/CriterionCode"
+          },
+          "band": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rationale_vi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TextEvidenceV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "criterion",
+          "quote",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text"
+            ]
+          },
+          "criterion": {
+            "$ref": "#/components/schemas/CriterionCode"
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AudioEvidenceV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "criterion",
+          "audio_artifact_id",
+          "part",
+          "start_ms",
+          "end_ms",
+          "evidence_source",
+          "source_model_version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "audio"
+            ]
+          },
+          "criterion": {
+            "$ref": "#/components/schemas/CriterionCode"
+          },
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "transcript_quote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_source": {
+            "type": "string",
+            "enum": [
+              "asr_transcript",
+              "azure_pa_unscripted"
+            ]
+          },
+          "source_model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EvidenceItemV2": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TextEvidenceV2"
+          },
+          {
+            "$ref": "#/components/schemas/AudioEvidenceV2"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "text": "#/components/schemas/TextEvidenceV2",
+            "audio": "#/components/schemas/AudioEvidenceV2"
+          }
+        }
+      },
+      "SpeakingTranscriptSegmentDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "part",
+          "audio_artifact_id",
+          "verbatim_text",
+          "start_ms",
+          "end_ms"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "verbatim_text": {
+            "type": "string"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "SpeakingTranscriptWordDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "word",
+          "part",
+          "start_ms",
+          "end_ms"
+        ],
+        "properties": {
+          "word": {
+            "type": "string",
+            "minLength": 1
+          },
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "PronunciationEvidenceSummaryDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "executed",
+          "mode",
+          "assessed_words_count",
+          "note"
+        ],
+        "properties": {
+          "executed": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "unscripted_short_rest",
+              "not_executed"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assessed_words_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accuracy_score_0_100": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0.0,
+            "maximum": 100.0
+          },
+          "fluency_score_0_100": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0.0,
+            "maximum": 100.0
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "SpeakingTranscriptBundleDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "raw_text",
+          "normalized_text",
+          "segments",
+          "words",
+          "asr_model_version",
+          "decoded_duration_ms",
+          "admission_estimated_seconds",
+          "billed_seconds"
+        ],
+        "properties": {
+          "raw_text": {
+            "type": "string"
+          },
+          "normalized_text": {
+            "type": "string"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeakingTranscriptSegmentDTO"
+            }
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeakingTranscriptWordDTO"
+            }
+          },
+          "asr_model_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decoded_duration_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "admission_estimated_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "provider_reported_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "billed_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pa_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PronunciationEvidenceSummaryDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VisualGroundingSummaryDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stimulus_source",
+          "grounding_status",
+          "verified_facts_count"
+        ],
+        "properties": {
+          "stimulus_source": {
+            "$ref": "#/components/schemas/StimulusSource"
+          },
+          "visual_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "approved_stimulus_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grounding_status": {
+            "type": "string",
+            "enum": [
+              "grounded",
+              "missing_visual_incomplete",
+              "unverified_incomplete"
+            ]
+          },
+          "extraction_provenance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified_facts_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LimitationItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message_vi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AssessmentVersions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rubric",
+          "protocol",
+          "model",
+          "calibration"
+        ],
+        "properties": {
+          "rubric": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "calibration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ModelRunProvenanceDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "provider_id",
+          "model_version"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "secondary",
+              "adjudicator",
+              "repair",
+              "asr",
+              "pronunciation_assessment",
+              "visual_extractor"
+            ]
+          },
+          "provider_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AssessmentV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assessment_id",
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "quality",
+          "overall_estimate",
+          "is_four_skill_ielts_overall",
+          "criteria",
+          "evidence",
+          "limitations",
+          "versions",
+          "model_runs",
+          "created_at",
+          "materialized_at"
+        ],
+        "properties": {
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/AssessmentQuality"
+          },
+          "overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "is_four_skill_ielts_overall": {
+            "type": "boolean",
+            "const": false,
+            "enum": [
+              false
+            ]
+          },
+          "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CriterionEvaluation"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItemV2"
+            }
+          },
+          "speaking_transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakingTranscriptBundleDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisualGroundingSummaryDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/LimitationItem"
+            }
+          },
+          "versions": {
+            "$ref": "#/components/schemas/AssessmentVersions"
+          },
+          "model_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRunProvenanceDTO"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "materialized_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateDisputeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "description",
+          "reference_kind"
+        ],
+        "properties": {
+          "criterion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CriterionCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "evidence_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "reference_kind": {
+            "$ref": "#/components/schemas/DisputeReferenceKind"
+          },
+          "reported_band": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          }
+        }
+      },
+      "CreateDisputeResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dispute_id",
+          "status",
+          "classification"
+        ],
+        "properties": {
+          "dispute_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "unverified_dispute",
+              "under_investigation",
+              "resolved",
+              "rejected"
+            ]
+          },
+          "classification": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "unverified_dispute",
+              "same_submission_delta",
+              "observable_defect_triage",
+              null
+            ]
+          }
+        }
+      },
+      "DisputeMetadataItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dispute_id",
+          "assessment_id",
+          "criterion",
+          "reason",
+          "evidence_id",
+          "reference_kind",
+          "reported_band",
+          "model_band_snapshot",
+          "delta_vs_model",
+          "status",
+          "classification",
+          "created_at"
+        ],
+        "properties": {
+          "dispute_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "criterion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CriterionCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference_kind": {
+            "$ref": "#/components/schemas/DisputeReferenceKind"
+          },
+          "reported_band": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "model_band_snapshot": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "delta_vs_model": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "classification": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DisputeListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisputeMetadataItem"
+            }
+          }
+        }
+      },
+      "ByokQuotaSummaryDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "modality_meter",
+          "observed_seconds",
+          "reserved_seconds",
+          "unknown_reconcile_seconds",
+          "reference_monthly_cap_seconds",
+          "max_concurrent"
+        ],
+        "properties": {
+          "modality_meter": {
+            "type": "string",
+            "enum": [
+              "speech_pa_audio"
+            ]
+          },
+          "observed_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reserved_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown_reconcile_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "provider_reported_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reference_monthly_cap_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_concurrent": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          }
+        }
+      },
+      "UpsertByokConnectionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "region",
+          "resource_slug",
+          "endpoint_url",
+          "api_key",
+          "consent_cloud_audio"
+        ],
+        "properties": {
+          "region": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          },
+          "resource_slug": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 63
+          },
+          "endpoint_url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 256
+          },
+          "api_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "F0"
+            ]
+          },
+          "enable_paid_prosody": {
+            "type": "boolean"
+          },
+          "shared_f0_opt_in": {
+            "type": "boolean"
+          },
+          "f0_portal_verified_ack": {
+            "type": "boolean"
+          },
+          "consent_cloud_audio": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RotateByokConnectionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "api_key"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256
+          },
+          "endpoint_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 8,
+            "maxLength": 256
+          },
+          "shared_f0_opt_in": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "f0_portal_verified_ack": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "VerifyByokConnectionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "consent_cloud_audio"
+        ],
+        "properties": {
+          "consent_cloud_audio": {
+            "type": "boolean"
+          },
+          "f0_portal_verified_ack": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ByokConnectionV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "owner_user_id",
+          "provider",
+          "region",
+          "endpoint_host",
+          "stable_resource_key",
+          "tier",
+          "f0_tier_verified",
+          "outbound_gate_status",
+          "shared_f0_opt_in",
+          "guaranteed_pa",
+          "masked_key",
+          "key_version",
+          "aad_envelope_version",
+          "status",
+          "quota",
+          "created_at"
+        ],
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "azure_speech"
+            ]
+          },
+          "region": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          },
+          "endpoint_host": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255
+          },
+          "stable_resource_key": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "F0"
+            ]
+          },
+          "f0_tier_verified": {
+            "type": "boolean"
+          },
+          "outbound_gate_status": {
+            "type": "string",
+            "enum": [
+              "ready_when_consented",
+              "blocked_unverified_f0_tier",
+              "blocked_reconnect_required",
+              "disconnected"
+            ]
+          },
+          "shared_f0_opt_in": {
+            "type": "boolean"
+          },
+          "guaranteed_pa": {
+            "type": "boolean",
+            "const": false,
+            "enum": [
+              false
+            ]
+          },
+          "masked_key": {
+            "type": "string",
+            "const": "****",
+            "enum": [
+              "****"
+            ]
+          },
+          "key_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "aad_envelope_version": {
+            "type": "string",
+            "enum": [
+              "sw-byok-v1",
+              "sw-byok-v2"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disconnected"
+            ]
+          },
+          "quota": {
+            "$ref": "#/components/schemas/ByokQuotaSummaryDTO"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rotated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "disconnected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ByokConnectionListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ByokConnectionV2Response"
+            }
+          }
+        }
+      },
+      "ByokVerifyV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "dry_run",
+          "outbound_performed",
+          "f0_tier_verified",
+          "outbound_gate_status",
+          "portal_verification_hint"
+        ],
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "outbound_performed": {
+            "type": "boolean"
+          },
+          "f0_tier_verified": {
+            "type": "boolean"
+          },
+          "outbound_gate_status": {
+            "type": "string",
+            "enum": [
+              "ready_when_consented",
+              "blocked_unverified_f0_tier",
+              "blocked_reconnect_required",
+              "disconnected"
+            ]
+          },
+          "portal_verification_hint": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ByokDisconnectV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "status",
+          "cancelled_pending_jobs",
+          "disconnected_at"
+        ],
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "disconnected"
+            ]
+          },
+          "cancelled_pending_jobs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disconnected_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SubmissionSnapshotV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "prompt",
+          "answer",
+          "answer_code_points",
+          "consent",
+          "created_at"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "answer_code_points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visual_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "speaking_parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeakingSubmissionPartV2"
+            }
+          },
+          "consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cloud_text",
+              "cloud_image",
+              "cloud_audio"
+            ],
+            "properties": {
+              "cloud_text": {
+                "type": "boolean"
+              },
+              "cloud_image": {
+                "type": "boolean"
+              },
+              "cloud_audio": {
+                "type": "boolean"
+              }
+            }
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SubmissionHistoryItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "prompt_preview",
+          "answer_code_points",
+          "created_at"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_preview": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "answer_code_points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latest_assessment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "latest_job_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentQuality"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SubmissionHistoryListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmissionHistoryItemV2"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssessmentHistoryItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assessment_id",
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "job_state",
+          "quality",
+          "overall_estimate",
+          "created_at"
+        ],
+        "properties": {
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "protocol_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentQuality"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "materialized_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AssessmentHistoryListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentHistoryItemV2"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QuestionBankItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "version",
+          "skill",
+          "task",
+          "prompt",
+          "provenance"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "QuestionBankListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionBankItemV2"
+            }
+          }
+        }
+      },
+      "AdminProviderHealthItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "modality",
+          "status",
+          "reason",
+          "circuit_breaker_state",
+          "free_tier_only",
+          "supports_byok"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "modality": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CapabilityStatus"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "circuit_breaker_state": {
+            "type": "string",
+            "enum": [
+              "closed",
+              "open",
+              "half_open"
+            ]
+          },
+          "free_tier_only": {
+            "type": "boolean"
+          },
+          "supports_byok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminProvidersV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "providers",
+          "queue_summary",
+          "calibration_registry_count",
+          "accuracy_status"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProviderHealthItemV2"
+            }
+          },
+          "queue_summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "queued",
+              "processing",
+              "deferred",
+              "failed"
+            ],
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "processing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "deferred": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "calibration_registry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accuracy_status": {
+            "type": "string",
+            "enum": [
+              "not_measured",
+              "measured"
+            ]
+          }
+        }
+      },
+      "PrivacyExportV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "export_receipt_id",
+          "exported_at",
+          "user",
+          "preferences",
+          "submissions_count",
+          "assessments_count",
+          "disputes_count",
+          "byok_connections_masked",
+          "submissions",
+          "assessments",
+          "disputes"
+        ],
+        "properties": {
+          "export_receipt_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummaryV2"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UserPreferencesDTO"
+          },
+          "submissions_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "assessments_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disputes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byok_connections_masked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ByokConnectionV2Response"
+            }
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmissionSnapshotV2Response"
+            }
+          },
+          "assessments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentHistoryItemV2"
+            }
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisputeMetadataItem"
+            }
+          }
+        }
+      },
+      "PrivacyDeleteV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "current_password",
+          "confirm_phrase"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 256
+          },
+          "confirm_phrase": {
+            "type": "string",
+            "enum": [
+              "DELETE MY ACCOUNT"
+            ]
+          }
+        }
+      },
+      "PrivacyDeleteReceiptV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "erasure_receipt_id",
+          "status",
+          "purged_private_artifacts",
+          "pending_storage_compensations",
+          "cancelled_jobs",
+          "session_revoked",
+          "completed_at"
+        ],
+        "properties": {
+          "erasure_receipt_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "erased",
+              "pending_cleanup"
+            ]
+          },
+          "purged_private_artifacts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending_storage_compensations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled_jobs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "session_revoked": {
+            "type": "boolean"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ValidationIssueDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "issue"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "issue": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ErrorBodyDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "retryable",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueDTO"
+            }
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBodyDTO"
+          }
+        }
+      }
+    }
+  }
+}

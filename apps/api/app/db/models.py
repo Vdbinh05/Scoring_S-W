@@ -9,8 +9,9 @@ Follows supabase-postgres-best-practices v1.1.1:
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -24,9 +25,11 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     text,
 )
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -35,7 +38,42 @@ from app.ids import utc_now, uuid7_str
 # Portable BIGINT identity PK (BIGINT GENERATED ALWAYS AS IDENTITY on Postgres; INTEGER PK on SQLite dev fallback)
 BigIntIdentityPK = BigInteger().with_variant(Integer, "sqlite")
 
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """Timezone-aware UTC DateTime column type across PostgreSQL TIMESTAMPTZ and SQLite.
+
+    Rejects non-datetime values rather than blindly appending timezone strings to unknown values,
+    normalizes aware datetimes to UTC on bind, and always returns timezone-aware UTC `datetime`
+    instances on load (including after SQLite session expire/reload).
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if not isinstance(value, datetime):
+            raise TypeError(f"UTCDateTime requires a datetime instance, got {type(value).__name__}")
+        if value.tzinfo is not None and value.utcoffset() is not None:
+            utc_dt = value.astimezone(UTC)
+        else:
+            utc_dt = value.replace(tzinfo=UTC)
+        if dialect.name == "sqlite":
+            return utc_dt.replace(tzinfo=None)
+        return utc_dt
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if not isinstance(value, datetime):
+            raise TypeError(f"UTCDateTime loaded unexpected value of type {type(value).__name__}")
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
 VALID_BANDS_SQL = "(1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0)"
+VALID_MODALITY_METERS_SQL = "('writing_text', 'tts_audio', 'speech_audio', 'speech_stt_audio', 'speech_pa_audio')"
 
 
 def band_check_sql(col: str) -> str:
@@ -106,13 +144,22 @@ class Submission(Base):
     __tablename__ = "submissions"
     __table_args__ = (
         CheckConstraint("skill IN ('writing', 'speaking')", name="skill_valid"),
-        CheckConstraint("task IN ('task1', 'task2', 'speaking_full')", name="task_valid"),
+        CheckConstraint(
+            "task IN ('task1', 'task2', 'part1', 'part2', 'part3', 'speaking_full')",
+            name="task_valid",
+        ),
         CheckConstraint("mode IN ('daily', 'advanced', 'mock')", name="mode_valid"),
         CheckConstraint("locale IS NULL OR locale IN ('en', 'vi')", name="locale_valid"),
+        CheckConstraint(
+            "module IS NULL OR module IN ('academic', 'general_training')",
+            name="submission_module_valid",
+        ),
         CheckConstraint("length(prompt) >= 1 AND length(prompt) <= 4000", name="prompt_len"),
         CheckConstraint("length(answer) >= 1 AND length(answer) <= 30000", name="answer_len"),
         CheckConstraint("answer_code_points >= 1", name="answer_cp_positive"),
         Index("ix_submissions_user_id", "user_id"),
+        Index("ix_submissions_visual_asset_id", "visual_asset_id"),
+        Index("ix_submissions_byok_connection_id", "byok_connection_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
@@ -129,6 +176,24 @@ class Submission(Base):
     consent_cloud_text: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     provider_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     locale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    module: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task_subtype: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gt_letter_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stimulus_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_stimulus_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_asset_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("writing_visual_assets.id", ondelete="SET NULL"), nullable=True
+    )
+    structured_visual_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    speaking_parts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_cloud_image: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    consent_cloud_audio: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    byok_connection_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("byok_connections.id", ondelete="SET NULL"), nullable=True
+    )
+    session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -163,6 +228,9 @@ class Assessment(Base):
     version_protocol: Mapped[str | None] = mapped_column(Text, nullable=True)
     version_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     version_calibration: Mapped[str | None] = mapped_column(Text, nullable=True)
+    speaking_transcript_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_grounding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model_runs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     materialized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -218,6 +286,7 @@ class AssessmentEvidence(Base):
         ),
         UniqueConstraint("assessment_id", "evidence_key", name="uq_assessment_evidence_key"),
         Index("ix_assessment_evidence_assessment_id", "assessment_id"),
+        Index("ix_assessment_evidence_audio_artifact_id", "audio_artifact_id"),
     )
 
     id: Mapped[int] = mapped_column(
@@ -237,6 +306,12 @@ class AssessmentEvidence(Base):
     start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     transcript_quote: Mapped[str | None] = mapped_column(Text, nullable=True)
+    audio_artifact_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("speaking_audio_artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    part: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_model_version: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     assessment: Mapped[Assessment] = relationship("Assessment", back_populates="evidence_rows")
 
@@ -255,10 +330,10 @@ class AssessmentJob(Base):
         Index("ix_assessment_jobs_byok_connection_id", "byok_connection_id"),
         Index(
             "ix_assessment_jobs_claimable",
-            "next_attempt_at",
             "created_at",
-            postgresql_where=text("state IN ('queued', 'deferred')"),
-            sqlite_where=text("state IN ('queued', 'deferred')"),
+            "next_attempt_at",
+            postgresql_where=text("state = 'queued' OR (state = 'deferred' AND next_attempt_at IS NOT NULL)"),
+            sqlite_where=text("state = 'queued' OR (state = 'deferred' AND next_attempt_at IS NOT NULL)"),
         ),
         Index(
             "ix_assessment_jobs_stale_leases",
@@ -279,6 +354,9 @@ class AssessmentJob(Base):
         String(36), ForeignKey("byok_connections.id", ondelete="SET NULL"), nullable=True
     )
     state: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    pipeline_stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    asr_status: Mapped[str] = mapped_column(Text, nullable=False, default="not_applicable")
+    pa_status: Mapped[str] = mapped_column(Text, nullable=False, default="not_applicable")
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_after_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True, default=2)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -335,9 +413,8 @@ class Dispute(Base):
             name="dispute_classification_valid",
         ),
         CheckConstraint(band_check_sql("reported_band"), name="dispute_reported_band_valid"),
-        CheckConstraint(band_check_sql("delta_vs_model"), name="dispute_delta_ignore") if False else CheckConstraint(
-            "length(reason) >= 1 AND length(reason) <= 128", name="dispute_reason_len"
-        ),
+        CheckConstraint(band_check_sql("model_band_snapshot"), name="dispute_model_band_snapshot_valid"),
+        CheckConstraint("length(reason) >= 1 AND length(reason) <= 128", name="dispute_reason_len"),
         CheckConstraint("length(description) >= 1 AND length(description) <= 4000", name="dispute_desc_len"),
         Index("ix_disputes_user_id", "user_id"),
         Index("ix_disputes_assessment_id", "assessment_id"),
@@ -405,6 +482,7 @@ class ByokConnection(Base):
     region: Mapped[str] = mapped_column(Text, nullable=False)
     endpoint_host: Mapped[str] = mapped_column(Text, nullable=False)
     tier: Mapped[str] = mapped_column(Text, nullable=False, default="F0")
+    f0_tier_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     shared_f0_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     guaranteed_pa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     ciphertext_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -420,7 +498,7 @@ class QuotaLedger(Base):
     __tablename__ = "quota_ledgers"
     __table_args__ = (
         CheckConstraint(
-            "modality_meter IN ('writing_text', 'tts_audio', 'speech_audio')",
+            f"modality_meter IN {VALID_MODALITY_METERS_SQL}",
             name="quota_modality_valid",
         ),
         CheckConstraint(
@@ -503,6 +581,10 @@ class UsageEvent(Base):
     __tablename__ = "usage_events"
     __table_args__ = (
         CheckConstraint("app_observed_units >= 0", name="usage_observed_non_neg"),
+        CheckConstraint(
+            f"modality_meter IN {VALID_MODALITY_METERS_SQL}",
+            name="usage_modality_valid",
+        ),
         Index("ix_usage_events_ledger_id", "ledger_id"),
         Index("ix_usage_events_reservation_id", "reservation_id"),
         Index("ix_usage_events_user_id", "user_id"),
@@ -524,4 +606,165 @@ class UsageEvent(Base):
     modality_meter: Mapped[str] = mapped_column(Text, nullable=False)
     app_observed_units: Mapped[int] = mapped_column(Integer, nullable=False)
     provider_reported_units: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserPreference(Base):
+    __tablename__ = "user_preferences"
+    __table_args__ = (
+        CheckConstraint("preferred_locale IN ('en', 'vi')", name="user_pref_locale_valid"),
+        Index("ix_user_preferences_user_id", "user_id"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    default_cloud_text_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    default_cloud_image_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    default_cloud_audio_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    preferred_locale: Mapped[str] = mapped_column(Text, nullable=False, default="vi")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WritingVisualAsset(Base):
+    __tablename__ = "writing_visual_assets"
+    __table_args__ = (
+        CheckConstraint(
+            "media_type IN ('image/png', 'image/jpeg', 'image/webp')",
+            name="visual_asset_media_valid",
+        ),
+        CheckConstraint(
+            "byte_length >= 1 AND byte_length <= 20971520",
+            name="visual_asset_bytes_valid",
+        ),
+        CheckConstraint(
+            "width_px >= 1 AND width_px <= 8192 AND height_px >= 1 AND height_px <= 8192",
+            name="visual_asset_dims_valid",
+        ),
+        CheckConstraint(
+            "stimulus_kind IN ('bar_chart', 'line_graph', 'pie_chart', 'table', 'map', 'process_diagram', 'mixed_chart')",
+            name="visual_asset_stimulus_valid",
+        ),
+        Index("ix_writing_visual_assets_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    object_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    byte_length: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    stimulus_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    retention_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class SpeakingAudioArtifact(Base):
+    __tablename__ = "speaking_audio_artifacts"
+    __table_args__ = (
+        CheckConstraint("part IN ('part1', 'part2', 'part3')", name="audio_artifact_part_valid"),
+        CheckConstraint(
+            "source_recording IN ('microphone_live', 'file_upload', 'synthetic_fixture')",
+            name="audio_artifact_source_valid",
+        ),
+        CheckConstraint(
+            "media_type IN ('audio/wav', 'audio/ogg', 'audio/webm', 'audio/flac', 'audio/mpeg')",
+            name="audio_artifact_media_valid",
+        ),
+        CheckConstraint(
+            "byte_length >= 1 AND byte_length <= 52428800",
+            name="audio_artifact_bytes_valid",
+        ),
+        CheckConstraint("duration_ms IS NULL OR duration_ms >= 1", name="audio_artifact_duration_pos"),
+        CheckConstraint(
+            "pa_mode_supported IN ('short_rest', 'chunked_unscripted_rest_gated', 'ineligible')",
+            name="audio_artifact_pa_mode_valid",
+        ),
+        Index("ix_speaking_audio_artifacts_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    object_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    part: Mapped[str] = mapped_column(Text, nullable=False)
+    question_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    question_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
+    source_recording: Mapped[str] = mapped_column(Text, nullable=False, default="file_upload")
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    codec_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    byte_length: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sample_rate_hz: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pa_short_audio_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pa_mode_supported: Mapped[str] = mapped_column(Text, nullable=False, default="ineligible")
+    pa_ineligible_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retention_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WritingComposite(Base):
+    __tablename__ = "writing_composites"
+    __table_args__ = (
+        CheckConstraint("module IN ('academic', 'general_training')", name="writing_comp_module_valid"),
+        CheckConstraint("quality IN ('provisional', 'calibrated')", name="writing_comp_quality_valid"),
+        CheckConstraint(band_check_sql("task1_band"), name="writing_comp_t1_band_valid"),
+        CheckConstraint(band_check_sql("task2_band"), name="writing_comp_t2_band_valid"),
+        CheckConstraint(band_check_sql("writing_band_estimate"), name="writing_comp_est_band_valid"),
+        UniqueConstraint(
+            "user_id",
+            "task1_assessment_id",
+            "task2_assessment_id",
+            name="uq_writing_composites_pair",
+        ),
+        Index("ix_writing_composites_user_id", "user_id"),
+        Index("ix_writing_composites_task1_assessment_id", "task1_assessment_id"),
+        Index("ix_writing_composites_task2_assessment_id", "task2_assessment_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    module: Mapped[str] = mapped_column(Text, nullable=False)
+    session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rounding_version: Mapped[str] = mapped_column(Text, nullable=False, default="sw-rounding-v1")
+    weight_policy: Mapped[str] = mapped_column(Text, nullable=False, default="sw-writing-1to2-v1")
+    task1_assessment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False
+    )
+    task2_assessment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False
+    )
+    task1_band: Mapped[Decimal] = mapped_column(Numeric(2, 1, asdecimal=True), nullable=False)
+    task2_band: Mapped[Decimal] = mapped_column(Numeric(2, 1, asdecimal=True), nullable=False)
+    writing_band_estimate: Mapped[Decimal] = mapped_column(Numeric(2, 1, asdecimal=True), nullable=False)
+    quality: Mapped[str] = mapped_column(Text, nullable=False)
+    limitations_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PrivacyReceipt(Base):
+    __tablename__ = "privacy_receipts"
+    __table_args__ = (
+        CheckConstraint(
+            "receipt_kind IN ('export', 'delete', 'media_delete_compensation')",
+            name="privacy_receipt_kind_valid",
+        ),
+        Index("ix_privacy_receipts_user_id_sha256", "user_id_sha256"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    receipt_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    details_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

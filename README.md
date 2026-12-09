@@ -87,10 +87,11 @@ uv run --project apps/api python scripts/dev_smoke.py
      ```
    - Poll `GET /api/v1/jobs/{job_id}` (`succeeded` with fixture examiner, or `deferred` with `reason_code: "missing_credentials"` when zero providers are enabled), read `GET /api/v1/assessments/{assessment_id}`, and submit a learner dispute via `POST /api/v1/assessments/{assessment_id}/disputes`.
 
-5. **Run Benchmark Manifest Validation & Dry-Run (`0` Inference Calls)**:
+5. **Run Benchmark Manifest Validation, Dry-Run (`0` Inference Calls), & Deterministic Fixture Simulation**:
    ```powershell
    uv run --project apps/api sw-bench validate-manifest datasets/synthetic/task2_benchmark_manifest.json
    uv run --project apps/api sw-bench run datasets/synthetic/task2_benchmark_manifest.json --dry-run
+   uv run --project apps/api sw-bench run datasets/synthetic/task2_benchmark_manifest.json --allow-fixture-examiner --no-cache --output-json .\tmp\bench-fixture.json --output-md .\tmp\bench-fixture.md
    ```
 
 6. **Clean Project-Only Stop**:

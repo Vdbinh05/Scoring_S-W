@@ -1,0 +1,13 @@
+{
+  "contract_version": "sw-api-v2",
+  "openapi_version": "3.1.0",
+  "openapi_path": "packages/contracts/v2/openapi.json",
+  "sha256": "5d08067e8b7ee2ba8682705a0526f662d7b5b888a8a58f1b2b54d0ed3a3c71e8",
+  "generated_types_path": "packages/contracts/v2/generated/sw-api-v2.types.ts",
+  "generated_types_sha256": "deb16205e2ed2fddfd09fc4b57d372fdbbfe4c9e4c88e15bfb0b2f1c566153b7",
+  "generated_schemas_path": "packages/contracts/v2/generated/sw-api-v2.schemas.json",
+  "generated_schemas_sha256": "4486ed215c0d038c8899928d410f6115072dbcaf4da54f351d5d59290b0581af",
+  "v1_preserved_openapi_path": "packages/contracts/openapi.json",
+  "v1_preserved_sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+  "base_sha": "5612d57169c0f65871a35ed79d80968bd81824f3"
+}

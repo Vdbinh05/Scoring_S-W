@@ -41,7 +41,7 @@
             "const": "synthetic_input; not an accuracy measurement"
           },
           "skill": { "type": "string", "enum": ["writing"] },
-          "task": { "type": "string", "enum": ["task2"] },
+          "task": { "type": "string", "enum": ["task2", "task1"] },
           "topic_tags": {
             "type": "array",
             "minItems": 1,

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op
+import sqlalchemy as sa
+from alembic import context, op
 
 revision: str = "0003_quota_overage_decouple"
 down_revision: str | None = "0002_b4_byok_and_quota_tables"
@@ -41,7 +42,34 @@ def upgrade() -> None:
             )
 
 
+_POLICY_DOC = "docs/lanes/be/MIGRATION-ROLLBACK-POLICY.md"
+
+
+def _assert_0003_downgrade_compatible() -> None:
+    bind = op.get_bind()
+    overage_count = int(
+        bind.execute(
+            sa.text(
+                "SELECT COUNT(*) FROM quota_ledgers "
+                "WHERE app_observed_usage + reserved_usage + unknown_reconcile_usage > budget_limit"
+            )
+        ).scalar_one()
+    )
+    if overage_count > 0:
+        raise RuntimeError(
+            "Refusing incompatible downgrade 0003_quota_overage_decouple -> "
+            "0002_b4_byok_and_quota_tables: "
+            f"quota_ledgers.decoupled_overage={overage_count} row(s) exceed budget_limit "
+            "(app_observed_usage + reserved_usage + unknown_reconcile_usage > budget_limit) "
+            "and are incompatible with 0002's ck_quota_ledgers_quota_within_budget constraint. "
+            f"Zero rows or constraints were mutated; see {_POLICY_DOC}."
+        )
+
+
 def downgrade() -> None:
+    if not context.is_offline_mode():
+        _assert_0003_downgrade_compatible()
+
     dialect = op.get_bind().dialect.name
     if dialect == "postgresql":
         op.drop_constraint(

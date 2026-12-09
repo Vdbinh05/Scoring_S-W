@@ -55,15 +55,94 @@ def find_all_exact_occurrences(haystack: str, needle: str) -> list[tuple[int, in
     return spans
 
 
+def _is_combining_or_modifier_continuation(ch: str) -> bool:
+    cp = ord(ch)
+    if unicodedata.combining(ch) > 0:
+        return True
+    if unicodedata.category(ch) in {"Mn", "Mc", "Me"}:
+        return True
+    if 0x1F3FB <= cp <= 0x1F3FF:  # Emoji Fitzpatrick skin-tone modifiers
+        return True
+    if 0xE0020 <= cp <= 0xE007F:  # Emoji subdivision flag tag sequence chars
+        return True
+    return False
+
+
+def _hangul_jamo_kind(ch: str) -> str | None:
+    cp = ord(ch)
+    if 0x1100 <= cp <= 0x115F or 0xA960 <= cp <= 0xA97C:
+        return "L"
+    if 0x1160 <= cp <= 0x11A7 or 0xD7B0 <= cp <= 0xD7C6:
+        return "V"
+    if 0x11A8 <= cp <= 0x11FF or 0xD7CB <= cp <= 0xD7FB:
+        return "T"
+    if 0xAC00 <= cp <= 0xD7A3:
+        return "LV" if (cp - 0xAC00) % 28 == 0 else "LVT"
+    return None
+
+
+def _is_hangul_jamo_pair_joined(prev_ch: str, curr_ch: str) -> bool:
+    pk = _hangul_jamo_kind(prev_ch)
+    ck = _hangul_jamo_kind(curr_ch)
+    if pk is None or ck is None:
+        return False
+    if pk == "L" and ck in {"L", "V", "LV", "LVT"}:
+        return True
+    if pk in {"LV", "V"} and ck in {"V", "T"}:
+        return True
+    if pk in {"LVT", "T"} and ck == "T":
+        return True
+    return False
+
+
+def _is_regional_indicator(ch: str) -> bool:
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
+def _splits_regional_indicator_pair(raw_answer: str, pos: int) -> bool:
+    if not (0 < pos < len(raw_answer)):
+        return False
+    if not (_is_regional_indicator(raw_answer[pos - 1]) and _is_regional_indicator(raw_answer[pos])):
+        return False
+    preceding_ri_count = 0
+    idx = pos - 1
+    while idx >= 0 and _is_regional_indicator(raw_answer[idx]):
+        preceding_ri_count += 1
+        idx -= 1
+    return preceding_ri_count % 2 == 1
+
+
 def has_combining_boundary_split(raw_answer: str, start: int, end: int) -> str | None:
-    """Detect NFD grapheme tearing (`BE-TKT-005`):
-    - Reject if `start` lands on an orphaned Unicode combining mark (`unicodedata.combining > 0`).
-    - Reject if `end` cuts immediately before a trailing combining mark belonging to `raw_answer[end - 1]`.
+    """Detect Unicode grapheme cluster tearing (`BE-TKT-005`, `BE-12-015`):
+    - Reject if `start` lands on a combining mark (`ccc > 0` or `Mn`/`Mc`/`Me`), Variation Selector,
+      Emoji skin-tone/tag modifier, ZWJ continuation, Hangul Conjoining Jamo continuation, or odd Regional Indicator boundary.
+    - Reject if `end` cuts immediately before a trailing grapheme continuation belonging to `raw_answer[end - 1]`
+      (or ends on a dangling ZWJ).
     """
-    if unicodedata.combining(raw_answer[start]) > 0:
+    start_ch = raw_answer[start]
+    if _is_combining_or_modifier_continuation(start_ch):
         return "quote_starts_on_combining_mark"
-    if end < len(raw_answer) and unicodedata.combining(raw_answer[end]) > 0:
+    if start_ch == "\u200d" or (start > 0 and raw_answer[start - 1] == "\u200d"):
+        return "quote_starts_on_combining_mark"
+    if _hangul_jamo_kind(start_ch) in {"V", "T"}:
+        return "quote_starts_on_combining_mark"
+    if start > 0 and _is_hangul_jamo_pair_joined(raw_answer[start - 1], start_ch):
+        return "quote_starts_on_combining_mark"
+    if _splits_regional_indicator_pair(raw_answer, start):
+        return "quote_starts_on_combining_mark"
+
+    if end > start and raw_answer[end - 1] == "\u200d":
         return "quote_splits_trailing_combining_mark"
+    if end < len(raw_answer):
+        end_ch = raw_answer[end]
+        if _is_combining_or_modifier_continuation(end_ch):
+            return "quote_splits_trailing_combining_mark"
+        if end_ch == "\u200d":
+            return "quote_splits_trailing_combining_mark"
+        if end > 0 and _is_hangul_jamo_pair_joined(raw_answer[end - 1], end_ch):
+            return "quote_splits_trailing_combining_mark"
+        if _splits_regional_indicator_pair(raw_answer, end):
+            return "quote_splits_trailing_combining_mark"
     return None
 
 
@@ -239,22 +318,27 @@ def verify_text_evidence_batch(
             )
             continue
 
-        # 4. Multiple intact occurrences (repeated phrase): disambiguate ONLY if `item.start` matches
-        #    a deterministic encoding offset of exactly ONE occurrence.
+        # 4. Multiple intact occurrences (repeated phrase): disambiguate ONLY if `(item.start, item.end)`
+        #    (`item.end > item.start`) matches `(enc_len(prefix), enc_len(prefix + item.quote))` of ONE occurrence (`BE-12-015`).
         matched_spans: list[tuple[int, int]] = []
-        for s_cand, e_cand in intact_occurrences:
-            prefix = raw_answer[:s_cand]
-            nfc_s = len(unicodedata.normalize("NFC", prefix))
-            lf_s = len(prefix.replace("\r\n", "\n"))
-            nfc_lf_s = len(unicodedata.normalize("NFC", prefix).replace("\r\n", "\n"))
-            if item.start in {
-                _utf16_unit_len(prefix),
-                _utf8_byte_len(prefix),
-                nfc_s,
-                lf_s,
-                nfc_lf_s,
-            }:
-                matched_spans.append((s_cand, e_cand))
+        if item.end > item.start:
+            for s_cand, e_cand in intact_occurrences:
+                prefix = raw_answer[:s_cand]
+                with_quote = prefix + item.quote
+                nfc_pref = unicodedata.normalize("NFC", prefix)
+                nfc_with_quote = unicodedata.normalize("NFC", with_quote)
+                candidate_pairs = {
+                    (_utf16_unit_len(prefix), _utf16_unit_len(with_quote)),
+                    (_utf8_byte_len(prefix), _utf8_byte_len(with_quote)),
+                    (len(nfc_pref), len(nfc_with_quote)),
+                    (len(prefix.replace("\r\n", "\n")), len(with_quote.replace("\r\n", "\n"))),
+                    (
+                        len(nfc_pref.replace("\r\n", "\n")),
+                        len(nfc_with_quote.replace("\r\n", "\n")),
+                    ),
+                }
+                if (item.start, item.end) in candidate_pairs:
+                    matched_spans.append((s_cand, e_cand))
 
         unique_matches = sorted(set(matched_spans))
         if len(unique_matches) == 1:

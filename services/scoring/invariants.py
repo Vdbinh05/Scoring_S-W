@@ -116,6 +116,36 @@ MANDATORY_SINGLE_TASK_LIMITATION = LimitationNotice(
     ),
 )
 
+MANDATORY_TASK1_SINGLE_TASK_LIMITATION = LimitationNotice(
+    code="single_task_scope_only",
+    message=(
+        "overall_estimate reflects only this single Writing Task 1 submission and is NEVER "
+        "an official 4-skill IELTS Overall Band Score or 1:2 combined Writing band."
+    ),
+    message_vi=(
+        "overall_estimate chỉ ước lượng cho riêng bài Writing Task 1 này, tuyệt đối KHÔNG phải "
+        "điểm IELTS Overall 4 kỹ năng hay điểm gộp Writing 1:2."
+    ),
+)
+
+
+def build_single_task_limitation(task: str) -> LimitationNotice:
+    if task == "task1":
+        return MANDATORY_TASK1_SINGLE_TASK_LIMITATION
+    if task == "speaking_full":
+        return LimitationNotice(
+            code="single_task_scope_only",
+            message=(
+                "overall_estimate reflects only this single Speaking assessment and is NEVER "
+                "an official 4-skill IELTS Overall Band Score."
+            ),
+            message_vi=(
+                "overall_estimate chỉ ước lượng cho riêng bài Speaking này, tuyệt đối KHÔNG phải "
+                "điểm IELTS Overall 4 kỹ năng."
+            ),
+        )
+    return MANDATORY_SINGLE_TASK_LIMITATION
+
 PROVISIONAL_UNCALIBRATED_LIMITATION = LimitationNotice(
     code="uncalibrated_provisional_estimate",
     message="Provisional automated rubric estimate; not anchored to a human-calibrated cohort (versions.calibration is null).",

@@ -687,3 +687,229 @@ async def test_b4_learning_privacy_and_admin_deny_by_default(test_env: dict[str,
         assert adm_res.json()["error"]["code"] == "capability_disabled"
         adm_inv = await c_admin.post("/api/v1/admin/invitations", headers={"X-CSRF-Token": csrf_adm})
         assert adm_inv.status_code == 503
+
+
+# ==============================================================================
+# CAMPAIGN 12 C2 — BYOK Rotation Opt-In Revocation, Region AAD, & Audio/Tempfile Guards
+# ==============================================================================
+def _build_pcm16_wav(*, sample_rate: int = 16000, channels: int = 1, duration_ms: int = 1000) -> bytes:
+    import struct
+
+    num_frames = int(sample_rate * (duration_ms / 1000.0))
+    bits_per_sample = 16
+    block_align = channels * (bits_per_sample // 8)
+    byte_rate = sample_rate * block_align
+    pcm_bytes = b"\x00\x00" * (num_frames * channels)
+    data_size = len(pcm_bytes)
+    riff_size = 36 + data_size
+    return (
+        struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF",
+            riff_size,
+            b"WAVE",
+            b"fmt ",
+            16,
+            1,  # PCM
+            channels,
+            sample_rate,
+            byte_rate,
+            block_align,
+            bits_per_sample,
+            b"data",
+            data_size,
+        )
+        + pcm_bytes
+    )
+
+
+@pytest.mark.security
+async def test_be12_021_byok_rotation_revokes_shared_f0_opt_in_syncs_host_binds_region_aad_and_guards_audio_tempfiles(
+    tmp_path: Path,
+) -> None:
+    from services.byok.vault import build_azure_stt_endpoint
+    from services.storage.guards import (
+        AZURE_SHORT_PA_MAX_DURATION_MS,
+        ManagedTempAudioFile,
+        StorageGuardError,
+        inspect_and_validate_audio_bytes,
+        verify_audio_magic_bytes,
+    )
+
+    # 1. Official regional endpoint builder rejects unallowlisted / injected regions
+    assert build_azure_stt_endpoint(region="eastus") == "https://eastus.stt.speech.microsoft.com"
+    with pytest.raises(ByokPolicyError):
+        build_azure_stt_endpoint(region="eastus.evil.attacker.invalid")
+
+    # 2. BYOK rotation updates shared_f0_opt_in (opt-in revocation!) & endpoint_host while preserving STT/PA meters
+    master_b64 = base64.b64encode(os.urandom(32)).decode("ascii")
+    db_url = f"sqlite+aiosqlite:///{(tmp_path / 'be12_021_byok.db').as_posix()}"
+    settings = Settings(
+        APP_ENV="test",
+        DATABASE_URL=db_url,
+        BYOK_MASTER_KEY_B64=master_b64,
+        PRIVATE_STORAGE_DIR=tmp_path / "priv_audio",
+    )
+    app = create_app(settings)
+    try:
+        async with app.state.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        accounts = {
+            a["email"]: a
+            for a in await seed_ephemeral_dev_users(database_url=db_url, create_schema_if_sqlite=False)
+        }
+        u1 = accounts["learner1@example.invalid"]
+        key_v1 = "az_byok_key_version_1_0000111122223333"
+        key_v2 = "az_byok_key_version_2_4444555566667777"
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            csrf = await authenticate_client(client, u1["email"], u1["password"])
+            r1 = await client.post(
+                "/api/v1/byok/connections",
+                headers={"X-CSRF-Token": csrf},
+                json={
+                    "region": "eastus",
+                    "resource_slug": "learner1-f0-eastus",
+                    "endpoint_url": "https://eastus.api.cognitive.microsoft.com",
+                    "api_key": key_v1,
+                    "tier": "F0",
+                    "shared_f0_opt_in": True,
+                },
+            )
+            assert r1.status_code == 201, r1.text
+            conn_id = r1.json()["connection_id"]
+            stable_key = r1.json()["stable_resource_key"]
+            assert r1.json()["shared_f0_opt_in"] is True
+            assert r1.json()["endpoint_host"] == "eastus.api.cognitive.microsoft.com"
+            assert r1.json()["masked_key"] == "****"
+
+            # Separate speech_stt_audio vs speech_pa_audio meters on the same stable_resource_key
+            qm = QuotaManager(app.state.session_factory)
+            stt_ledger = await qm.ensure_ledger(
+                stable_resource_key=stable_key,
+                modality_meter="speech_stt_audio",
+                period_bucket="2026-12",
+                user_id=u1["user_id"],
+                budget_limit=18000,
+            )
+            pa_ledger = await qm.ensure_ledger(
+                stable_resource_key=stable_key,
+                modality_meter="speech_pa_audio",
+                period_bucket="2026-12",
+                user_id=u1["user_id"],
+                budget_limit=18000,
+            )
+            assert stt_ledger != pa_ledger
+            h_pa = await qm.reserve(
+                ledger_id=pa_ledger,
+                user_id=u1["user_id"],
+                usage_event_key="pa-call-1",
+                amount=20,
+            )
+            await qm.mark_dispatch_started(h_pa.reservation_id)
+            await qm.commit_usage(h_pa.reservation_id, actual_units=20, provider_reported_units=19)
+
+            # Rotate key AND revoke shared_f0_opt_in -> False AND switch to stt.speech.microsoft.com host
+            r2 = await client.post(
+                "/api/v1/byok/connections",
+                headers={"X-CSRF-Token": csrf},
+                json={
+                    "region": "eastus",
+                    "resource_slug": "learner1-f0-eastus",
+                    "endpoint_url": "https://eastus.stt.speech.microsoft.com",
+                    "api_key": key_v2,
+                    "tier": "F0",
+                    "shared_f0_opt_in": False,
+                },
+            )
+            assert r2.status_code == 201, r2.text
+            assert r2.json()["connection_id"] == conn_id
+            assert r2.json()["key_version"] == 2
+            assert r2.json()["shared_f0_opt_in"] is False
+            assert r2.json()["endpoint_host"] == "eastus.stt.speech.microsoft.com"
+            assert r2.json()["stable_resource_key"] == stable_key
+
+            meta_get = await client.get(f"/api/v1/byok/connections/{conn_id}")
+            assert meta_get.status_code == 200
+            assert meta_get.json()["shared_f0_opt_in"] is False
+            assert meta_get.json()["endpoint_host"] == "eastus.stt.speech.microsoft.com"
+            assert meta_get.json()["masked_key"] == "****"
+
+            pa_snap = await qm.get_ledger_snapshot(pa_ledger)
+            assert pa_snap["app_observed_usage"] == 20
+            assert pa_snap["provider_reported_usage"] == 19
+
+            # Verify region is cryptographically bound in AES-256-GCM AAD
+            vault = ByokVaultService(master_key_bytes=base64.b64decode(master_b64))
+            async with app.state.session_factory() as db:
+                row = (await db.execute(select(ByokConnection).where(ByokConnection.id == conn_id))).scalar_one()
+                row.region = "westus"
+                row.endpoint_host = "westus.stt.speech.microsoft.com"
+                with pytest.raises(ByokTamperError):
+                    await vault.decrypt_for_owner_execution(
+                        db, connection_id=conn_id, job_owner_user_id=u1["user_id"]
+                    )
+                row.region = "eastus"
+                row.endpoint_host = "eastus.stt.speech.microsoft.com"
+    finally:
+        await app.state.engine.dispose()
+
+    # 3. Strict audio container, PCM duration, and size guards
+    # Reject empty 12-byte WAV, 44-byte 0-frame WAV, fake 0xFF 0xFF MP3, and Matroska video container
+    with pytest.raises(StorageGuardError):
+        verify_audio_magic_bytes(b"RIFF\x00\x00\x00\x00WAVE", "audio/wav")
+    with pytest.raises(StorageGuardError):
+        verify_audio_magic_bytes(_build_pcm16_wav(duration_ms=0), "audio/wav")
+    with pytest.raises(StorageGuardError):
+        verify_audio_magic_bytes(b"\xff\xff" + (b"\x00" * 32), "audio/mpeg")
+    with pytest.raises(StorageGuardError):
+        verify_audio_magic_bytes(b"\x1a\x45\xdf\xa3\x42\x82\x88matroska" + (b"\x00" * 32), "audio/webm")
+
+    valid_wav_1s = _build_pcm16_wav(sample_rate=16000, channels=1, duration_ms=1000)
+    meta = inspect_and_validate_audio_bytes(
+        valid_wav_1s,
+        "audio/wav",
+        min_duration_ms=250,
+        max_duration_ms=AZURE_SHORT_PA_MAX_DURATION_MS,
+        require_pcm_16khz_mono=True,
+    )
+    assert meta.content_type == "audio/wav"
+    assert meta.duration_ms == 1000
+    assert meta.sample_rate == 16000
+    assert meta.channels == 1
+
+    # Reject > 30s WAV when Azure short-audio REST PA ceiling is enforced
+    wav_31s = _build_pcm16_wav(sample_rate=16000, channels=1, duration_ms=31_000)
+    with pytest.raises(StorageGuardError) as exc_dur:
+        inspect_and_validate_audio_bytes(
+            wav_31s,
+            "audio/wav",
+            max_duration_ms=AZURE_SHORT_PA_MAX_DURATION_MS,
+            require_pcm_16khz_mono=True,
+        )
+    assert exc_dur.value.code == "audio_duration_exceeded"
+
+    # Reject oversized payload
+    with pytest.raises(StorageGuardError) as exc_big:
+        inspect_and_validate_audio_bytes(valid_wav_1s, "audio/wav", max_bytes=1024)
+    assert exc_big.value.code == "audio_payload_too_large"
+
+    # 4. RAII ManagedTempAudioFile confined inside PRIVATE_STORAGE_DIR and guaranteed unlink on exit or exception
+    priv_root = tmp_path / "managed_priv_audio"
+    with ManagedTempAudioFile(priv_root, valid_wav_1s, suffix=".wav") as tmp_audio:
+        created_path = tmp_audio.path
+        assert created_path.exists()
+        assert created_path.parent == priv_root.resolve()
+        assert created_path.read_bytes() == valid_wav_1s
+    assert not created_path.exists()
+
+    leaked_path: Path | None = None
+    with pytest.raises(RuntimeError, match="boom"):
+        async with ManagedTempAudioFile(priv_root, valid_wav_1s, suffix=".wav") as tmp_err:
+            leaked_path = tmp_err.path
+            assert leaked_path.exists()
+            raise RuntimeError("boom")
+    assert leaked_path is not None and not leaked_path.exists()

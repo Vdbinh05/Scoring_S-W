@@ -1,0 +1,33 @@
+{
+  "task": "speaking_full",
+  "mode": "daily",
+  "parts": [
+    {
+      "part": "part1",
+      "prompt": "[synthetic_input; not an accuracy measurement] Do you prefer public transport or driving?",
+      "question_id": "spk-p1-transit-v1",
+      "question_version": "v1",
+      "audio_artifact_id": "0193a600-1001-7000-8000-000000000001"
+    },
+    {
+      "part": "part2",
+      "prompt": "[synthetic_input; not an accuracy measurement] Describe a quiet study space you use.",
+      "question_id": "spk-p2-library-v1",
+      "question_version": "v1",
+      "audio_artifact_id": "0193a600-1002-7000-8000-000000000002"
+    },
+    {
+      "part": "part3",
+      "prompt": "[synthetic_input; not an accuracy measurement] How should cities fund public libraries?",
+      "question_id": "spk-p3-civic-v1",
+      "question_version": "v1",
+      "audio_artifact_id": "0193a600-1003-7000-8000-000000000003"
+    }
+  ],
+  "consent": {
+    "cloud_text": true,
+    "cloud_audio": true
+  },
+  "byok_connection_id": "0193a601-2000-7000-8000-aaaaaaaaaaaa",
+  "locale": "vi"
+}

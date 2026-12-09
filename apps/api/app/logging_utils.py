@@ -18,12 +18,19 @@ SENSITIVE_KEYS = frozenset(
         "authorization",
         "x-provider-api-key",
         "x-goog-api-key",
+        "ocp-apim-subscription-key",
+        "subscription-key",
         "api_key",
         "groq_api_key",
         "gemini_api_key",
         "openrouter_api_key",
         "claude_api_key",
         "azure_speech_key",
+        "byok_master_key_b64",
+        "plaintext_api_key",
+        "new_plaintext_api_key",
+        "ciphertext_b64",
+        "nonce_b64",
         "prompt",
         "answer",
         "audio",
@@ -33,7 +40,16 @@ SENSITIVE_KEYS = frozenset(
 )
 
 _BEARER_OR_KEY_RE = re.compile(
-    r"(?i)(bearer\s+[A-Za-z0-9._\-]+|gsk_[A-Za-z0-9]{10,}|sk-or-v1-[A-Za-z0-9]{10,}|AIza[0-9A-Za-z\-_]{20,}|sw_session=[^;\s]+)"
+    r"(?i)("
+    r"bearer\s+[A-Za-z0-9._\-]+"
+    r"|ocp-apim-subscription-key\s*[:=]\s*[^\s,;\"']+"
+    r"|x-goog-api-key\s*[:=]\s*[^\s,;\"']+"
+    r"|gsk_[A-Za-z0-9]{10,}"
+    r"|sk-or-v1-[A-Za-z0-9]{10,}"
+    r"|sk-ant-[A-Za-z0-9\-_]{10,}"
+    r"|AIza[0-9A-Za-z\-_]{20,}"
+    r"|sw_session=[^;\s]+"
+    r")"
 )
 
 
@@ -74,9 +90,15 @@ class RedactingLogFilter(logging.Filter):
 
 
 def configure_safe_logging(logger_name: str = "scoring_sw") -> logging.Logger:
+    for target_name in (logger_name, "scoring_sw", "scoring_sw.worker", "httpx", "httpcore"):
+        target_logger = logging.getLogger(target_name)
+        if not any(isinstance(f, RedactingLogFilter) for f in target_logger.filters):
+            target_logger.addFilter(RedactingLogFilter())
+        for existing_handler in target_logger.handlers:
+            if not any(isinstance(f, RedactingLogFilter) for f in existing_handler.filters):
+                existing_handler.addFilter(RedactingLogFilter())
+
     logger = logging.getLogger(logger_name)
-    if not any(isinstance(f, RedactingLogFilter) for f in logger.filters):
-        logger.addFilter(RedactingLogFilter())
     if not logger.handlers:
         handler = logging.StreamHandler()
         handler.addFilter(RedactingLogFilter())

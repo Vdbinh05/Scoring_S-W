@@ -26,7 +26,6 @@ from app.config import Settings
 from services.providers.adapters import (
     GEMINI_ACTIVE_ALLOWLIST,
     GEMINI_DEPRECATED_MODELS,
-    GROQ_RETIRED_FREE_MODELS,
     GROQ_TEXT_ALLOWLIST,
     OPENROUTER_FREE_ALLOWLIST,
     GeminiAdapter,
@@ -141,15 +140,15 @@ def evaluate_provider_policy(provider_id: str, settings: Settings) -> ProviderPo
                 eligible_for_dual_family=False,
             )
         if not settings.allow_paid_providers:
-            if settings.groq_model in GROQ_RETIRED_FREE_MODELS:
+            if settings.groq_model not in settings.groq_free_tier_model_allowlist:
                 return ProviderPolicyDecision(
                     provider_id="groq",
                     modality="text",
                     status="unavailable",
                     reason_code="retired_free_tier_model",
                     reason=(
-                        f"retired_free_tier_model: Groq retired '{settings.groq_model}' from Free/Developer tiers "
-                        "on 2026-08-16; select an active free-allowlisted model with GROQ_FREE_TIER_VERIFIED=true."
+                        f"retired_free_tier_model: Groq model '{settings.groq_model}' is not in active "
+                        "GROQ_FREE_TIER_MODEL_ALLOWLIST; select an active free-allowlisted model with GROQ_FREE_TIER_VERIFIED=true."
                     ),
                     requires_cloud_consent=True,
                     supports_byok=False,
@@ -214,7 +213,8 @@ def evaluate_provider_policy(provider_id: str, settings: Settings) -> ProviderPo
                 model_family=fam,
                 eligible_for_dual_family=False,
             )
-        if settings.gemini_model in GEMINI_DEPRECATED_MODELS or settings.gemini_model not in GEMINI_ACTIVE_ALLOWLIST:
+        effective_gem_allow = GEMINI_ACTIVE_ALLOWLIST | settings.gemini_model_allowlist
+        if settings.gemini_model in GEMINI_DEPRECATED_MODELS or settings.gemini_model not in effective_gem_allow:
             return ProviderPolicyDecision(
                 provider_id="gemini",
                 modality="text",
@@ -356,7 +356,8 @@ def evaluate_provider_policy(provider_id: str, settings: Settings) -> ProviderPo
                 model_family=fam,
                 eligible_for_dual_family=False,
             )
-        if settings.openrouter_model not in OPENROUTER_FREE_ALLOWLIST:
+        effective_or_allow = OPENROUTER_FREE_ALLOWLIST | settings.openrouter_free_model_allowlist
+        if settings.openrouter_model not in effective_or_allow:
             return ProviderPolicyDecision(
                 provider_id="openrouter",
                 modality="text",
@@ -577,6 +578,24 @@ def list_task2_ready_modes(settings: Settings) -> list[Literal["daily", "advance
     return modes
 
 
+def is_task1_local_vertical_ready(settings: Settings) -> bool:
+    """Opt-in local fixture Writing Task 1 vertical (`BE-12-023`, `OPS-001`).
+
+    Requires BOTH `ENABLE_WRITING_TASK1_LOCAL_VERTICAL=true` and `ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=true`.
+    Live/cloud, Advanced, and Mock Task 1 stay closed until multimodal chart contract and Task 1 calibration exist.
+    """
+    return bool(
+        settings.enable_writing_task1_local_vertical
+        and settings.enable_deterministic_fixture_examiner
+    )
+
+
+def list_task1_ready_modes(settings: Settings) -> list[Literal["daily", "advanced", "mock"]]:
+    if is_task1_local_vertical_ready(settings):
+        return ["daily"]
+    return []
+
+
 def has_configured_cloud_provider(settings: Settings) -> bool:
     """True when any cloud LLM API key is configured in server settings (`BE-TKT-003` upfront consent gate)."""
     return any(
@@ -642,6 +661,7 @@ def instantiate_verified_examiner(
             model=settings.groq_model,
             enforce_free_only=not settings.allow_paid_providers,
             free_tier_verified=settings.groq_free_tier_verified,
+            free_tier_allowlist=settings.groq_free_tier_model_allowlist,
             breakers=cb,
             transport=transport,
         )
@@ -681,7 +701,37 @@ def build_examiner_resolver(
         *,
         consent_cloud_text: bool = False,
         mode: str = "daily",
+        task: str = "task2",
+        api_version: str = "v1",
     ) -> ExaminerPort:
+        if task == "task1" and api_version != "v2":
+            if not settings.enable_writing_task1_local_vertical:
+                raise ProviderPolicyError(
+                    "writing.task1",
+                    "task_feature_gated",
+                    "Writing Task 1 is feature-gated (ENABLE_WRITING_TASK1_LOCAL_VERTICAL=false).",
+                )
+            if not settings.enable_deterministic_fixture_examiner:
+                raise ProviderMissingCredentialsError("deterministic-synthetic-stub")
+            if mode != "daily":
+                raise ProviderPolicyError(
+                    "writing.task1",
+                    "task_feature_gated",
+                    f"Writing Task 1 local vertical supports only mode='daily', not '{mode}'.",
+                )
+            if provider_id is not None and provider_id != "deterministic-synthetic-stub":
+                raise ProviderPolicyError(
+                    provider_id,
+                    "provider_not_allowed",
+                    f"Writing Task 1 local vertical executes strictly on 'deterministic-synthetic-stub' (0 cloud calls); provider '{provider_id}' is not permitted.",
+                )
+            return instantiate_verified_examiner(
+                "deterministic-synthetic-stub",
+                settings,
+                breakers=cb,
+                transport=transport,
+            )
+
         if mode in {"advanced", "mock"}:
             if not has_distinct_dual_examiner_families(settings):
                 raise ProviderPolicyError(
@@ -759,6 +809,7 @@ def build_examiner_resolver(
                 )
         return examiner
 
+    _resolve.enable_writing_task1_local_vertical = is_task1_local_vertical_ready(settings)  # type: ignore[attr-defined]
     return _resolve
 
 
@@ -795,7 +846,11 @@ def build_dual_examiner_resolvers(
         *,
         consent_cloud_text: bool = False,
         mode: str = "advanced",
+        task: str = "task2",
+        api_version: str = "v1",
     ) -> ExaminerPort | None:
+        if task == "task1" and api_version != "v2":
+            return None
         if mode == "daily":
             if not settings.enable_dual_examiner or not consent_cloud_text:
                 return None
@@ -847,7 +902,11 @@ def build_dual_examiner_resolvers(
         *,
         consent_cloud_text: bool = False,
         mode: str = "advanced",
+        task: str = "task2",
+        api_version: str = "v1",
     ) -> ExaminerPort | None:
+        if task == "task1" and api_version != "v2":
+            return None
         if mode == "daily":
             if not settings.enable_dual_examiner or not consent_cloud_text:
                 return None
@@ -902,3 +961,181 @@ def build_dual_examiner_resolvers(
 
     tie_breaker = _tie_breaker_resolver if len(distinct_pool) >= 3 else None
     return primary_resolver, _secondary_resolver, tie_breaker
+
+
+def evaluate_audio_provider_policy(
+    provider_id: str,
+    settings: Settings,
+    *,
+    consent_cloud_audio: bool,
+    asr_model: str = "whisper-large-v3-turbo",
+    has_owner_byok: bool = False,
+) -> ProviderPolicyDecision:
+    """Internal audio/speech consent & free-only policy gate separate from `consent_cloud_text` (`BE-12-020`).
+
+    Note: Public `/api/v1/capabilities` keeps `speaking.assessment` and `azure-speech` `status="unavailable"`
+    under frozen `sw-api-v1`. This helper governs internal `speech_adapters` foundation dispatch.
+    """
+    if provider_id == "local_cpu_asr":
+        return ProviderPolicyDecision(
+            provider_id="local_cpu_asr",
+            modality="audio_asr",
+            status="unavailable",
+            reason_code="local_asr_runtime_not_installed",
+            reason="local_asr_runtime_not_installed: Optional CPU-first local ASR runtime is not installed (0 model downloads).",
+            requires_cloud_consent=False,
+            supports_byok=False,
+            is_cloud=False,
+            is_fixture=False,
+            is_paid=False,
+            model_id=None,
+            model_family="unknown",
+            eligible_for_dual_family=False,
+        )
+
+    if provider_id == "groq":
+        allowed_asr = {"whisper-large-v3-turbo", "whisper-large-v3"}
+        if not consent_cloud_audio:
+            return ProviderPolicyDecision(
+                provider_id="groq",
+                modality="audio_asr",
+                status="unavailable",
+                reason_code="audio_consent_required",
+                reason="audio_consent_required: Explicit cloud audio consent is required before sending audio to Groq Whisper ASR.",
+                requires_cloud_consent=True,
+                supports_byok=False,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=asr_model,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        if settings.groq_api_key is None:
+            return ProviderPolicyDecision(
+                provider_id="groq",
+                modality="audio_asr",
+                status="unavailable",
+                reason_code="missing_credentials",
+                reason="missing_credentials: GROQ_API_KEY is not configured.",
+                requires_cloud_consent=True,
+                supports_byok=False,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=asr_model,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        if asr_model not in allowed_asr:
+            return ProviderPolicyDecision(
+                provider_id="groq",
+                modality="audio_asr",
+                status="unavailable",
+                reason_code="unallowlisted_model",
+                reason=f"unallowlisted_model: Groq ASR model '{asr_model}' is not allowlisted.",
+                requires_cloud_consent=True,
+                supports_byok=False,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=asr_model,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        if not settings.allow_paid_providers and not settings.groq_free_tier_verified:
+            return ProviderPolicyDecision(
+                provider_id="groq",
+                modality="audio_asr",
+                status="unavailable",
+                reason_code="unverified_free_tier",
+                reason="unverified_free_tier: GROQ_FREE_TIER_VERIFIED=true is required under free-only policy.",
+                requires_cloud_consent=True,
+                supports_byok=False,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=asr_model,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        return ProviderPolicyDecision(
+            provider_id="groq",
+            modality="audio_asr",
+            status="ready",
+            reason_code="ready",
+            reason=f"Groq Whisper ASR ready with model '{asr_model}' and cloud audio consent.",
+            requires_cloud_consent=True,
+            supports_byok=False,
+            is_cloud=True,
+            is_fixture=False,
+            is_paid=settings.allow_paid_providers,
+            model_id=asr_model,
+            model_family="unknown",
+            eligible_for_dual_family=False,
+        )
+
+    if provider_id in {"azure-speech", "azure_speech"}:
+        if not consent_cloud_audio:
+            return ProviderPolicyDecision(
+                provider_id="azure-speech",
+                modality="pronunciation",
+                status="unavailable",
+                reason_code="audio_consent_required",
+                reason="audio_consent_required: Explicit cloud audio consent is required before sending audio to Azure Speech PA.",
+                requires_cloud_consent=True,
+                supports_byok=True,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=None,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        if not has_owner_byok and settings.azure_speech_key is None:
+            return ProviderPolicyDecision(
+                provider_id="azure-speech",
+                modality="pronunciation",
+                status="unavailable",
+                reason_code="missing_credentials",
+                reason="missing_credentials: No active owner Azure Speech BYOK connection or server key.",
+                requires_cloud_consent=True,
+                supports_byok=True,
+                is_cloud=True,
+                is_fixture=False,
+                is_paid=False,
+                model_id=None,
+                model_family="unknown",
+                eligible_for_dual_family=False,
+            )
+        return ProviderPolicyDecision(
+            provider_id="azure-speech",
+            modality="pronunciation",
+            status="ready",
+            reason_code="ready",
+            reason="Azure Speech F0 short-audio Pronunciation Assessment ready with cloud audio consent.",
+            requires_cloud_consent=True,
+            supports_byok=True,
+            is_cloud=True,
+            is_fixture=False,
+            is_paid=False,
+            model_id=None,
+            model_family="unknown",
+            eligible_for_dual_family=False,
+        )
+
+    return ProviderPolicyDecision(
+        provider_id=provider_id,
+        modality="audio_asr",
+        status="unavailable",
+        reason_code="provider_not_allowed",
+        reason=f"provider_not_allowed: Audio provider '{provider_id}' is not allowlisted.",
+        requires_cloud_consent=True,
+        supports_byok=False,
+        is_cloud=True,
+        is_fixture=False,
+        is_paid=False,
+        model_id=None,
+        model_family="unknown",
+        eligible_for_dual_family=False,
+    )

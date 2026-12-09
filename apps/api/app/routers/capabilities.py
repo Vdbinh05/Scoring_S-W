@@ -13,9 +13,11 @@ from app.schemas import (
 from app.services.provider_policy import (
     first_cloud_policy_block_decision,
     has_ready_text_provider,
+    is_task1_local_vertical_ready,
     is_task2_advanced_mode_ready,
     is_task2_mock_mode_ready,
     list_provider_policies,
+    list_task1_ready_modes,
     list_task2_ready_modes,
 )
 
@@ -65,6 +67,25 @@ async def get_capabilities(
                 "missing_credentials: submission/outbox pipeline is active, but no scoring provider is configured."
             )
 
+    task1_modes: list[PracticeMode] = list_task1_ready_modes(settings)
+    if is_task1_local_vertical_ready(settings):
+        t1_status = "experimental"
+        t1_reason = (
+            "Opt-in local deterministic fixture examiner active for Writing Task 1 Daily practice "
+            "(General Training letter + grounded Academic Task 1; missing visual context returns incomplete; "
+            "Advanced, Mock, and cloud Task 1 remain closed)."
+        )
+    elif settings.enable_writing_task1_local_vertical:
+        t1_status = "unavailable"
+        t1_reason = (
+            "missing_credentials: ENABLE_WRITING_TASK1_LOCAL_VERTICAL=true requires "
+            "ENABLE_DETERMINISTIC_FIXTURE_EXAMINER=true; live/cloud Task 1 remains closed until multimodal "
+            "chart contract and Task 1 calibration exist."
+        )
+    else:
+        t1_status = "unavailable"
+        t1_reason = "Schema-ready (TA/CC/LR/GRA) in sw-api-v1; feature-gated outside Writing Task 2 vertical."
+
     features = [
         FeatureCapability(
             id="auth.invitation_session",
@@ -86,9 +107,9 @@ async def get_capabilities(
             id="writing.task1.scoring",
             skill="writing",
             task="task1",
-            status="unavailable",
-            reason="Schema-ready (TA/CC/LR/GRA) in sw-api-v1; feature-gated outside Writing Task 2 vertical.",
-            modes=["daily", "advanced"],
+            status=t1_status,
+            reason=t1_reason,
+            modes=task1_modes,
         ),
         FeatureCapability(
             id="speaking.assessment",

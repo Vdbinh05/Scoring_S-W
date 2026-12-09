@@ -20,19 +20,33 @@ Guarantees:
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from app.db.models import QuotaLedger, QuotaReservation, UsageEvent
+from app.db.models import AssessmentJob, QuotaLedger, QuotaReservation, UsageEvent
 from app.ids import utc_now, uuid7_str
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-ModalityMeter = Literal["writing_text", "tts_audio", "speech_audio"]
+VALID_MODALITY_METERS: tuple[str, ...] = (
+    "writing_text",
+    "tts_audio",
+    "speech_audio",
+    "speech_stt_audio",
+    "speech_pa_audio",
+)
+ModalityMeter = Literal[
+    "writing_text",
+    "tts_audio",
+    "speech_audio",
+    "speech_stt_audio",
+    "speech_pa_audio",
+]
 
 
 class QuotaError(Exception):
@@ -70,6 +84,14 @@ def _validate_non_neg_int(value: int | None, name: str) -> int | None:
     return int(value)
 
 
+def lease_nonce_from_token(lease_token: str | None) -> str:
+    """Derive a deterministic 16-hex-char per-claim nonce from `lease_token` (`VARCHAR(128)` safe)."""
+    cleaned = (lease_token or "").strip()
+    if not cleaned:
+        return ""
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+
+
 class QuotaManager:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
@@ -87,6 +109,8 @@ class QuotaManager:
     ) -> int:
         if any(tok in stable_resource_key for tok in ("gsk_", "AIza", "sk-or-v1-")):
             raise ValueError("stable_resource_key must NEVER contain or derive from raw secret API keys.")
+        if modality_meter not in VALID_MODALITY_METERS:
+            raise ValueError(f"Unsupported modality_meter {modality_meter!r}; expected one of {VALID_MODALITY_METERS}.")
         now = utc_now()
         async with self._session_factory() as session:
             async with session.begin():
@@ -159,10 +183,14 @@ class QuotaManager:
                     existing = (await session.execute(existing_stmt)).scalar_one_or_none()
 
                     if existing is not None:
-                        if existing.user_id != user_id or existing.ledger_id != ledger_id:
+                        if (
+                            existing.user_id != user_id
+                            or existing.ledger_id != ledger_id
+                            or existing.amount != amount
+                        ):
                             raise QuotaError(
                                 "usage_event_key_conflict",
-                                "usage_event_key belongs to a different user or quota ledger.",
+                                "usage_event_key conflicts with existing user, quota ledger, or reserved amount.",
                             )
                         if existing.state == "provider_auth_halted":
                             raise QuotaError(
@@ -190,6 +218,7 @@ class QuotaManager:
                                     dispatch_started_at=None,
                                     updated_at=now,
                                 )
+                                .execution_options(synchronize_session=False)
                             )
                             if claim_res.rowcount != 1:
                                 raise QuotaConcurrencyError()
@@ -206,6 +235,7 @@ class QuotaManager:
                                     active_in_flight=QuotaLedger.active_in_flight + 1,
                                     updated_at=now,
                                 )
+                                .execution_options(synchronize_session=False)
                             )
                             res_reuse = await session.execute(upd_reuse)
                             if res_reuse.rowcount != 1:
@@ -230,6 +260,7 @@ class QuotaManager:
                                     dispatch_started_at=None,
                                     updated_at=now,
                                 )
+                                .execution_options(synchronize_session=False)
                             )
                             if claim_pre.rowcount != 1:
                                 raise QuotaConcurrencyError()
@@ -251,9 +282,26 @@ class QuotaManager:
                                     active_in_flight=QuotaLedger.active_in_flight + 1,
                                     updated_at=now,
                                 )
+                                .execution_options(synchronize_session=False)
                             )
                             res_reacq = await session.execute(upd_reacq)
                             if res_reacq.rowcount != 1:
+                                ledger_snap = (
+                                    await session.execute(
+                                        select(QuotaLedger)
+                                        .where(QuotaLedger.id == ledger_id)
+                                        .execution_options(populate_existing=True)
+                                    )
+                                ).scalar_one()
+                                total_committed_or_held = (
+                                    ledger_snap.app_observed_usage
+                                    + ledger_snap.reserved_usage
+                                    + ledger_snap.unknown_reconcile_usage
+                                )
+                                if total_committed_or_held + existing.amount > ledger_snap.budget_limit:
+                                    raise QuotaExhaustedError()
+                                if ledger_snap.active_in_flight >= ledger_snap.max_concurrent:
+                                    raise QuotaConcurrencyError()
                                 raise QuotaExhaustedError()
                             return ReservationHandle(
                                 reservation_id=existing.id,
@@ -283,11 +331,16 @@ class QuotaManager:
                             active_in_flight=QuotaLedger.active_in_flight + 1,
                             updated_at=now,
                         )
+                        .execution_options(synchronize_session=False)
                     )
                     res = await session.execute(upd)
                     if res.rowcount != 1:
                         ledger_snap = (
-                            await session.execute(select(QuotaLedger).where(QuotaLedger.id == ledger_id))
+                            await session.execute(
+                                select(QuotaLedger)
+                                .where(QuotaLedger.id == ledger_id)
+                                .execution_options(populate_existing=True)
+                            )
                         ).scalar_one()
                         total_committed_or_held = (
                             ledger_snap.app_observed_usage
@@ -332,10 +385,10 @@ class QuotaManager:
                     )
                 ).scalar_one_or_none()
                 if raced is not None:
-                    if raced.user_id != user_id or raced.ledger_id != ledger_id:
+                    if raced.user_id != user_id or raced.ledger_id != ledger_id or raced.amount != amount:
                         raise QuotaError(
                             "usage_event_key_conflict",
-                            "usage_event_key belongs to a different user or quota ledger.",
+                            "usage_event_key conflicts with existing user, quota ledger, or reserved amount.",
                         ) from exc
                     if raced.state in {"reserved", "committed"}:
                         return ReservationHandle(
@@ -360,14 +413,23 @@ class QuotaManager:
                         QuotaReservation.dispatch_started_at.is_(None),
                     )
                     .values(dispatch_started_at=now, updated_at=now)
+                    .execution_options(synchronize_session=False)
                 )
                 if upd.rowcount != 1:
-                    # Verify reservation exists (raises NoResultFound if missing, else idempotent)
-                    _ = (
+                    row = (
                         await session.execute(
-                            select(QuotaReservation.id).where(QuotaReservation.id == reservation_id)
+                            select(
+                                QuotaReservation.state,
+                                QuotaReservation.dispatch_started_at,
+                            ).where(QuotaReservation.id == reservation_id)
                         )
-                    ).scalar_one()
+                    ).one()
+                    if row.state == "reserved" and row.dispatch_started_at is not None:
+                        return
+                    raise QuotaError(
+                        "invalid_reservation_state",
+                        f"Cannot mark dispatch started for reservation in state {row.state!r}.",
+                    )
 
     async def commit_usage(
         self,
@@ -388,11 +450,16 @@ class QuotaManager:
                         select(QuotaReservation).where(QuotaReservation.id == reservation_id)
                     )
                 ).scalar_one()
+                res_id_val = str(r_meta.id)
+                ledger_id_val = int(r_meta.ledger_id)
+                user_id_val = str(r_meta.user_id)
+                usage_key_val = str(r_meta.usage_event_key)
+                res_amount = int(r_meta.amount)
 
-                # Consistent lock hierarchy on PostgreSQL: lock QuotaLedger(r_meta.ledger_id) FIRST!
+                # Consistent lock hierarchy on PostgreSQL: lock QuotaLedger(ledger_id_val) FIRST!
                 if dialect == "postgresql":
                     await session.execute(
-                        select(QuotaLedger.id).where(QuotaLedger.id == r_meta.ledger_id).with_for_update()
+                        select(QuotaLedger.id).where(QuotaLedger.id == ledger_id_val).with_for_update()
                     )
 
                 upd_res = await session.execute(
@@ -402,11 +469,14 @@ class QuotaManager:
                         QuotaReservation.state == "reserved",
                     )
                     .values(state="committed", updated_at=now)
+                    .execution_options(synchronize_session=False)
                 )
                 if upd_res.rowcount != 1:
                     latest = (
                         await session.execute(
-                            select(QuotaReservation).where(QuotaReservation.id == reservation_id)
+                            select(QuotaReservation)
+                            .where(QuotaReservation.id == reservation_id)
+                            .execution_options(populate_existing=True)
                         )
                     ).scalar_one()
                     if latest.state == "committed":
@@ -416,15 +486,15 @@ class QuotaManager:
                         f"Cannot commit reservation in state {latest.state!r}.",
                     )
 
-                charged = r_meta.amount if validated_actual is None else validated_actual
+                charged = res_amount if validated_actual is None else validated_actual
                 ledger_modality = (
                     await session.execute(
-                        select(QuotaLedger.modality_meter).where(QuotaLedger.id == r_meta.ledger_id)
+                        select(QuotaLedger.modality_meter).where(QuotaLedger.id == ledger_id_val)
                     )
                 ).scalar_one()
 
                 ledger_values: dict[str, Any] = {
-                    "reserved_usage": QuotaLedger.reserved_usage - r_meta.amount,
+                    "reserved_usage": QuotaLedger.reserved_usage - res_amount,
                     "app_observed_usage": QuotaLedger.app_observed_usage + charged,
                     "active_in_flight": case(
                         (QuotaLedger.active_in_flight > 0, QuotaLedger.active_in_flight - 1),
@@ -440,10 +510,11 @@ class QuotaManager:
                 upd_ledger = await session.execute(
                     update(QuotaLedger)
                     .where(
-                        QuotaLedger.id == r_meta.ledger_id,
-                        QuotaLedger.reserved_usage >= r_meta.amount,
+                        QuotaLedger.id == ledger_id_val,
+                        QuotaLedger.reserved_usage >= res_amount,
                     )
                     .values(**ledger_values)
+                    .execution_options(synchronize_session=False)
                 )
                 if upd_ledger.rowcount != 1:
                     raise QuotaError(
@@ -453,10 +524,10 @@ class QuotaManager:
 
                 session.add(
                     UsageEvent(
-                        usage_event_id=r_meta.usage_event_key,
-                        ledger_id=r_meta.ledger_id,
-                        reservation_id=r_meta.id,
-                        user_id=r_meta.user_id,
+                        usage_event_id=usage_key_val,
+                        ledger_id=ledger_id_val,
+                        reservation_id=res_id_val,
+                        user_id=user_id_val,
                         modality_meter=ledger_modality,
                         app_observed_units=charged,
                         provider_reported_units=validated_provider,
@@ -475,10 +546,12 @@ class QuotaManager:
                         select(QuotaReservation).where(QuotaReservation.id == reservation_id)
                     )
                 ).scalar_one()
+                ledger_id_val = int(r_meta.ledger_id)
+                res_amount = int(r_meta.amount)
 
                 if dialect == "postgresql":
                     await session.execute(
-                        select(QuotaLedger.id).where(QuotaLedger.id == r_meta.ledger_id).with_for_update()
+                        select(QuotaLedger.id).where(QuotaLedger.id == ledger_id_val).with_for_update()
                     )
 
                 upd_pre = await session.execute(
@@ -489,11 +562,14 @@ class QuotaManager:
                         QuotaReservation.dispatch_started_at.is_(None),
                     )
                     .values(state="released_pre_dispatch", updated_at=now)
+                    .execution_options(synchronize_session=False)
                 )
                 if upd_pre.rowcount != 1:
                     latest = (
                         await session.execute(
-                            select(QuotaReservation).where(QuotaReservation.id == reservation_id)
+                            select(QuotaReservation)
+                            .where(QuotaReservation.id == reservation_id)
+                            .execution_options(populate_existing=True)
                         )
                     ).scalar_one()
                     if latest.state == "released_pre_dispatch":
@@ -511,17 +587,18 @@ class QuotaManager:
                 upd_ledger = await session.execute(
                     update(QuotaLedger)
                     .where(
-                        QuotaLedger.id == r_meta.ledger_id,
-                        QuotaLedger.reserved_usage >= r_meta.amount,
+                        QuotaLedger.id == ledger_id_val,
+                        QuotaLedger.reserved_usage >= res_amount,
                     )
                     .values(
-                        reserved_usage=QuotaLedger.reserved_usage - r_meta.amount,
+                        reserved_usage=QuotaLedger.reserved_usage - res_amount,
                         active_in_flight=case(
                             (QuotaLedger.active_in_flight > 0, QuotaLedger.active_in_flight - 1),
                             else_=0,
                         ),
                         updated_at=now,
                     )
+                    .execution_options(synchronize_session=False)
                 )
                 if upd_ledger.rowcount != 1:
                     raise QuotaError(
@@ -541,6 +618,9 @@ class QuotaManager:
         auth_rejected_401_403: bool = False,
     ) -> str:
         """Reconcile interrupted reservation honestly with atomic DB state transitions:
+        - Linearization point (`C13-BE-03`): acquiring `QuotaLedger` `FOR UPDATE` + conditional `UPDATE` CAS on
+          `QuotaReservation(state='reserved')`. All Core `UPDATE`s use `synchronize_session=False` and post-CAS
+          reads use `populate_existing=True` (never stale ORM identity map).
         - If `auth_rejected_401_403`: transitions to `provider_auth_halted`.
         - If `dispatch_started_at is None` (crashed BEFORE outbound provider call):
           releases `reserved_usage` cleanly (`released_pre_dispatch`).
@@ -556,10 +636,12 @@ class QuotaManager:
                         select(QuotaReservation).where(QuotaReservation.id == reservation_id)
                     )
                 ).scalar_one()
+                ledger_id_val = int(r_meta.ledger_id)
+                res_amount = int(r_meta.amount)
 
                 if dialect == "postgresql":
                     await session.execute(
-                        select(QuotaLedger.id).where(QuotaLedger.id == r_meta.ledger_id).with_for_update()
+                        select(QuotaLedger.id).where(QuotaLedger.id == ledger_id_val).with_for_update()
                     )
 
                 if auth_rejected_401_403:
@@ -570,23 +652,30 @@ class QuotaManager:
                             QuotaReservation.state == "reserved",
                         )
                         .values(state="provider_auth_halted", updated_at=now)
+                        .execution_options(synchronize_session=False)
                     )
                     if upd_auth.rowcount == 1:
-                        await session.execute(
+                        upd_ledger = await session.execute(
                             update(QuotaLedger)
                             .where(
-                                QuotaLedger.id == r_meta.ledger_id,
-                                QuotaLedger.reserved_usage >= r_meta.amount,
+                                QuotaLedger.id == ledger_id_val,
+                                QuotaLedger.reserved_usage >= res_amount,
                             )
                             .values(
-                                reserved_usage=QuotaLedger.reserved_usage - r_meta.amount,
+                                reserved_usage=QuotaLedger.reserved_usage - res_amount,
                                 active_in_flight=case(
                                     (QuotaLedger.active_in_flight > 0, QuotaLedger.active_in_flight - 1),
                                     else_=0,
                                 ),
                                 updated_at=now,
                             )
+                            .execution_options(synchronize_session=False)
                         )
+                        if upd_ledger.rowcount != 1:
+                            raise QuotaError(
+                                "ledger_invariant_violation",
+                                "Ledger reserved_usage underflow prevented during auth-halt reconciliation.",
+                            )
                         return "provider_auth_halted"
                 else:
                     upd_post = await session.execute(
@@ -597,9 +686,145 @@ class QuotaManager:
                             QuotaReservation.dispatch_started_at.is_not(None),
                         )
                         .values(state="reconcile_pending_unknown_usage", updated_at=now)
+                        .execution_options(synchronize_session=False)
                     )
                     if upd_post.rowcount == 1:
-                        await session.execute(
+                        upd_ledger = await session.execute(
+                            update(QuotaLedger)
+                            .where(
+                                QuotaLedger.id == ledger_id_val,
+                                QuotaLedger.reserved_usage >= res_amount,
+                            )
+                            .values(
+                                reserved_usage=QuotaLedger.reserved_usage - res_amount,
+                                unknown_reconcile_usage=QuotaLedger.unknown_reconcile_usage + res_amount,
+                                active_in_flight=case(
+                                    (QuotaLedger.active_in_flight > 0, QuotaLedger.active_in_flight - 1),
+                                    else_=0,
+                                ),
+                                updated_at=now,
+                            )
+                            .execution_options(synchronize_session=False)
+                        )
+                        if upd_ledger.rowcount != 1:
+                            raise QuotaError(
+                                "ledger_invariant_violation",
+                                "Ledger reserved_usage underflow prevented during post-dispatch reconciliation.",
+                            )
+                        return "reconcile_pending_unknown_usage"
+
+                    upd_pre = await session.execute(
+                        update(QuotaReservation)
+                        .where(
+                            QuotaReservation.id == reservation_id,
+                            QuotaReservation.state == "reserved",
+                            QuotaReservation.dispatch_started_at.is_(None),
+                        )
+                        .values(state="released_pre_dispatch", updated_at=now)
+                        .execution_options(synchronize_session=False)
+                    )
+                    if upd_pre.rowcount == 1:
+                        upd_ledger = await session.execute(
+                            update(QuotaLedger)
+                            .where(
+                                QuotaLedger.id == ledger_id_val,
+                                QuotaLedger.reserved_usage >= res_amount,
+                            )
+                            .values(
+                                reserved_usage=QuotaLedger.reserved_usage - res_amount,
+                                active_in_flight=case(
+                                    (QuotaLedger.active_in_flight > 0, QuotaLedger.active_in_flight - 1),
+                                    else_=0,
+                                ),
+                                updated_at=now,
+                            )
+                            .execution_options(synchronize_session=False)
+                        )
+                        if upd_ledger.rowcount != 1:
+                            raise QuotaError(
+                                "ledger_invariant_violation",
+                                "Ledger reserved_usage underflow prevented during pre-dispatch reconciliation.",
+                            )
+                        return "released_pre_dispatch"
+
+                latest = (
+                    await session.execute(
+                        select(QuotaReservation)
+                        .where(QuotaReservation.id == reservation_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one()
+                return str(latest.state)
+
+    async def reconcile_job_reservations_in_session(
+        self,
+        session: AsyncSession,
+        *,
+        job_id: str,
+        attempt_count: int | None = None,
+        now: datetime,
+        lease_owner: str | None = None,
+    ) -> bool:
+        """Atomically reconcile all in-flight `reserved` rows for `job_id` within an active transaction
+        (caller must already hold `AssessmentJob` lock if applicable) and return `True` if ANY reservation
+        for `job_id` entered post-dispatch ambiguity (`dispatch_started_at IS NOT NULL`) or already consumed
+        non-zero units on the active claim (`attempt_count` + `lease_owner`).
+        """
+        dialect = session.bind.dialect.name if session.bind is not None else "sqlite"
+        ledger_ids = sorted(
+            {
+                int(lid)
+                for lid in (
+                    await session.execute(
+                        select(QuotaReservation.ledger_id).where(QuotaReservation.job_id == job_id)
+                    )
+                )
+                .scalars()
+                .all()
+            }
+        )
+        if dialect == "postgresql" and ledger_ids:
+            await session.execute(
+                select(QuotaLedger.id)
+                .where(QuotaLedger.id.in_(ledger_ids))
+                .order_by(QuotaLedger.id.asc())
+                .with_for_update()
+            )
+
+        res_stmt = (
+            select(QuotaReservation)
+            .where(QuotaReservation.job_id == job_id)
+            .order_by(QuotaReservation.ledger_id.asc(), QuotaReservation.id.asc())
+            .execution_options(populate_existing=True)
+        )
+        if dialect == "postgresql":
+            res_stmt = res_stmt.with_for_update()
+        reservations = list((await session.execute(res_stmt)).scalars().all())
+
+        had_post_dispatch = False
+        lease_nonce = lease_nonce_from_token(lease_owner)
+        leased_attempt_prefix = (
+            f"job:{job_id}:att:{attempt_count}:lease:{lease_nonce}:"
+            if (attempt_count is not None and lease_nonce)
+            else None
+        )
+        legacy_attempt_prefix = f"job:{job_id}:att:{attempt_count}:" if attempt_count is not None else None
+
+        for r_meta in reservations:
+            if r_meta.state == "reserved":
+                if r_meta.dispatch_started_at is not None:
+                    upd_post = await session.execute(
+                        update(QuotaReservation)
+                        .where(
+                            QuotaReservation.id == r_meta.id,
+                            QuotaReservation.state == "reserved",
+                            QuotaReservation.dispatch_started_at.is_not(None),
+                        )
+                        .values(state="reconcile_pending_unknown_usage", updated_at=now)
+                        .execution_options(synchronize_session=False)
+                    )
+                    if upd_post.rowcount == 1:
+                        upd_ledger = await session.execute(
                             update(QuotaLedger)
                             .where(
                                 QuotaLedger.id == r_meta.ledger_id,
@@ -614,20 +839,27 @@ class QuotaManager:
                                 ),
                                 updated_at=now,
                             )
+                            .execution_options(synchronize_session=False)
                         )
-                        return "reconcile_pending_unknown_usage"
-
+                        if upd_ledger.rowcount != 1:
+                            raise QuotaError(
+                                "ledger_invariant_violation",
+                                "Ledger reserved_usage underflow prevented during post-dispatch job reconciliation.",
+                            )
+                    had_post_dispatch = True
+                else:
                     upd_pre = await session.execute(
                         update(QuotaReservation)
                         .where(
-                            QuotaReservation.id == reservation_id,
+                            QuotaReservation.id == r_meta.id,
                             QuotaReservation.state == "reserved",
                             QuotaReservation.dispatch_started_at.is_(None),
                         )
                         .values(state="released_pre_dispatch", updated_at=now)
+                        .execution_options(synchronize_session=False)
                     )
                     if upd_pre.rowcount == 1:
-                        await session.execute(
+                        upd_ledger = await session.execute(
                             update(QuotaLedger)
                             .where(
                                 QuotaLedger.id == r_meta.ledger_id,
@@ -641,31 +873,108 @@ class QuotaManager:
                                 ),
                                 updated_at=now,
                             )
+                            .execution_options(synchronize_session=False)
                         )
-                        return "released_pre_dispatch"
+                        if upd_ledger.rowcount != 1:
+                            raise QuotaError(
+                                "ledger_invariant_violation",
+                                "Ledger reserved_usage underflow prevented during pre-dispatch job reconciliation.",
+                            )
+            elif r_meta.state in {"reconcile_pending_unknown_usage", "provider_auth_halted"}:
+                had_post_dispatch = True
+            elif r_meta.state == "committed" and attempt_count is not None:
+                matches_active_claim = (
+                    r_meta.usage_event_key.startswith(leased_attempt_prefix)
+                    if (leased_attempt_prefix is not None and ":lease:" in r_meta.usage_event_key)
+                    else (legacy_attempt_prefix is not None and r_meta.usage_event_key.startswith(legacy_attempt_prefix))
+                )
+                if matches_active_claim:
+                    ev_units = (
+                        await session.execute(
+                            select(UsageEvent.app_observed_units).where(UsageEvent.reservation_id == r_meta.id)
+                        )
+                    ).scalar_one_or_none()
+                    if ev_units is not None and int(ev_units) > 0:
+                        had_post_dispatch = True
 
-                latest = (
-                    await session.execute(
-                        select(QuotaReservation).where(QuotaReservation.id == reservation_id)
-                    )
-                ).scalar_one()
-                return latest.state
+        return had_post_dispatch
 
-    async def reconcile_job_reservations(self, job_id: str) -> list[str]:
-        """Reconcile any in-flight `reserved` quota reservations belonging to an expired/crashed `job_id`."""
+    async def reconcile_job_reservations(
+        self,
+        job_id: str,
+        *,
+        expected_lease_owner: str | None = None,
+    ) -> list[str]:
+        """Atomically reconcile in-flight `reserved` quota reservations for `job_id` while refusing
+        to touch reservations belonging to an active unmatching `processing` lease (`CHAL-12-P2-B-02`).
+        """
+        now = utc_now()
         async with self._session_factory() as session:
-            res_ids = list(
-                (
-                    await session.execute(
-                        select(QuotaReservation.id).where(
-                            QuotaReservation.job_id == job_id,
-                            QuotaReservation.state == "reserved",
+            async with session.begin():
+                dialect = session.bind.dialect.name if session.bind is not None else "sqlite"
+                job_stmt = select(AssessmentJob).where(AssessmentJob.id == job_id)
+                if dialect == "postgresql":
+                    job_stmt = job_stmt.with_for_update()
+                job_row = (await session.execute(job_stmt)).scalar_one_or_none()
+                if job_row is not None and job_row.state == "processing":
+                    if expected_lease_owner is None or job_row.lease_owner != expected_lease_owner:
+                        return []
+
+                target_ids = sorted(
+                    str(rid)
+                    for rid in (
+                        await session.execute(
+                            select(QuotaReservation.id).where(
+                                QuotaReservation.job_id == job_id,
+                                QuotaReservation.state == "reserved",
+                            )
                         )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not target_ids:
+                    return []
+
+                await self.reconcile_job_reservations_in_session(
+                    session,
+                    job_id=job_id,
+                    attempt_count=job_row.attempt_count if job_row is not None else None,
+                    now=now,
+                    lease_owner=expected_lease_owner,
+                )
+                rows = (
+                    await session.execute(
+                        select(QuotaReservation.state)
+                        .where(QuotaReservation.id.in_(target_ids))
+                        .order_by(QuotaReservation.id.asc())
                     )
                 ).scalars().all()
+                return [str(s) for s in rows]
+
+    async def reconcile_orphaned_reservations(self) -> list[str]:
+        """Idempotently sweep any `QuotaReservation(state='reserved')` linked to a non-`processing`
+        (or missing) `AssessmentJob`, preventing leaked `reserved_usage` or `active_in_flight` slots
+        after partial crashes (`BE-12-004`).
+        """
+        async with self._session_factory() as session:
+            orphan_ids = list(
+                (
+                    await session.execute(
+                        select(QuotaReservation.id)
+                        .outerjoin(AssessmentJob, QuotaReservation.job_id == AssessmentJob.id)
+                        .where(
+                            QuotaReservation.state == "reserved",
+                            QuotaReservation.job_id.is_not(None),
+                            or_(AssessmentJob.id.is_(None), AssessmentJob.state != "processing"),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
             )
         states: list[str] = []
-        for rid in res_ids:
+        for rid in orphan_ids:
             states.append(await self.reconcile_failure_or_crash(rid))
         return states
 
