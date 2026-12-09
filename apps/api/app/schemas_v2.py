@@ -13,7 +13,10 @@ from pydantic import (
     Field,
     PlainSerializer,
     StrictBool,
+    StrictInt,
     StrictStr,
+    field_validator,
+    model_validator,
 )
 
 from app.schemas import (
@@ -97,6 +100,8 @@ StimulusKind = Literal[
     "mixed_chart",
 ]
 StimulusSource = Literal["none", "approved_dataset", "private_upload", "structured_inline"]
+AssessmentScope = Literal["single_question", "single_part", "full_task", "full_speaking"]
+QuestionSource = Literal["catalog", "custom_saved", "custom_inline"]
 ByokOutboundGateStatus = Literal[
     "ready_when_consented",
     "blocked_unverified_f0_tier",
@@ -227,6 +232,68 @@ class WritingConsentV2(BaseModel):
     cloud_image: StrictBool
 
 
+class SpeakingQuestionItemV2(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    question_item_id: StrictStr = Field(min_length=1, max_length=64)
+    position: StrictInt = Field(ge=1)
+    text: StrictStr = Field(min_length=1, max_length=1000)
+
+    @field_validator("question_item_id", "text")
+    @classmethod
+    def _validate_non_whitespace(cls, v: str) -> str:
+        if "\x00" in v or not v.strip():
+            raise ValueError("Speaking question item fields must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+
+class SpeakingPromptSnapshotPartV2DTO(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part: SpeakingPart
+    prompt: str = Field(min_length=1, max_length=2000)
+    question_id: str | None = None
+    question_version: str = Field(default="v1", min_length=1, max_length=64)
+    question_item_id: str | None = None
+    questions: list[SpeakingQuestionItemV2] | None = None
+    topic_context: str | None = None
+    cue_card_topic: str | None = None
+    cue_card_bullets: list[str] | None = None
+    preparation_seconds: int | None = Field(default=None, ge=0, le=180)
+    audio_artifact_id: UUID
+    audio_artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    question_text_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PromptSnapshotV2DTO(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_source: QuestionSource
+    custom_question_id: UUID | None = None
+    custom_question_version: int | None = Field(default=None, ge=1)
+    title: str | None = Field(default=None, max_length=200)
+    skill: Literal["writing", "speaking"]
+    task: str = Field(min_length=1)
+    module: WritingModule | None = None
+    task_subtype: str | None = None
+    assessment_scope: AssessmentScope | None = None
+    prompt: str = Field(min_length=1, max_length=4000)
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+    stimulus_source: StimulusSource | None = None
+    approved_stimulus_id: str | None = None
+    visual_asset_id: UUID | None = None
+    visual_asset_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    visual_asset_mime: Literal["image/png", "image/jpeg", "image/webp"] | None = None
+    visual_asset_stimulus_kind: StimulusKind | None = None
+    gt_letter_context: GtLetterContextDTO | None = None
+    visual_prompt_transcription_confirmed: bool | None = None
+    question_item_id: str | None = None
+    questions: list[SpeakingQuestionItemV2] | None = None
+    topic_context: str | None = None
+    cue_card_topic: str | None = None
+    cue_card_bullets: list[str] | None = None
+    preparation_seconds: int | None = Field(default=None, ge=0, le=180)
+    speaking_parts: list[SpeakingPromptSnapshotPartV2DTO] | None = None
+
+
 class CreateWritingSubmissionV2Request(BaseModel):
     """Raw unmodified learner Writing v2 submission (`str_strip_whitespace=False`, strict scalar types)."""
 
@@ -237,17 +304,53 @@ class CreateWritingSubmissionV2Request(BaseModel):
     mode: PracticeMode
     prompt_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
     prompt_version: StrictStr = Field(default="v1", min_length=1, max_length=64)
-    prompt: StrictStr = Field(min_length=1, max_length=4000)
+    prompt_title: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    custom_question_id: StrictStr | None = Field(default=None, min_length=1, max_length=36)
+    prompt: StrictStr | None = Field(default=None, min_length=1, max_length=4000)
     answer: StrictStr = Field(min_length=1, max_length=30000)
     gt_letter_context: GtLetterContextDTO | None = None
     stimulus_source: StimulusSource = "none"
     approved_stimulus_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
     visual_asset_id: StrictUuidV2 | None = None
     structured_visual_context: StructuredVisualContextDTO | None = None
+    visual_prompt_transcription_confirmed: StrictBool | None = None
     session_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
     consent: WritingConsentV2
     provider_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     locale: LocaleCode | None = None
+
+    @field_validator("prompt")
+    @classmethod
+    def _validate_prompt_non_whitespace(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("prompt must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("prompt_title")
+    @classmethod
+    def _validate_prompt_title_non_whitespace(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("prompt_title must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("custom_question_id")
+    @classmethod
+    def _validate_custom_question_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("custom_question_id must be a non-empty identifier.")
+        return v
+
+    @model_validator(mode="after")
+    def _require_prompt_or_custom_question(self) -> CreateWritingSubmissionV2Request:
+        if self.prompt is None and self.custom_question_id is None:
+            raise ValueError("prompt is required when custom_question_id is not provided.")
+        return self
 
 
 class CreateSubmissionV2Response(BaseModel):
@@ -303,6 +406,9 @@ class AudioArtifactV2Response(BaseModel):
     pa_short_audio_eligible: bool
     pa_mode_supported: Literal["short_rest", "chunked_unscripted_rest_gated", "ineligible"]
     pa_ineligible_reason: str | None = None
+    custom_question_id: UUID | None = None
+    question_item_id: str | None = None
+    question_text_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     retention_expires_at: datetime | None = None
     created_at: datetime
 
@@ -310,10 +416,65 @@ class AudioArtifactV2Response(BaseModel):
 class SpeakingSubmissionPartV2(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     part: SpeakingPart
-    prompt: StrictStr = Field(min_length=1, max_length=2000)
+    prompt: StrictStr | None = Field(default=None, min_length=1, max_length=2000)
     question_id: StrictStr | None = Field(default=None, max_length=128)
     question_version: StrictStr = Field(default="v1", min_length=1, max_length=64)
+    question_item_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    questions: list[SpeakingQuestionItemV2] | None = Field(default=None, min_length=1, max_length=20)
+    topic_context: StrictStr | None = Field(default=None, min_length=1, max_length=1000)
+    cue_card_topic: StrictStr | None = Field(default=None, min_length=1, max_length=500)
+    cue_card_bullets: list[Annotated[StrictStr, Field(min_length=1, max_length=300)]] | None = Field(
+        default=None, min_length=1, max_length=6
+    )
+    preparation_seconds: StrictInt | None = Field(default=None, ge=0, le=180)
     audio_artifact_id: StrictUuidV2
+
+    @field_validator("prompt", "question_item_id", "topic_context", "cue_card_topic")
+    @classmethod
+    def _validate_optional_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Field must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("cue_card_bullets")
+    @classmethod
+    def _validate_cue_card_bullets(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        for bullet in v:
+            if "\x00" in bullet or not bullet.strip():
+                raise ValueError("cue_card_bullets entries must be non-whitespace strings without NUL bytes.")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_part_structured_context(self) -> SpeakingSubmissionPartV2:
+        if self.part == "part2":
+            if self.questions is not None:
+                raise ValueError("Part 2 cue card forbids ordered sub-questions; use cue_card_topic/cue_card_bullets.")
+            if self.topic_context is not None:
+                raise ValueError("topic_context is only supported on Speaking Part 3.")
+        else:
+            if (
+                self.cue_card_topic is not None
+                or self.cue_card_bullets is not None
+                or self.preparation_seconds is not None
+            ):
+                raise ValueError("cue_card_topic, cue_card_bullets, and preparation_seconds are only valid on Part 2.")
+            if self.part == "part1" and self.topic_context is not None:
+                raise ValueError("topic_context is only supported on Speaking Part 3.")
+        if self.questions is not None:
+            seen_ids: set[str] = set()
+            prev_pos = 0
+            for item in self.questions:
+                if item.question_item_id in seen_ids:
+                    raise ValueError(f"Duplicate question_item_id '{item.question_item_id}' in questions list.")
+                seen_ids.add(item.question_item_id)
+                if item.position <= prev_pos:
+                    raise ValueError("questions positions must be strictly increasing positive integers.")
+                prev_pos = item.position
+        return self
 
 
 class SpeakingConsentV2(BaseModel):
@@ -325,12 +486,24 @@ class SpeakingConsentV2(BaseModel):
 class CreateSpeakingSubmissionV2Request(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     task: SpeakingTask
-    mode: PracticeMode
+    mode: PracticeMode = "daily"
+    assessment_scope: Literal["single_question", "single_part", "full_speaking"] | None = None
+    prompt_title: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    custom_question_id: StrictStr | None = Field(default=None, min_length=1, max_length=36)
     parts: list[SpeakingSubmissionPartV2] = Field(min_length=1, max_length=3)
     consent: SpeakingConsentV2
     byok_connection_id: StrictUuidV2 | None = None
     provider_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     locale: LocaleCode | None = None
+
+    @field_validator("prompt_title", "custom_question_id")
+    @classmethod
+    def _validate_optional_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Field must contain non-whitespace characters and no NUL bytes.")
+        return v
 
 
 class CreateAssessmentV2Request(BaseModel):
@@ -488,6 +661,11 @@ class AssessmentV2Response(BaseModel):
     limitations: list[LimitationItemDTO] = Field(min_length=1)
     versions: AssessmentVersionsV2
     model_runs: list[ModelRunProvenanceDTO]
+    assessment_scope: AssessmentScope | None = None
+    question_source: QuestionSource | None = None
+    custom_question_id: UUID | None = None
+    question_item_id: str | None = None
+    prompt_snapshot: PromptSnapshotV2DTO | None = None
     created_at: datetime
     materialized_at: datetime
 
@@ -606,6 +784,11 @@ class SubmissionSnapshotV2Response(BaseModel):
     speaking_parts: list[SpeakingSubmissionPartV2] = Field(default_factory=list)
     consent: SubmissionConsentSnapshotV2
     session_id: str | None = None
+    assessment_scope: AssessmentScope | None = None
+    question_source: QuestionSource | None = None
+    custom_question_id: UUID | None = None
+    question_item_id: str | None = None
+    prompt_snapshot: PromptSnapshotV2DTO | None = None
     created_at: datetime
 
 
@@ -617,6 +800,11 @@ class SubmissionHistoryItemV2(BaseModel):
     module: WritingModule | None = None
     mode: PracticeMode
     prompt_preview: str = Field(max_length=200)
+    prompt_title: str | None = None
+    assessment_scope: AssessmentScope | None = None
+    question_source: QuestionSource | None = None
+    custom_question_id: UUID | None = None
+    question_item_id: str | None = None
     answer_code_points: int = Field(ge=0)
     latest_assessment_id: UUID | None = None
     latest_job_state: JobState | None = None
@@ -644,6 +832,11 @@ class AssessmentHistoryItemV2(BaseModel):
     job_state: JobState
     quality: AssessmentQuality | None
     overall_estimate: BandScoreField = None
+    prompt_title: str | None = None
+    assessment_scope: AssessmentScope | None = None
+    question_source: QuestionSource | None = None
+    custom_question_id: UUID | None = None
+    question_item_id: str | None = None
     created_at: datetime
     materialized_at: datetime | None = None
 
@@ -655,22 +848,168 @@ class AssessmentHistoryListV2Response(BaseModel):
     has_more: bool
 
 
+class SpeakingQuestionItemInputV2(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    question_item_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    position: StrictInt = Field(ge=1)
+    text: StrictStr = Field(min_length=1, max_length=1000)
+
+    @field_validator("question_item_id", "text")
+    @classmethod
+    def _validate_optional_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Speaking question item fields must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+
+class SpeakingQuestionContextInputV2(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    questions: list[SpeakingQuestionItemInputV2] | None = Field(default=None, min_length=1, max_length=20)
+    topic_context: StrictStr | None = Field(default=None, min_length=1, max_length=1000)
+    cue_card_topic: StrictStr | None = Field(default=None, min_length=1, max_length=500)
+    cue_card_bullets: list[Annotated[StrictStr, Field(min_length=1, max_length=300)]] | None = Field(
+        default=None, min_length=1, max_length=6
+    )
+    preparation_seconds: StrictInt | None = Field(default=None, ge=0, le=180)
+
+    @field_validator("topic_context", "cue_card_topic")
+    @classmethod
+    def _validate_non_blank_str(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Field must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("cue_card_bullets")
+    @classmethod
+    def _validate_bullets(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        for b in v:
+            if "\x00" in b or not b.strip():
+                raise ValueError("cue_card_bullets entries must be non-whitespace strings without NUL bytes.")
+        return v
+
+
+class SpeakingQuestionContextV2(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    questions: list[SpeakingQuestionItemV2] | None = None
+    topic_context: str | None = None
+    cue_card_topic: str | None = None
+    cue_card_bullets: list[str] | None = None
+    preparation_seconds: int | None = Field(default=None, ge=0, le=180)
+
+
 class QuestionBankItemV2(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question_id: str = Field(min_length=1, max_length=128)
     version: str = Field(min_length=1, max_length=64)
+    source: Literal["catalog", "custom"] = "catalog"
+    title: str | None = Field(default=None, max_length=200)
     skill: Literal["writing", "speaking"]
     task: str
     module: WritingModule | None = None
+    task_subtype: str | None = None
     stimulus_kind: StimulusKind | None = None
     prompt: str = Field(min_length=1)
+    gt_letter_context: GtLetterContextDTO | None = None
+    stimulus_source: StimulusSource | None = None
+    approved_stimulus_id: str | None = None
+    visual_asset_id: UUID | None = None
     structured_visual_context: StructuredVisualContextDTO | None = None
+    speaking_context: SpeakingQuestionContextV2 | None = None
+    tags: list[str] = Field(default_factory=list)
     provenance: str = Field(min_length=1)
+    version_num: int = Field(default=1, ge=1)
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class QuestionBankListV2Response(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[QuestionBankItemV2]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
+class CreateCustomQuestionV2Request(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    title: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    skill: Literal["writing", "speaking"]
+    task: Literal["task1", "task2", "part1", "part2", "part3", "speaking_full"]
+    module: WritingModule | None = None
+    task_subtype: Literal["gt_letter", "academic_visual_report", "academic_essay", "gt_essay"] | None = None
+    prompt: StrictStr = Field(min_length=1, max_length=4000)
+    gt_letter_context: GtLetterContextDTO | None = None
+    stimulus_source: StimulusSource | None = None
+    approved_stimulus_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
+    visual_asset_id: StrictUuidV2 | None = None
+    structured_visual_context: StructuredVisualContextDTO | None = None
+    speaking_context: SpeakingQuestionContextInputV2 | None = None
+    tags: list[Annotated[StrictStr, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=10)
+
+    @field_validator("prompt", "title", "approved_stimulus_id")
+    @classmethod
+    def _validate_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Field must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, v: list[str]) -> list[str]:
+        for t in v:
+            if "\x00" in t or not t.strip():
+                raise ValueError("Tags must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+
+class UpdateCustomQuestionV2Request(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    title: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    prompt: StrictStr | None = Field(default=None, min_length=1, max_length=4000)
+    task_subtype: Literal["gt_letter", "academic_visual_report", "academic_essay", "gt_essay"] | None = None
+    gt_letter_context: GtLetterContextDTO | None = None
+    stimulus_source: StimulusSource | None = None
+    approved_stimulus_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
+    visual_asset_id: StrictUuidV2 | None = None
+    structured_visual_context: StructuredVisualContextDTO | None = None
+    speaking_context: SpeakingQuestionContextInputV2 | None = None
+    tags: list[Annotated[StrictStr, Field(min_length=1, max_length=40)]] | None = Field(default=None, max_length=10)
+    is_archived: StrictBool | None = None
+
+    @field_validator("prompt", "title", "approved_stimulus_id")
+    @classmethod
+    def _validate_non_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "\x00" in v or not v.strip():
+            raise ValueError("Field must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        for t in v:
+            if "\x00" in t or not t.strip():
+                raise ValueError("Tags must contain non-whitespace characters and no NUL bytes.")
+        return v
+
+
+class DeleteQuestionV2Response(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_id: UUID
+    deleted: Literal[True] = True
+    deleted_at: datetime
 
 
 class AdminProviderHealthItemV2(BaseModel):
@@ -709,10 +1048,12 @@ class PrivacyExportV2Response(BaseModel):
     submissions_count: int = Field(ge=0)
     assessments_count: int = Field(ge=0)
     disputes_count: int = Field(ge=0)
+    custom_questions_count: int = Field(default=0, ge=0)
     byok_connections_masked: list[ByokConnectionV2Response]
     submissions: list[SubmissionSnapshotV2Response]
     assessments: list[AssessmentHistoryItemV2]
     disputes: list[DisputeMetadataItem]
+    custom_questions: list[QuestionBankItemV2] = Field(default_factory=list)
 
 
 class PrivacyDeleteV2Request(BaseModel):
@@ -738,6 +1079,7 @@ __all__ = [
     "AdminQueueSummaryDTO",
     "AssessmentHistoryItemV2",
     "AssessmentHistoryListV2Response",
+    "AssessmentScope",
     "AssessmentV2Response",
     "AssessmentVersionsV2",
     "AudioArtifactV2Response",
@@ -752,6 +1094,7 @@ __all__ = [
     "CapabilitiesV2Response",
     "CreateAssessmentV2Request",
     "CreateAssessmentV2Response",
+    "CreateCustomQuestionV2Request",
     "CreateDisputeRequest",
     "CreateDisputeResponse",
     "CreateSpeakingSubmissionV2Request",
@@ -759,6 +1102,7 @@ __all__ = [
     "CreateWritingCompositeV2Request",
     "CreateWritingSubmissionV2Request",
     "CsrfResponse",
+    "DeleteQuestionV2Response",
     "DisputeListV2Response",
     "EndpointLimitsBytesDTO",
     "EvidenceItemV2",
@@ -772,13 +1116,20 @@ __all__ = [
     "PrivacyDeleteReceiptV2Response",
     "PrivacyDeleteV2Request",
     "PrivacyExportV2Response",
+    "PromptSnapshotV2DTO",
     "PronunciationEvidenceSummaryDTO",
     "ProviderCapabilityV2",
     "QuestionBankItemV2",
     "QuestionBankListV2Response",
+    "QuestionSource",
     "RotateByokConnectionV2Request",
     "SpeakingConsentV2",
     "SpeakingPart",
+    "SpeakingPromptSnapshotPartV2DTO",
+    "SpeakingQuestionContextInputV2",
+    "SpeakingQuestionContextV2",
+    "SpeakingQuestionItemInputV2",
+    "SpeakingQuestionItemV2",
     "SpeakingSubmissionPartV2",
     "SpeakingTask",
     "SpeakingTranscriptBundleDTO",
@@ -793,6 +1144,7 @@ __all__ = [
     "SubmissionHistoryListV2Response",
     "SubmissionSnapshotV2Response",
     "TextEvidenceV2",
+    "UpdateCustomQuestionV2Request",
     "UpdateUserPreferencesRequest",
     "UpsertByokConnectionV2Request",
     "UserPreferencesDTO",

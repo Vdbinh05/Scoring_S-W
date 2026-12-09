@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app._paths import REPO_ROOT
+from app.api_profile import API_PROFILE_HEADER
 from app.config import Settings, get_settings
 from app.db.session import build_async_engine, build_session_factory
 from app.errors import AppError
@@ -153,6 +154,8 @@ def _build_canonical_runtime_openapi(app_instance: FastAPI) -> dict[str, Any]:
         "paths": merged_paths,
         "components": merged_components,
     }
+    if "x-api-profile" in v2_spec:
+        merged_doc["x-api-profile"] = copy.deepcopy(v2_spec["x-api-profile"])
     app_instance.openapi_schema = merged_doc
     return merged_doc
 
@@ -206,6 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "X-CSRF-Token",
             "Idempotency-Key",
             "X-Request-Id",
+            API_PROFILE_HEADER,
         ],
         expose_headers=["X-Request-Id", "Retry-After"],
     )

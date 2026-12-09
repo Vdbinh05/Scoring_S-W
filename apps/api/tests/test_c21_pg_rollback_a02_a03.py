@@ -154,7 +154,7 @@ def test_c21_a02_pg_0005_downgrade_refuses_populated_v2_speaking_and_preserves_a
     and preserve 100% of rows at revision `0005_sw_api_v2_verticals`.
     """
     asyncpg_url, pg_url = disposable_c21_pg_db
-    up = _run_alembic(asyncpg_url, "upgrade", "head")
+    up = _run_alembic(asyncpg_url, "upgrade", REV_0005)
     assert up.returncode == 0, up.stderr
     assert _alembic_rev(pg_url) == REV_0005
 
@@ -324,7 +324,7 @@ def test_c21_a02_pg_0005_downgrade_refuses_v2_table_data_even_without_part1_subm
     `writing_composites`) or populated v2 columns MUST refuse `0005 -> 0004` without data loss.
     """
     asyncpg_url, pg_url = disposable_c21_pg_db
-    up = _run_alembic(asyncpg_url, "upgrade", "head")
+    up = _run_alembic(asyncpg_url, "upgrade", REV_0005)
     assert up.returncode == 0, up.stderr
 
     uid = "00000000-0000-7000-8000-000000000201"
@@ -378,7 +378,7 @@ def test_c21_a02_pg_0005_downgrade_0004_compatible_empty_and_v1_only_passes(
     asyncpg_url, pg_url = disposable_c21_pg_db
 
     # 1. Empty DB roundtrip 0005 -> 0004 -> 0005
-    assert _run_alembic(asyncpg_url, "upgrade", "head").returncode == 0
+    assert _run_alembic(asyncpg_url, "upgrade", REV_0005).returncode == 0
     assert _run_alembic(asyncpg_url, "downgrade", REV_0004).returncode == 0
     assert _alembic_rev(pg_url) == REV_0004
 
@@ -414,12 +414,12 @@ def test_c21_a02_pg_0005_downgrade_0004_compatible_empty_and_v1_only_passes(
         conn.commit()
 
     # 3. Upgrade 0004 -> 0005 -> downgrade 0004 -> upgrade 0005
-    assert _run_alembic(asyncpg_url, "upgrade", "head").returncode == 0
+    assert _run_alembic(asyncpg_url, "upgrade", REV_0005).returncode == 0
     assert _alembic_rev(pg_url) == REV_0005
     down_v1 = _run_alembic(asyncpg_url, "downgrade", REV_0004)
     assert down_v1.returncode == 0, down_v1.stderr
     assert _alembic_rev(pg_url) == REV_0004
-    reup_v1 = _run_alembic(asyncpg_url, "upgrade", "head")
+    reup_v1 = _run_alembic(asyncpg_url, "upgrade", REV_0005)
     assert reup_v1.returncode == 0, reup_v1.stderr
     assert _alembic_rev(pg_url) == REV_0005
 
@@ -461,7 +461,7 @@ def test_c21_a03_pg_0005_to_0003_to_0005_preserves_overage_budget_limit(
                 ).fetchall()
             ]
 
-    up_head = _run_alembic(asyncpg_url, "upgrade", "head")
+    up_head = _run_alembic(asyncpg_url, "upgrade", REV_0005)
     assert up_head.returncode == 0, up_head.stderr
     assert _alembic_rev(pg_url) == REV_0005
     assert _read_ledgers() == [(100, 125, 0, 0, 0)]
@@ -475,7 +475,7 @@ def test_c21_a03_pg_0005_to_0003_to_0005_preserves_overage_budget_limit(
     )
     assert at_0003[0][1] - at_0003[0][0] == 25
 
-    reup_head = _run_alembic(asyncpg_url, "upgrade", "head")
+    reup_head = _run_alembic(asyncpg_url, "upgrade", REV_0005)
     assert reup_head.returncode == 0, reup_head.stderr
     assert _alembic_rev(pg_url) == REV_0005
     at_head_again = _read_ledgers()

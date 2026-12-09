@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -10,9 +11,17 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
+from app.api_profile import (
+    ApiProfile,
+    ApiProfileDep,
+    profile_request_payload,
+    profile_response,
+    require_custom_profile,
+)
 from app.db.models import (
     Assessment,
     AssessmentJob,
@@ -27,6 +36,7 @@ from app.db.models import (
     Submission,
     User,
     UserPreference,
+    UserQuestion,
     WritingVisualAsset,
 )
 from app.deps import (
@@ -42,6 +52,7 @@ from app.deps import (
 from app.errors import AppError
 from app.ids import utc_now, uuid7_str
 from app.routers.v2_speaking_byok import _build_byok_response
+from app.routers.v2_writing import lock_private_visual_owner
 from app.schemas import CriterionEvaluation, DisputeMetadataItem, LimitationItemDTO
 from app.schemas_v2 import (
     AdminProviderHealthItemV2,
@@ -49,6 +60,7 @@ from app.schemas_v2 import (
     AdminQueueSummaryDTO,
     AssessmentHistoryItemV2,
     AssessmentHistoryListV2Response,
+    AssessmentScope,
     AssessmentV2Response,
     AssessmentVersionsV2,
     AudioEvidenceV2,
@@ -56,12 +68,15 @@ from app.schemas_v2 import (
     CapabilitiesV2Response,
     CreateAssessmentV2Request,
     CreateAssessmentV2Response,
+    CreateCustomQuestionV2Request,
     CreateDisputeRequest,
     CreateDisputeResponse,
     CsrfResponse,
+    DeleteQuestionV2Response,
     DisputeListV2Response,
     EndpointLimitsBytesDTO,
     FeatureCapabilityV2,
+    GtLetterContextDTO,
     JobStatusV2Response,
     LoginRequest,
     LogoutResponse,
@@ -70,21 +85,39 @@ from app.schemas_v2 import (
     PrivacyDeleteReceiptV2Response,
     PrivacyDeleteV2Request,
     PrivacyExportV2Response,
+    PromptSnapshotV2DTO,
     ProviderCapabilityV2,
     QuestionBankItemV2,
     QuestionBankListV2Response,
+    QuestionSource,
+    SpeakingQuestionContextInputV2,
+    SpeakingQuestionContextV2,
+    SpeakingQuestionItemV2,
     SpeakingSubmissionPartV2,
     SpeakingTranscriptBundleDTO,
+    StimulusKind,
+    StimulusSource,
     StructuredVisualContextDTO,
     SubmissionConsentSnapshotV2,
     SubmissionHistoryItemV2,
     SubmissionHistoryListV2Response,
     SubmissionSnapshotV2Response,
     TextEvidenceV2,
+    UpdateCustomQuestionV2Request,
     UpdateUserPreferencesRequest,
     UserPreferencesDTO,
     UserSummaryV2,
     VisualGroundingSummaryDTO,
+    WritingModule,
+)
+from app.schemas_v2_legacy import (
+    LegacyAssessmentHistoryListV2Response,
+    LegacyAssessmentV2Response,
+    LegacyPrivacyExportV2Response,
+    LegacyQuestionBankListV2Response,
+    LegacySpeakingSubmissionPartV2,
+    LegacySubmissionHistoryListV2Response,
+    LegacySubmissionSnapshotV2Response,
 )
 from app.security import (
     generate_csrf_token,
@@ -96,6 +129,7 @@ from app.services.idempotency import execute_idempotent
 from app.services.modality_readiness import (
     evaluate_byok_vault_readiness,
     evaluate_groq_whisper_asr_readiness,
+    evaluate_writing_prompt_ocr_readiness,
 )
 from app.services.provider_policy import (
     first_cloud_policy_block_decision,
@@ -107,12 +141,14 @@ from app.services.provider_policy import (
 )
 from services.providers.circuit_breaker import CircuitBreakerRegistry
 from services.scoring.calibration import VERIFIED_CALIBRATION_ARTIFACTS
+from services.scoring.chart_ocr_runtime import ready_chart_ocr
 from services.scoring.invariants import normalize_band_or_none
 from services.scoring.rubric import (
     SPEAKING_CRITERIA_ORDER,
     TASK1_CRITERIA_ORDER,
     TASK2_CRITERIA_ORDER,
 )
+from services.scoring.visual_grounding import APPROVED_VISUAL_STIMULI
 from services.storage.guards import resolve_safe_private_path
 
 router = APIRouter(prefix="/api/v2")
@@ -274,19 +310,67 @@ def _require_admin(ctx: AuthDep) -> None:
         )
 
 
+def _parse_prompt_snapshot(raw_json: str | None) -> PromptSnapshotV2DTO | None:
+    if not raw_json:
+        return None
+    try:
+        return PromptSnapshotV2DTO.model_validate(json.loads(raw_json))
+    except Exception:
+        return None
+
+
+def _extract_prompt_title(sub: Submission) -> str | None:
+    snap = _parse_prompt_snapshot(sub.prompt_snapshot_json)
+    return snap.title if snap is not None else None
+
+
+_CUSTOM_HISTORY_QUERY = frozenset({"assessment_scope", "question_source", "custom_question_id"})
+_CUSTOM_CATALOG_QUERY = frozenset({"source", "skill", "task", "module", "include_archived", "q", "limit", "cursor"})
+
+
+def _history_profile(request: Request, profile: ApiProfileDep) -> ApiProfile:
+    require_custom_profile(profile, _CUSTOM_HISTORY_QUERY.intersection(request.query_params))
+    return profile
+
+
+def _catalog_profile(request: Request, profile: ApiProfileDep) -> ApiProfile:
+    require_custom_profile(profile, _CUSTOM_CATALOG_QUERY.intersection(request.query_params))
+    return profile
+
+
+HistoryProfileDep = Annotated[ApiProfile, Depends(_history_profile)]
+CatalogProfileDep = Annotated[ApiProfile, Depends(_catalog_profile)]
+
+
+def _submission_visibility(profile: ApiProfile) -> tuple[ColumnElement[bool], ...]:
+    if profile is None:
+        return (Submission.assessment_scope.is_distinct_from("single_question"),)
+    return ()
+
+
+def _stored_speaking_part(raw_part: dict[str, Any]) -> SpeakingSubmissionPartV2:
+    try:
+        return SpeakingSubmissionPartV2.model_validate(raw_part)
+    except ValueError:
+        # Persisted C21 parts may contain text accepted by C21's length-only validation.
+        legacy = LegacySpeakingSubmissionPartV2.model_validate(raw_part)
+        return SpeakingSubmissionPartV2.model_construct(**dict(legacy))
+
+
 def _build_submission_snapshot(sub: Submission) -> SubmissionSnapshotV2Response:
     parts: list[SpeakingSubmissionPartV2] = []
     if sub.speaking_parts_json:
         try:
             raw_parts = json.loads(sub.speaking_parts_json)
             if isinstance(raw_parts, list):
-                parts = [SpeakingSubmissionPartV2.model_validate(item) for item in raw_parts]
+                parts = [_stored_speaking_part(item) for item in raw_parts]
         except Exception:
             parts = []
     is_speaking = sub.skill == "speaking"
     ans = "" if is_speaking and sub.answer == "[speaking_audio_submission]" else sub.answer
     ans_cp = 0 if is_speaking and sub.answer == "[speaking_audio_submission]" else sub.answer_code_points
     mod = sub.module if sub.module in {"academic", "general_training"} else None
+    snap = _parse_prompt_snapshot(sub.prompt_snapshot_json)
     return SubmissionSnapshotV2Response(
         submission_id=UUID(sub.id),
         skill="speaking" if is_speaking else "writing",
@@ -307,6 +391,11 @@ def _build_submission_snapshot(sub: Submission) -> SubmissionSnapshotV2Response:
             cloud_audio=bool(sub.consent_cloud_audio),
         ),
         session_id=sub.session_id,
+        assessment_scope=sub.assessment_scope,  # type: ignore[arg-type]
+        question_source=sub.question_source,  # type: ignore[arg-type]
+        custom_question_id=UUID(sub.custom_question_id) if sub.custom_question_id else None,
+        question_item_id=sub.question_item_id,
+        prompt_snapshot=snap,
         created_at=_ensure_utc(sub.created_at),
     )
 
@@ -540,28 +629,15 @@ def _list_v2_provider_capabilities(settings: SettingsDep) -> list[ProviderCapabi
             )
         )
 
-    # Vision modality entry (Groq qwen/qwen3.8-27b free multimodal)
-    if (
-        settings.groq_api_key is not None
-        and settings.groq_free_tier_verified
-        and settings.groq_vision_model in settings.groq_free_tier_model_allowlist
-    ):
-        vis_status = "ready"
-        vis_reason = f"Groq multimodal vision model '{settings.groq_vision_model}' ready when cloud_image consent is granted."
-    elif settings.enable_deterministic_fixture_examiner:
-        vis_status = "experimental"
-        vis_reason = "Deterministic local visual fixture active for development; live Groq vision requires GROQ_API_KEY + GROQ_FREE_TIER_VERIFIED=true."
-    else:
-        vis_status = "unavailable"
-        vis_reason = "missing_credentials: GROQ_API_KEY + GROQ_FREE_TIER_VERIFIED=true required for cloud visual extraction."
+    # Uploads can be stored for practice while Academic TA requires independently verified facts.
     out.append(
         ProviderCapabilityV2(
             provider_id="groq_vision",
             modality="vision",
-            status=vis_status,  # type: ignore[arg-type]
-            reason=vis_reason,
-            requires_cloud_consent=(vis_status == "ready"),
-            consent_scope="cloud_image" if vis_status == "ready" else "none",
+            status="unavailable",
+            reason="private_visual_requires_independent_evidence: private uploads lack verified source facts.",
+            requires_cloud_consent=False,
+            consent_scope="none",
             free_tier_only=not settings.allow_paid_providers,
             supports_byok=False,
         )
@@ -620,11 +696,11 @@ async def get_capabilities_v2(
     if has_live_text:
         t1_status = "ready"
         t1_modes: list[PracticeMode] = ["daily", "advanced"] if adv_ready else ["daily"]
-        t1_reason = "Writing Task 1 (GT letter + grounded Academic visual) active; missing visual yields honest incomplete."
+        t1_reason = "Writing Task 1 supports GT letters and Academic registry stimuli. Private uploads without verified source facts receive partial feedback."
     elif settings.enable_deterministic_fixture_examiner:
         t1_status = "experimental"
         t1_modes = ["daily"]
-        t1_reason = "GT letter and grounded Academic visual Task 1 active on v2 local fixture; missing visual yields incomplete."
+        t1_reason = "The local fixture supports GT letters and Academic registry stimuli. Private uploads without verified source facts receive partial feedback."
     else:
         t1_status = "unavailable"
         t1_modes = []
@@ -652,6 +728,7 @@ async def get_capabilities_v2(
     privacy_ready = bool(settings.enable_privacy_self_service or settings.enable_deterministic_fixture_examiner)
     byok_dec = evaluate_byok_vault_readiness(settings)
     byok_ready = byok_dec.ready
+    ocr_dec = evaluate_writing_prompt_ocr_readiness(settings)
 
     features = [
         FeatureCapabilityV2(
@@ -693,6 +770,16 @@ async def get_capabilities_v2(
             reason="Full Writing 1:2 composite (sw-rounding-v1) active for compatible owned Task 1 + Task 2 assessments.",
             modes=t1_modes,
             prerequisites=["compatible_materialized_task1_and_task2_assessments"],
+        ),
+        FeatureCapabilityV2(
+            id="writing.prompt_ocr",
+            skill="writing",
+            task=None,
+            module_support=["academic", "general_training"],
+            status="unavailable",
+            reason=ocr_dec.reason,
+            modes=[],
+            prerequisites=["manual_prompt_transcription_fallback"],
         ),
         FeatureCapabilityV2(
             id="speaking.assessment",
@@ -769,6 +856,24 @@ async def get_capabilities_v2(
         ),
     ]
 
+    if settings.chart_tesseract_path or settings.chart_tessdata_dir:
+        chart_ocr = ready_chart_ocr(settings.chart_tesseract_path, settings.chart_tessdata_dir)
+        features.append(FeatureCapabilityV2(
+            id="writing.task1.private_visual_verification",
+            skill="writing",
+            task="task1",
+            module_support=["academic"],
+            status="ready" if chart_ocr else "unavailable",
+            reason=(
+                "Local evidence verification for supported labeled bar charts, line graphs and numeric tables. "
+                "Text scoring requires a ready examiner and any required text consent."
+                if chart_ocr else
+                "local_chart_runtime_unavailable: verify the decoder, Tesseract executable and pinned English model."
+            ),
+            modes=[],
+            prerequisites=["SW_CHART_TESSERACT_PATH", "SW_CHART_TESSDATA_DIR"],
+        ))
+
     return CapabilitiesV2Response(
         contract_version="sw-api-v2",
         endpoint_limits_bytes=EndpointLimitsBytesDTO(
@@ -782,26 +887,37 @@ async def get_capabilities_v2(
 
 
 # --- 3. Owner-Scoped Submission & Assessment History + Assessment Trigger/Read ---
-@router.get("/submissions", tags=["history"], response_model=SubmissionHistoryListV2Response)
+@router.get("/submissions", tags=["history"], response_model=SubmissionHistoryListV2Response | LegacySubmissionHistoryListV2Response)
 async def list_submissions_v2(
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
+    profile: HistoryProfileDep,
     cursor: str | None = Query(default=None, max_length=256),
     limit: int = Query(default=20, ge=1, le=100),
     skill: str | None = Query(default=None),
     task: str | None = Query(default=None, max_length=32),
     mode: PracticeMode | None = Query(default=None),
-) -> SubmissionHistoryListV2Response:
+    assessment_scope: AssessmentScope | None = Query(default=None),
+    question_source: QuestionSource | None = Query(default=None),
+    custom_question_id: UUID | None = Query(default=None),
+) -> SubmissionHistoryListV2Response | LegacySubmissionHistoryListV2Response:
     if skill is not None and skill not in {"writing", "speaking"}:
         raise AppError(status_code=422, code="validation_error", message="Invalid skill filter.", retryable=False)
     stmt = select(Submission).where(Submission.user_id == ctx.user.id)
+    stmt = stmt.where(*_submission_visibility(profile))
     if skill:
         stmt = stmt.where(Submission.skill == skill)
     if task:
         stmt = stmt.where(Submission.task == task)
     if mode:
         stmt = stmt.where(Submission.mode == mode)
+    if assessment_scope:
+        stmt = stmt.where(Submission.assessment_scope == assessment_scope)
+    if question_source:
+        stmt = stmt.where(Submission.question_source == question_source)
+    if custom_question_id is not None:
+        stmt = stmt.where(Submission.custom_question_id == str(custom_question_id))
     if cursor:
         cur_dt, cur_id = _decode_cursor(cursor)
         stmt = stmt.where(
@@ -846,6 +962,11 @@ async def list_submissions_v2(
                 module=mod,  # type: ignore[arg-type]
                 mode=sub.mode,  # type: ignore[arg-type]
                 prompt_preview=sub.prompt[:200],
+                prompt_title=_extract_prompt_title(sub),
+                assessment_scope=sub.assessment_scope,  # type: ignore[arg-type]
+                question_source=sub.question_source,  # type: ignore[arg-type]
+                custom_question_id=UUID(sub.custom_question_id) if sub.custom_question_id else None,
+                question_item_id=sub.question_item_id,
                 answer_code_points=ans_cp,
                 latest_assessment_id=UUID(latest_ass.id) if latest_ass else None,
                 latest_job_state=latest_job.state if latest_job else None,  # type: ignore[arg-type]
@@ -856,21 +977,24 @@ async def list_submissions_v2(
         )
 
     next_cur = _encode_cursor(page[-1].created_at, page[-1].id) if (has_more and page) else None
-    return SubmissionHistoryListV2Response(items=items, next_cursor=next_cur, has_more=has_more)
+    result = SubmissionHistoryListV2Response(items=items, next_cursor=next_cur, has_more=has_more)
+    return profile_response(profile, LegacySubmissionHistoryListV2Response, result)
 
 
-@router.get("/submissions/{submission_id}", tags=["history"], response_model=SubmissionSnapshotV2Response)
+@router.get("/submissions/{submission_id}", tags=["history"], response_model=SubmissionSnapshotV2Response | LegacySubmissionSnapshotV2Response)
 async def get_submission_snapshot_v2(
     submission_id: UUID,
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
-) -> SubmissionSnapshotV2Response:
+    profile: ApiProfileDep,
+) -> SubmissionSnapshotV2Response | LegacySubmissionSnapshotV2Response:
     sub = (
         await db.execute(
             select(Submission).where(
                 Submission.id == str(submission_id),
                 Submission.user_id == ctx.user.id,
+                *_submission_visibility(profile),
             )
         )
     ).scalar_one_or_none()
@@ -881,20 +1005,24 @@ async def get_submission_snapshot_v2(
             message="Requested submission does not exist or does not belong to the current user.",
             retryable=False,
         )
-    return _build_submission_snapshot(sub)
+    return profile_response(profile, LegacySubmissionSnapshotV2Response, _build_submission_snapshot(sub))
 
 
-@router.get("/assessments", tags=["history"], response_model=AssessmentHistoryListV2Response)
+@router.get("/assessments", tags=["history"], response_model=AssessmentHistoryListV2Response | LegacyAssessmentHistoryListV2Response)
 async def list_assessments_v2(
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
+    profile: HistoryProfileDep,
     cursor: str | None = Query(default=None, max_length=256),
     limit: int = Query(default=20, ge=1, le=100),
     skill: str | None = Query(default=None),
     task: str | None = Query(default=None, max_length=32),
     mode: PracticeMode | None = Query(default=None),
-) -> AssessmentHistoryListV2Response:
+    assessment_scope: AssessmentScope | None = Query(default=None),
+    question_source: QuestionSource | None = Query(default=None),
+    custom_question_id: UUID | None = Query(default=None),
+) -> AssessmentHistoryListV2Response | LegacyAssessmentHistoryListV2Response:
     if skill is not None and skill not in {"writing", "speaking"}:
         raise AppError(status_code=422, code="validation_error", message="Invalid skill filter.", retryable=False)
     stmt = (
@@ -902,12 +1030,19 @@ async def list_assessments_v2(
         .join(Submission, Submission.id == Assessment.submission_id)
         .where(Assessment.user_id == ctx.user.id)
     )
+    stmt = stmt.where(*_submission_visibility(profile))
     if skill:
         stmt = stmt.where(Submission.skill == skill)
     if task:
         stmt = stmt.where(Submission.task == task)
     if mode:
         stmt = stmt.where(Submission.mode == mode)
+    if assessment_scope:
+        stmt = stmt.where(Submission.assessment_scope == assessment_scope)
+    if question_source:
+        stmt = stmt.where(Submission.question_source == question_source)
+    if custom_question_id is not None:
+        stmt = stmt.where(Submission.custom_question_id == str(custom_question_id))
     if cursor:
         cur_dt, cur_id = _decode_cursor(cursor)
         stmt = stmt.where(
@@ -944,13 +1079,19 @@ async def list_assessments_v2(
                 job_state=(job.state if job else "queued"),  # type: ignore[arg-type]
                 quality=ass.quality,  # type: ignore[arg-type]
                 overall_estimate=ass.overall_estimate,
+                prompt_title=_extract_prompt_title(sub),
+                assessment_scope=sub.assessment_scope,  # type: ignore[arg-type]
+                question_source=sub.question_source,  # type: ignore[arg-type]
+                custom_question_id=UUID(sub.custom_question_id) if sub.custom_question_id else None,
+                question_item_id=sub.question_item_id,
                 created_at=_ensure_utc(ass.created_at),
                 materialized_at=_ensure_utc(ass.materialized_at) if ass.materialized_at else None,
             )
         )
 
     next_cur = _encode_cursor(page[-1][0].created_at, page[-1][0].id) if (has_more and page) else None
-    return AssessmentHistoryListV2Response(items=items, next_cursor=next_cur, has_more=has_more)
+    result = AssessmentHistoryListV2Response(items=items, next_cursor=next_cur, has_more=has_more)
+    return profile_response(profile, LegacyAssessmentHistoryListV2Response, result)
 
 
 @router.post(
@@ -965,8 +1106,9 @@ async def create_assessment_v2(
     db: DbSessionDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> CreateAssessmentV2Response:
-    req_dict = payload.model_dump(mode="json")
+    req_dict = profile_request_payload(profile, payload.model_dump(mode="json"))
     sub_id_str = str(payload.submission_id)
 
     async def _enqueue() -> dict[str, str]:
@@ -975,6 +1117,7 @@ async def create_assessment_v2(
                 select(Submission).where(
                     Submission.id == sub_id_str,
                     Submission.user_id == ctx.user.id,
+                    *_submission_visibility(profile),
                 )
             )
         ).scalar_one_or_none()
@@ -1092,13 +1235,14 @@ async def create_assessment_v2(
     )
 
 
-@router.get("/assessments/{assessment_id}", tags=["assessments"], response_model=AssessmentV2Response)
+@router.get("/assessments/{assessment_id}", tags=["assessments"], response_model=AssessmentV2Response | LegacyAssessmentV2Response)
 async def get_assessment_v2(
     assessment_id: UUID,
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
-) -> AssessmentV2Response:
+    profile: ApiProfileDep,
+) -> AssessmentV2Response | LegacyAssessmentV2Response:
     ass_id_str = str(assessment_id)
     row = (
         await db.execute(
@@ -1111,6 +1255,7 @@ async def get_assessment_v2(
             .where(
                 Assessment.id == ass_id_str,
                 Assessment.user_id == ctx.user.id,
+                *_submission_visibility(profile),
             )
         )
     ).first()
@@ -1225,7 +1370,7 @@ async def get_assessment_v2(
     mod = sub.module if sub.module in {"academic", "general_training"} else None
     mat_at = _ensure_utc(assessment.materialized_at or assessment.created_at)
 
-    return AssessmentV2Response(
+    result = AssessmentV2Response(
         assessment_id=UUID(assessment.id),
         submission_id=UUID(assessment.submission_id),
         skill="speaking" if sub.skill == "speaking" else "writing",
@@ -1247,9 +1392,15 @@ async def get_assessment_v2(
             calibration=assessment.version_calibration,
         ),
         model_runs=model_runs,
+        assessment_scope=sub.assessment_scope,  # type: ignore[arg-type]
+        question_source=sub.question_source,  # type: ignore[arg-type]
+        custom_question_id=UUID(sub.custom_question_id) if sub.custom_question_id else None,
+        question_item_id=sub.question_item_id,
+        prompt_snapshot=_parse_prompt_snapshot(sub.prompt_snapshot_json),
         created_at=_ensure_utc(assessment.created_at),
         materialized_at=mat_at,
     )
+    return profile_response(profile, LegacyAssessmentV2Response, result)
 
 
 # --- 4. Disputes V2 (Original Assessment Immutable) ---
@@ -1259,9 +1410,14 @@ async def list_disputes_v2(
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> DisputeListV2Response:
     ass_id_str = str(assessment_id)
-    stmt = select(Assessment).where(Assessment.id == ass_id_str)
+    stmt = (
+        select(Assessment)
+        .join(Submission, Submission.id == Assessment.submission_id)
+        .where(Assessment.id == ass_id_str, *_submission_visibility(profile))
+    )
     if ctx.user.role != "admin":
         stmt = stmt.where(Assessment.user_id == ctx.user.id)
     assessment = (await db.execute(stmt)).scalar_one_or_none()
@@ -1311,16 +1467,22 @@ async def create_dispute_v2(
     db: DbSessionDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> CreateDisputeResponse:
     ass_id_str = str(assessment_id)
-    req_dict = {"assessment_id": ass_id_str, **payload.model_dump(mode="json")}
+    req_dict = profile_request_payload(profile, {"assessment_id": ass_id_str, **payload.model_dump(mode="json")})
 
     async def _record() -> dict[str, str | None]:
         assessment = (
             await db.execute(
                 select(Assessment)
+                .join(Submission, Submission.id == Assessment.submission_id)
                 .options(selectinload(Assessment.criteria_rows), selectinload(Assessment.evidence_rows))
-                .where(Assessment.id == ass_id_str, Assessment.user_id == ctx.user.id)
+                .where(
+                    Assessment.id == ass_id_str,
+                    Assessment.user_id == ctx.user.id,
+                    *_submission_visibility(profile),
+                )
             )
         ).scalar_one_or_none()
         if assessment is None:
@@ -1430,14 +1592,18 @@ async def create_dispute_v2(
 
 # --- 5. Jobs V2: Poll, Atomic Cancel & Safe Pre-Dispatch Retry ---
 async def _load_owned_job_bundle(
-    db: DbSessionDep, job_id_str: str, user_id: str
+    db: DbSessionDep, job_id_str: str, user_id: str, profile: ApiProfile
 ) -> tuple[AssessmentJob, Assessment, Submission]:
     row = (
         await db.execute(
             select(AssessmentJob, Assessment, Submission)
             .join(Assessment, Assessment.id == AssessmentJob.assessment_id)
             .join(Submission, Submission.id == Assessment.submission_id)
-            .where(AssessmentJob.id == job_id_str, AssessmentJob.user_id == user_id)
+            .where(
+                AssessmentJob.id == job_id_str,
+                AssessmentJob.user_id == user_id,
+                *_submission_visibility(profile),
+            )
             .execution_options(populate_existing=True)
         )
     ).first()
@@ -1505,8 +1671,9 @@ async def get_job_v2(
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> JobStatusV2Response:
-    job, _ass, sub = await _load_owned_job_bundle(db, str(job_id), ctx.user.id)
+    job, _ass, sub = await _load_owned_job_bundle(db, str(job_id), ctx.user.id, profile)
     return _job_v2_dto(job, sub)
 
 
@@ -1517,11 +1684,12 @@ async def cancel_job_v2(
     db: DbSessionDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> JobStatusV2Response:
     job_id_str = str(job_id)
 
     async def _cancel() -> dict[str, Any]:
-        job, _ass, sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id)
+        job, _ass, sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id, profile)
         if job.state == "cancelled":
             return _job_v2_dto(job, sub).model_dump(mode="json")
         now = utc_now()
@@ -1553,7 +1721,7 @@ async def cancel_job_v2(
             .execution_options(synchronize_session=False)
         )
         if (upd.rowcount or 0) == 0:
-            fresh_job, _, _ = await _load_owned_job_bundle(db, job_id_str, ctx.user.id)
+            fresh_job, _, _ = await _load_owned_job_bundle(db, job_id_str, ctx.user.id, profile)
             raise AppError(
                 status_code=409,
                 code="job_not_cancellable",
@@ -1566,7 +1734,7 @@ async def cancel_job_v2(
             .values(dispatched_at=now)
             .execution_options(synchronize_session=False)
         )
-        fresh_job, _, fresh_sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id)
+        fresh_job, _, fresh_sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id, profile)
         return _job_v2_dto(fresh_job, fresh_sub).model_dump(mode="json")
 
     try:
@@ -1575,7 +1743,7 @@ async def cancel_job_v2(
             user_id=ctx.user.id,
             route_key=f"POST:/api/v2/jobs/{job_id_str}/cancel",
             idempotency_key=idempotency_key,
-            request_payload={"job_id": job_id_str},
+            request_payload=profile_request_payload(profile, {"job_id": job_id_str}),
             expected_status=200,
             action=_cancel,
         )
@@ -1593,11 +1761,12 @@ async def retry_job_v2(
     db: DbSessionDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
 ) -> JobStatusV2Response:
     job_id_str = str(job_id)
 
     async def _retry() -> dict[str, Any]:
-        job, ass, _sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id)
+        job, ass, _sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id, profile)
         if ass.is_materialized or job.state in {"succeeded", "queued", "processing", "cancelled"}:
             raise AppError(
                 status_code=409,
@@ -1666,7 +1835,7 @@ async def retry_job_v2(
                 dispatched_at=None,
             )
         )
-        fresh_job, _, fresh_sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id)
+        fresh_job, _, fresh_sub = await _load_owned_job_bundle(db, job_id_str, ctx.user.id, profile)
         return _job_v2_dto(fresh_job, fresh_sub).model_dump(mode="json")
 
     try:
@@ -1675,7 +1844,7 @@ async def retry_job_v2(
             user_id=ctx.user.id,
             route_key=f"POST:/api/v2/jobs/{job_id_str}/retry",
             idempotency_key=idempotency_key,
-            request_payload={"job_id": job_id_str},
+            request_payload=profile_request_payload(profile, {"job_id": job_id_str}),
             expected_status=200,
             action=_retry,
         )
@@ -1687,38 +1856,946 @@ async def retry_job_v2(
 
 
 # --- 6. Learning & Admin V2 ---
-@router.get("/questions", tags=["learning"], response_model=QuestionBankListV2Response)
+_CATALOG_BY_ID: dict[str, dict[str, Any]] = {q["question_id"]: q for q in _CLEAN_ROOM_QUESTION_BANK}
+_WRITING_TASKS: frozenset[str] = frozenset({"task1", "task2"})
+_SPEAKING_TASKS: frozenset[str] = frozenset({"part1", "part2", "part3", "speaking_full"})
+
+
+def _catalog_item_to_dto(q: dict[str, Any]) -> QuestionBankItemV2:
+    return QuestionBankItemV2(
+        question_id=q["question_id"],
+        version=q["version"],
+        source="catalog",
+        title=None,
+        skill=q["skill"],
+        task=q["task"],
+        module=q["module"],
+        task_subtype=None,
+        stimulus_kind=q["stimulus_kind"],
+        prompt=q["prompt"],
+        gt_letter_context=None,
+        stimulus_source="approved_dataset" if q["structured_visual_context"] else "none",
+        approved_stimulus_id=q["question_id"] if q["structured_visual_context"] else None,
+        visual_asset_id=None,
+        structured_visual_context=(
+            StructuredVisualContextDTO.model_validate(q["structured_visual_context"])
+            if q["structured_visual_context"]
+            else None
+        ),
+        speaking_context=None,
+        tags=[],
+        provenance=q["provenance"],
+        version_num=1,
+        is_archived=False,
+        archived_at=None,
+        created_at=None,
+        updated_at=None,
+    )
+
+
+def _user_question_to_dto(
+    row: UserQuestion,
+    *,
+    visual_stimulus_kind: StimulusKind | None = None,
+) -> QuestionBankItemV2:
+    gt_ctx = (
+        GtLetterContextDTO.model_validate(json.loads(row.gt_letter_context_json))
+        if row.gt_letter_context_json
+        else None
+    )
+    struct_ctx = (
+        StructuredVisualContextDTO.model_validate(json.loads(row.structured_visual_context_json))
+        if row.structured_visual_context_json
+        else None
+    )
+    spk_ctx = (
+        SpeakingQuestionContextV2.model_validate(json.loads(row.speaking_context_json))
+        if row.speaking_context_json
+        else None
+    )
+    tags: list[str] = []
+    if row.tags_json:
+        try:
+            raw_tags = json.loads(row.tags_json)
+            if isinstance(raw_tags, list):
+                tags = [str(t) for t in raw_tags if isinstance(t, str)]
+        except Exception:
+            tags = []
+
+    eff_stim_kind: StimulusKind | None = visual_stimulus_kind
+    if eff_stim_kind is None and struct_ctx is not None:
+        eff_stim_kind = struct_ctx.stimulus_kind
+    if eff_stim_kind is None and row.approved_stimulus_id and row.approved_stimulus_id in APPROVED_VISUAL_STIMULI:
+        eff_stim_kind = APPROVED_VISUAL_STIMULI[row.approved_stimulus_id].stimulus_kind
+
+    mod = row.module if row.module in {"academic", "general_training"} else None
+    stim_src = (
+        row.stimulus_source
+        if row.stimulus_source in {"none", "approved_dataset", "private_upload", "structured_inline"}
+        else None
+    )
+    return QuestionBankItemV2(
+        question_id=row.id,
+        version=f"v{row.version_num}",
+        source="custom",
+        title=row.title,
+        skill="speaking" if row.skill == "speaking" else "writing",
+        task=row.task,
+        module=mod,  # type: ignore[arg-type]
+        task_subtype=row.task_subtype,
+        stimulus_kind=eff_stim_kind,
+        prompt=row.prompt,
+        gt_letter_context=gt_ctx,
+        stimulus_source=stim_src,  # type: ignore[arg-type]
+        approved_stimulus_id=row.approved_stimulus_id,
+        visual_asset_id=UUID(row.visual_asset_id) if row.visual_asset_id else None,
+        structured_visual_context=struct_ctx,
+        speaking_context=spk_ctx,
+        tags=tags,
+        provenance=row.provenance,
+        version_num=row.version_num,
+        is_archived=bool(row.is_archived),
+        archived_at=_ensure_utc(row.archived_at) if row.archived_at else None,
+        created_at=_ensure_utc(row.created_at),
+        updated_at=_ensure_utc(row.updated_at),
+    )
+
+
+def _normalize_speaking_context_for_task(
+    task: str,
+    raw_ctx: SpeakingQuestionContextInputV2 | None,
+) -> SpeakingQuestionContextV2 | None:
+    if raw_ctx is None:
+        return None
+    if task == "part2":
+        if raw_ctx.questions is not None:
+            raise AppError(
+                status_code=422,
+                code="part2_cue_card_no_subquestions",
+                message="Speaking Part 2 cue cards cannot contain ordered sub-questions; use cue_card_topic and cue_card_bullets.",
+                retryable=False,
+            )
+        if raw_ctx.topic_context is not None:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="topic_context is only supported on Speaking Part 3.",
+                retryable=False,
+            )
+        return SpeakingQuestionContextV2(
+            questions=None,
+            topic_context=None,
+            cue_card_topic=raw_ctx.cue_card_topic,
+            cue_card_bullets=list(raw_ctx.cue_card_bullets) if raw_ctx.cue_card_bullets is not None else None,
+            preparation_seconds=raw_ctx.preparation_seconds,
+        )
+
+    if task in {"part1", "part3"}:
+        if (
+            raw_ctx.cue_card_topic is not None
+            or raw_ctx.cue_card_bullets is not None
+            or raw_ctx.preparation_seconds is not None
+        ):
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="cue_card_topic, cue_card_bullets, and preparation_seconds are only valid on Speaking Part 2.",
+                retryable=False,
+            )
+        if task == "part1" and raw_ctx.topic_context is not None:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="topic_context is only supported on Speaking Part 3.",
+                retryable=False,
+            )
+
+    norm_questions: list[SpeakingQuestionItemV2] | None = None
+    if raw_ctx.questions is not None:
+        seen_ids: set[str] = set()
+        for item in raw_ctx.questions:
+            if item.question_item_id is not None:
+                if item.question_item_id in seen_ids:
+                    raise AppError(
+                        status_code=422,
+                        code="validation_error",
+                        message=f"Duplicate question_item_id '{item.question_item_id}' in speaking_context.questions.",
+                        retryable=False,
+                    )
+                seen_ids.add(item.question_item_id)
+        prev_pos = 0
+        norm_questions = []
+        for item in raw_ctx.questions:
+            if item.position <= prev_pos:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="speaking_context.questions positions must be strictly increasing positive integers.",
+                    retryable=False,
+                )
+            prev_pos = item.position
+            qid = item.question_item_id
+            if qid is None:
+                while True:
+                    cand = f"q_{secrets.token_hex(6)}"
+                    if cand not in seen_ids:
+                        qid = cand
+                        seen_ids.add(cand)
+                        break
+            norm_questions.append(
+                SpeakingQuestionItemV2(
+                    question_item_id=qid,
+                    position=item.position,
+                    text=item.text,
+                )
+            )
+
+    return SpeakingQuestionContextV2(
+        questions=norm_questions,
+        topic_context=raw_ctx.topic_context,
+        cue_card_topic=raw_ctx.cue_card_topic,
+        cue_card_bullets=list(raw_ctx.cue_card_bullets) if raw_ctx.cue_card_bullets is not None else None,
+        preparation_seconds=raw_ctx.preparation_seconds,
+    )
+
+
+async def _validate_custom_question_fields(
+    db: DbSessionDep,
+    *,
+    user_id: str,
+    skill: Literal["writing", "speaking"],
+    task: str,
+    module: WritingModule | None,
+    task_subtype: str | None,
+    gt_letter_context: GtLetterContextDTO | None,
+    stimulus_source: StimulusSource | None,
+    approved_stimulus_id: str | None,
+    visual_asset_id: UUID | None,
+    structured_visual_context: StructuredVisualContextDTO | None,
+    speaking_context: SpeakingQuestionContextInputV2 | None,
+) -> tuple[
+    str | None,
+    StimulusSource | None,
+    SpeakingQuestionContextV2 | None,
+    StimulusKind | None,
+]:
+    if skill == "writing":
+        if task not in _WRITING_TASKS:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message=f"Writing custom question requires task in ('task1', 'task2'), got {task!r}.",
+                retryable=False,
+            )
+        if module not in {"academic", "general_training"}:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="Writing custom question requires module in ('academic', 'general_training').",
+                retryable=False,
+            )
+        if speaking_context is not None:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="Writing custom question forbids speaking_context.",
+                retryable=False,
+            )
+
+        if task == "task2":
+            expected_subtype = "academic_essay" if module == "academic" else "gt_essay"
+            eff_subtype = task_subtype or expected_subtype
+            if eff_subtype != expected_subtype:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message=f"Writing Task 2 with module={module!r} requires task_subtype={expected_subtype!r}.",
+                    retryable=False,
+                )
+            eff_stim: StimulusSource = stimulus_source or "none"
+            if (
+                gt_letter_context is not None
+                or visual_asset_id is not None
+                or approved_stimulus_id is not None
+                or structured_visual_context is not None
+                or eff_stim != "none"
+            ):
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="Writing Task 2 custom question forbids gt_letter_context and visual stimulus fields.",
+                    retryable=False,
+                )
+            return eff_subtype, eff_stim, None, None
+
+        if module == "general_training":
+            eff_subtype = task_subtype or "gt_letter"
+            if eff_subtype != "gt_letter":
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="General Training Task 1 requires task_subtype='gt_letter'.",
+                    retryable=False,
+                )
+            eff_stim = stimulus_source or "none"
+            if (
+                visual_asset_id is not None
+                or approved_stimulus_id is not None
+                or structured_visual_context is not None
+                or eff_stim != "none"
+            ):
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="General Training Task 1 forbids visual stimulus fields.",
+                    retryable=False,
+                )
+            return eff_subtype, eff_stim, None, None
+
+        # Academic Task 1
+        eff_subtype = task_subtype or "academic_visual_report"
+        if eff_subtype != "academic_visual_report":
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="Academic Task 1 requires task_subtype='academic_visual_report'.",
+                retryable=False,
+            )
+        if gt_letter_context is not None:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="Academic Task 1 forbids gt_letter_context.",
+                retryable=False,
+            )
+        if stimulus_source is None:
+            if visual_asset_id is not None:
+                eff_stim = "private_upload"
+            elif approved_stimulus_id is not None:
+                eff_stim = "approved_dataset"
+            elif structured_visual_context is not None:
+                eff_stim = "structured_inline"
+            else:
+                eff_stim = "none"
+        else:
+            eff_stim = stimulus_source
+
+        if eff_stim == "approved_dataset":
+            if approved_stimulus_id is None or approved_stimulus_id not in APPROVED_VISUAL_STIMULI:
+                raise AppError(
+                    status_code=422,
+                    code="unknown_approved_stimulus",
+                    message=f"Unknown or missing approved_stimulus_id {approved_stimulus_id!r}.",
+                    retryable=False,
+                )
+            if visual_asset_id is not None:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="stimulus_source='approved_dataset' forbids visual_asset_id.",
+                    retryable=False,
+                )
+        elif eff_stim == "private_upload":
+            if visual_asset_id is None:
+                raise AppError(
+                    status_code=422,
+                    code="missing_visual_asset_id",
+                    message="stimulus_source='private_upload' requires visual_asset_id.",
+                    retryable=False,
+                )
+            if approved_stimulus_id is not None:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="stimulus_source='private_upload' forbids approved_stimulus_id.",
+                    retryable=False,
+                )
+        elif eff_stim == "structured_inline":
+            if structured_visual_context is None:
+                raise AppError(
+                    status_code=422,
+                    code="missing_structured_visual_context",
+                    message="stimulus_source='structured_inline' requires structured_visual_context.",
+                    retryable=False,
+                )
+            if visual_asset_id is not None or approved_stimulus_id is not None:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="stimulus_source='structured_inline' forbids visual_asset_id and approved_stimulus_id.",
+                    retryable=False,
+                )
+        elif eff_stim == "none":
+            if (
+                visual_asset_id is not None
+                or approved_stimulus_id is not None
+                or structured_visual_context is not None
+            ):
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="stimulus_source='none' forbids visual_asset_id, approved_stimulus_id, and structured_visual_context.",
+                    retryable=False,
+                )
+
+        vis_stim_kind: StimulusKind | None = None
+        if visual_asset_id is not None:
+            vis_row = (
+                await db.execute(
+                    select(WritingVisualAsset).where(
+                        WritingVisualAsset.id == str(visual_asset_id),
+                        WritingVisualAsset.user_id == user_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if vis_row is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced visual_asset_id does not exist or does not belong to the current user.",
+                    retryable=False,
+                )
+            vis_stim_kind = vis_row.stimulus_kind  # type: ignore[assignment]
+        return eff_subtype, eff_stim, None, vis_stim_kind
+
+    # Speaking
+    if task not in _SPEAKING_TASKS:
+        raise AppError(
+            status_code=422,
+            code="validation_error",
+            message=f"Speaking custom question requires task in ('part1', 'part2', 'part3', 'speaking_full'), got {task!r}.",
+            retryable=False,
+        )
+    if module is not None:
+        raise AppError(
+            status_code=422,
+            code="validation_error",
+            message="Speaking custom question requires module=null.",
+            retryable=False,
+        )
+    if (
+        task_subtype is not None
+        or gt_letter_context is not None
+        or visual_asset_id is not None
+        or approved_stimulus_id is not None
+        or structured_visual_context is not None
+        or (stimulus_source is not None and stimulus_source != "none")
+    ):
+        raise AppError(
+            status_code=422,
+            code="validation_error",
+            message="Speaking custom question forbids Writing subtype, gt_letter_context, and visual stimulus fields.",
+            retryable=False,
+        )
+    norm_spk_ctx = _normalize_speaking_context_for_task(task, speaking_context)
+    return None, None, norm_spk_ctx, None
+
+
+def _encode_question_cursor(source: Literal["catalog", "custom"], qid: str, created_at: datetime | None) -> str:
+    payload = {
+        "src": source,
+        "id": qid,
+        "ts": _ensure_utc(created_at).isoformat() if created_at is not None else None,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_question_cursor(cursor: str) -> tuple[Literal["catalog", "custom"], str, datetime | None]:
+    padded = cursor + "=" * (-len(cursor) % 4)
+    try:
+        obj = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if not isinstance(obj, dict) or obj.get("src") not in {"catalog", "custom"} or not isinstance(obj.get("id"), str):
+            raise ValueError("Invalid question cursor")
+        ts_raw = obj.get("ts")
+        dt = _ensure_utc(datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))) if isinstance(ts_raw, str) else None
+        return obj["src"], obj["id"], dt
+    except Exception as exc:
+        raise AppError(
+            status_code=422,
+            code="invalid_cursor",
+            message="Question pagination cursor is malformed.",
+            retryable=False,
+        ) from exc
+
+
+def _question_matches_search(item: QuestionBankItemV2, needle_lower: str) -> bool:
+    if needle_lower in item.prompt.lower():
+        return True
+    if item.title and needle_lower in item.title.lower():
+        return True
+    return any(needle_lower in t.lower() for t in item.tags)
+
+
+async def _load_visual_kinds_for_questions(
+    db: DbSessionDep,
+    user_id: str,
+    rows: list[UserQuestion],
+) -> dict[str, StimulusKind]:
+    vis_ids = [r.visual_asset_id for r in rows if r.visual_asset_id]
+    if not vis_ids:
+        return {}
+    pairs = (
+        await db.execute(
+            select(WritingVisualAsset.id, WritingVisualAsset.stimulus_kind).where(
+                WritingVisualAsset.id.in_(vis_ids),
+                WritingVisualAsset.user_id == user_id,
+            )
+        )
+    ).all()
+    return {str(pid): sk for pid, sk in pairs}  # type: ignore[misc]
+
+
+@router.get("/questions", tags=["learning"], response_model=QuestionBankListV2Response | LegacyQuestionBankListV2Response)
 async def list_questions_v2(
-    _ctx: AuthDep,
+    ctx: AuthDep,
+    db: DbSessionDep,
     _rl: RateLimitDep,
-) -> QuestionBankListV2Response:
-    items = [
-        QuestionBankItemV2(
-            question_id=q["question_id"],
-            version=q["version"],
-            skill=q["skill"],
-            task=q["task"],
-            module=q["module"],
-            stimulus_kind=q["stimulus_kind"],
-            prompt=q["prompt"],
-            structured_visual_context=(
-                StructuredVisualContextDTO.model_validate(q["structured_visual_context"])
-                if q["structured_visual_context"]
+    profile: CatalogProfileDep,
+    source: Literal["all", "catalog", "custom"] = Query(default="all"),
+    skill: Literal["writing", "speaking"] | None = Query(default=None),
+    task: str | None = Query(default=None, max_length=32),
+    module: WritingModule | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=256),
+) -> QuestionBankListV2Response | LegacyQuestionBankListV2Response:
+    if profile is None:
+        catalog = QuestionBankListV2Response(items=[_catalog_item_to_dto(item) for item in _CLEAN_ROOM_QUESTION_BANK])
+        return profile_response(profile, LegacyQuestionBankListV2Response, catalog)
+
+    cur_src: Literal["catalog", "custom"] | None = None
+    cur_id: str | None = None
+    cur_ts: datetime | None = None
+    if cursor is not None:
+        cur_src, cur_id, cur_ts = _decode_question_cursor(cursor)
+
+    needle = q.strip().lower() if isinstance(q, str) and q.strip() else None
+    combined: list[QuestionBankItemV2] = []
+
+    if source in {"all", "catalog"} and cur_src != "custom":
+        cat_dtos = [_catalog_item_to_dto(item) for item in _CLEAN_ROOM_QUESTION_BANK]
+        if cur_src == "catalog" and cur_id is not None:
+            passed_cur = False
+            filtered_cat: list[QuestionBankItemV2] = []
+            for dto in cat_dtos:
+                if passed_cur:
+                    filtered_cat.append(dto)
+                elif dto.question_id == cur_id:
+                    passed_cur = True
+            cat_dtos = filtered_cat
+        for dto in cat_dtos:
+            if skill and dto.skill != skill:
+                continue
+            if task and dto.task != task:
+                continue
+            if module and dto.module != module:
+                continue
+            if needle and not _question_matches_search(dto, needle):
+                continue
+            combined.append(dto)
+
+    if source in {"all", "custom"}:
+        stmt = select(UserQuestion).where(UserQuestion.user_id == ctx.user.id)
+        if not include_archived:
+            stmt = stmt.where(UserQuestion.is_archived.is_(False))
+        if skill:
+            stmt = stmt.where(UserQuestion.skill == skill)
+        if task:
+            stmt = stmt.where(UserQuestion.task == task)
+        if module:
+            stmt = stmt.where(UserQuestion.module == module)
+        if cur_src == "custom" and cur_id is not None and cur_ts is not None:
+            stmt = stmt.where(
+                or_(
+                    UserQuestion.created_at < cur_ts,
+                    and_(UserQuestion.created_at == cur_ts, UserQuestion.id < cur_id),
+                )
+            )
+        stmt = stmt.order_by(UserQuestion.created_at.desc(), UserQuestion.id.desc())
+        custom_rows = list((await db.execute(stmt)).scalars().all())
+        vis_kinds = await _load_visual_kinds_for_questions(db, ctx.user.id, custom_rows)
+        for row in custom_rows:
+            dto = _user_question_to_dto(
+                row,
+                visual_stimulus_kind=vis_kinds.get(row.visual_asset_id) if row.visual_asset_id else None,
+            )
+            if needle and not _question_matches_search(dto, needle):
+                continue
+            combined.append(dto)
+
+    has_more = len(combined) > limit
+    page = combined[:limit]
+    next_cursor = (
+        _encode_question_cursor(page[-1].source, page[-1].question_id, page[-1].created_at)
+        if (has_more and page)
+        else None
+    )
+    return QuestionBankListV2Response(items=page, next_cursor=next_cursor, has_more=has_more)
+
+
+@router.post(
+    "/questions",
+    tags=["learning"],
+    response_model=QuestionBankItemV2,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_custom_question_v2(
+    payload: CreateCustomQuestionV2Request,
+    ctx: CsrfAuthDep,
+    db: DbSessionDep,
+    settings: SettingsDep,
+    idempotency_key: IdempotencyKeyDep,
+    _rl: RateLimitDep,
+) -> QuestionBankItemV2:
+    if payload.visual_asset_id is not None:
+        await lock_private_visual_owner(db, ctx.user.id)
+    eff_subtype, eff_stim, norm_spk_ctx, vis_stim_kind = await _validate_custom_question_fields(
+        db,
+        user_id=ctx.user.id,
+        skill=payload.skill,
+        task=payload.task,
+        module=payload.module,
+        task_subtype=payload.task_subtype,
+        gt_letter_context=payload.gt_letter_context,
+        stimulus_source=payload.stimulus_source,
+        approved_stimulus_id=payload.approved_stimulus_id,
+        visual_asset_id=payload.visual_asset_id,
+        structured_visual_context=payload.structured_visual_context,
+        speaking_context=payload.speaking_context,
+    )
+    req_dict = payload.model_dump(mode="json")
+
+    async def _create() -> dict[str, Any]:
+        existing_count = int(
+            (
+                await db.execute(
+                    select(func.count(UserQuestion.id)).where(UserQuestion.user_id == ctx.user.id)
+                )
+            ).scalar_one()
+        )
+        if existing_count >= settings.max_custom_questions_per_user:
+            raise AppError(
+                status_code=422,
+                code="custom_question_limit_reached",
+                message=f"Maximum saved custom questions limit ({settings.max_custom_questions_per_user}) reached.",
+                retryable=False,
+            )
+
+        now = utc_now()
+        qid = uuid7_str()
+        row = UserQuestion(
+            id=qid,
+            user_id=ctx.user.id,
+            title=payload.title,
+            skill=payload.skill,
+            task=payload.task,
+            module=payload.module,
+            task_subtype=eff_subtype,
+            prompt=payload.prompt,
+            gt_letter_context_json=(
+                json.dumps(payload.gt_letter_context.model_dump(mode="json"), ensure_ascii=False)
+                if payload.gt_letter_context is not None
                 else None
             ),
-            provenance=q["provenance"],
+            stimulus_source=eff_stim,
+            approved_stimulus_id=payload.approved_stimulus_id,
+            visual_asset_id=str(payload.visual_asset_id) if payload.visual_asset_id is not None else None,
+            structured_visual_context_json=(
+                json.dumps(payload.structured_visual_context.model_dump(mode="json"), ensure_ascii=False)
+                if payload.structured_visual_context is not None
+                else None
+            ),
+            speaking_context_json=(
+                json.dumps(norm_spk_ctx.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+                if norm_spk_ctx is not None
+                else None
+            ),
+            tags_json=json.dumps(list(payload.tags), ensure_ascii=False),
+            provenance="user_custom",
+            version_num=1,
+            is_archived=False,
+            archived_at=None,
+            created_at=now,
+            updated_at=now,
         )
-        for q in _CLEAN_ROOM_QUESTION_BANK
-    ]
-    return QuestionBankListV2Response(items=items)
+        db.add(row)
+        await db.flush()
+        return _user_question_to_dto(row, visual_stimulus_kind=vis_stim_kind).model_dump(mode="json")
+
+    try:
+        res_dict = await execute_idempotent(
+            session=db,
+            user_id=ctx.user.id,
+            route_key="POST:/api/v2/questions",
+            idempotency_key=idempotency_key,
+            request_payload=req_dict,
+            expected_status=201,
+            action=_create,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return QuestionBankItemV2.model_validate(res_dict)
 
 
-@router.get("/vocabulary", tags=["learning"], response_model=QuestionBankListV2Response)
+@router.get("/questions/{question_id}", tags=["learning"], response_model=QuestionBankItemV2)
+async def get_question_v2(
+    question_id: str,
+    ctx: AuthDep,
+    db: DbSessionDep,
+    _rl: RateLimitDep,
+) -> QuestionBankItemV2:
+    if question_id in _CATALOG_BY_ID:
+        return _catalog_item_to_dto(_CATALOG_BY_ID[question_id])
+    row = (
+        await db.execute(
+            select(UserQuestion).where(
+                UserQuestion.id == question_id,
+                UserQuestion.user_id == ctx.user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError(
+            status_code=404,
+            code="not_found",
+            message="Requested question does not exist or does not belong to the current user.",
+            retryable=False,
+        )
+    vis_kinds = await _load_visual_kinds_for_questions(db, ctx.user.id, [row])
+    return _user_question_to_dto(
+        row,
+        visual_stimulus_kind=vis_kinds.get(row.visual_asset_id) if row.visual_asset_id else None,
+    )
+
+
+@router.patch("/questions/{question_id}", tags=["learning"], response_model=QuestionBankItemV2)
+async def update_custom_question_v2(
+    question_id: str,
+    payload: UpdateCustomQuestionV2Request,
+    ctx: CsrfAuthDep,
+    db: DbSessionDep,
+    idempotency_key: IdempotencyKeyDep,
+    _rl: RateLimitDep,
+) -> QuestionBankItemV2:
+    if question_id in _CATALOG_BY_ID:
+        raise AppError(
+            status_code=403,
+            code="catalog_question_read_only",
+            message="Built-in catalog questions are read-only and cannot be modified.",
+            retryable=False,
+        )
+    req_dict = payload.model_dump(mode="json", exclude_unset=True)
+
+    async def _update() -> dict[str, Any]:
+        row = (
+            await db.execute(
+                select(UserQuestion).where(
+                    UserQuestion.id == question_id,
+                    UserQuestion.user_id == ctx.user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise AppError(
+                status_code=404,
+                code="not_found",
+                message="Requested question does not exist or does not belong to the current user.",
+                retryable=False,
+            )
+
+        fields_set = payload.model_fields_set
+        new_title = payload.title if "title" in fields_set else row.title
+        new_prompt = payload.prompt if ("prompt" in fields_set and payload.prompt is not None) else row.prompt
+        if "prompt" in fields_set and payload.prompt is None:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="prompt cannot be set to null.",
+                retryable=False,
+            )
+        new_subtype = payload.task_subtype if "task_subtype" in fields_set else row.task_subtype
+        new_gt = (
+            payload.gt_letter_context
+            if "gt_letter_context" in fields_set
+            else (
+                GtLetterContextDTO.model_validate(json.loads(row.gt_letter_context_json))
+                if row.gt_letter_context_json
+                else None
+            )
+        )
+        new_stim_src: StimulusSource | None = (
+            payload.stimulus_source
+            if "stimulus_source" in fields_set
+            else (
+                row.stimulus_source  # type: ignore[assignment]
+                if row.stimulus_source in {"none", "approved_dataset", "private_upload", "structured_inline"}
+                else None
+            )
+        )
+        new_approved = (
+            payload.approved_stimulus_id if "approved_stimulus_id" in fields_set else row.approved_stimulus_id
+        )
+        new_vis_id = (
+            payload.visual_asset_id
+            if "visual_asset_id" in fields_set
+            else (UUID(row.visual_asset_id) if row.visual_asset_id else None)
+        )
+        new_struct_ctx = (
+            payload.structured_visual_context
+            if "structured_visual_context" in fields_set
+            else (
+                StructuredVisualContextDTO.model_validate(json.loads(row.structured_visual_context_json))
+                if row.structured_visual_context_json
+                else None
+            )
+        )
+        if "speaking_context" in fields_set:
+            new_spk_in = payload.speaking_context
+        elif row.speaking_context_json:
+            new_spk_in = SpeakingQuestionContextInputV2.model_validate(json.loads(row.speaking_context_json))
+        else:
+            new_spk_in = None
+
+        eff_subtype, eff_stim, norm_spk_ctx, vis_stim_kind = await _validate_custom_question_fields(
+            db,
+            user_id=ctx.user.id,
+            skill="speaking" if row.skill == "speaking" else "writing",
+            task=row.task,
+            module=row.module if row.module in {"academic", "general_training"} else None,  # type: ignore[arg-type]
+            task_subtype=new_subtype,
+            gt_letter_context=new_gt,
+            stimulus_source=new_stim_src,
+            approved_stimulus_id=new_approved,
+            visual_asset_id=new_vis_id,
+            structured_visual_context=new_struct_ctx,
+            speaking_context=new_spk_in,
+        )
+
+        now = utc_now()
+        row.title = new_title
+        row.prompt = new_prompt
+        row.task_subtype = eff_subtype
+        row.gt_letter_context_json = (
+            json.dumps(new_gt.model_dump(mode="json"), ensure_ascii=False) if new_gt is not None else None
+        )
+        row.stimulus_source = eff_stim
+        row.approved_stimulus_id = new_approved
+        row.visual_asset_id = str(new_vis_id) if new_vis_id is not None else None
+        row.structured_visual_context_json = (
+            json.dumps(new_struct_ctx.model_dump(mode="json"), ensure_ascii=False)
+            if new_struct_ctx is not None
+            else None
+        )
+        row.speaking_context_json = (
+            json.dumps(norm_spk_ctx.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+            if norm_spk_ctx is not None
+            else None
+        )
+        if "tags" in fields_set and payload.tags is not None:
+            row.tags_json = json.dumps(list(payload.tags), ensure_ascii=False)
+        if "is_archived" in fields_set and payload.is_archived is not None:
+            if payload.is_archived and not row.is_archived:
+                row.is_archived = True
+                row.archived_at = now
+            elif not payload.is_archived and row.is_archived:
+                row.is_archived = False
+                row.archived_at = None
+        row.version_num = int(row.version_num) + 1
+        row.updated_at = now
+        await db.flush()
+        return _user_question_to_dto(row, visual_stimulus_kind=vis_stim_kind).model_dump(mode="json")
+
+    try:
+        # Skill, task and module are immutable. The mutable fields are read under the visual lock.
+        if await db.scalar(
+            select(UserQuestion.id).where(
+                UserQuestion.id == question_id,
+                UserQuestion.user_id == ctx.user.id,
+                UserQuestion.skill == "writing",
+                UserQuestion.task == "task1",
+                UserQuestion.module == "academic",
+            )
+        ):
+            await lock_private_visual_owner(db, ctx.user.id)
+        res_dict = await execute_idempotent(
+            session=db,
+            user_id=ctx.user.id,
+            route_key=f"PATCH:/api/v2/questions/{question_id}",
+            idempotency_key=idempotency_key,
+            request_payload=req_dict,
+            expected_status=200,
+            action=_update,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return QuestionBankItemV2.model_validate(res_dict)
+
+
+@router.delete("/questions/{question_id}", tags=["learning"], response_model=DeleteQuestionV2Response)
+async def delete_custom_question_v2(
+    question_id: str,
+    ctx: CsrfAuthDep,
+    db: DbSessionDep,
+    _rl: RateLimitDep,
+) -> DeleteQuestionV2Response:
+    if question_id in _CATALOG_BY_ID:
+        raise AppError(
+            status_code=403,
+            code="catalog_question_read_only",
+            message="Built-in catalog questions are read-only and cannot be deleted.",
+            retryable=False,
+        )
+    row = (
+        await db.execute(
+            select(UserQuestion).where(
+                UserQuestion.id == question_id,
+                UserQuestion.user_id == ctx.user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError(
+            status_code=404,
+            code="not_found",
+            message="Requested question does not exist or does not belong to the current user.",
+            retryable=False,
+        )
+
+    qid_str = row.id
+    now = utc_now()
+    try:
+        # Detach FK references cleanly across SQLite & PG while leaving prompt_snapshot_json & media binaries 100% intact!
+        await db.execute(
+            update(Submission)
+            .where(Submission.custom_question_id == qid_str)
+            .values(custom_question_id=None)
+        )
+        await db.execute(
+            update(SpeakingAudioArtifact)
+            .where(SpeakingAudioArtifact.custom_question_id == qid_str)
+            .values(custom_question_id=None)
+        )
+        await db.delete(row)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return DeleteQuestionV2Response(question_id=UUID(qid_str), deleted=True, deleted_at=now)
+
+
+@router.get("/vocabulary", tags=["learning"], response_model=QuestionBankListV2Response | LegacyQuestionBankListV2Response)
 async def list_vocabulary_v2(
     _ctx: AuthDep,
     settings: SettingsDep,
     _rl: RateLimitDep,
-) -> QuestionBankListV2Response:
+    profile: ApiProfileDep,
+) -> QuestionBankListV2Response | LegacyQuestionBankListV2Response:
     if not settings.enable_learning_features:
         raise AppError(
             status_code=503,
@@ -1726,7 +2803,7 @@ async def list_vocabulary_v2(
             message="Feature 'learning.vocab_export' is currently disabled by policy (ENABLE_LEARNING_FEATURES=false).",
             retryable=False,
         )
-    return QuestionBankListV2Response(items=[])
+    return profile_response(profile, LegacyQuestionBankListV2Response, QuestionBankListV2Response(items=[]))
 
 
 @router.get("/admin/providers", tags=["admin"], response_model=AdminProvidersV2Response)
@@ -1804,7 +2881,7 @@ def _require_privacy_enabled(settings: SettingsDep) -> None:
         )
 
 
-@router.post("/privacy/export", tags=["privacy"], response_model=PrivacyExportV2Response)
+@router.post("/privacy/export", tags=["privacy"], response_model=PrivacyExportV2Response | LegacyPrivacyExportV2Response)
 async def export_privacy_data_v2(
     request: Request,
     response: Response,
@@ -1813,8 +2890,9 @@ async def export_privacy_data_v2(
     settings: SettingsDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
     include_media: Annotated[bool, Query()] = False,
-) -> PrivacyExportV2Response:
+) -> PrivacyExportV2Response | LegacyPrivacyExportV2Response:
     _require_privacy_enabled(settings)
 
     wants_full_media = bool(include_media)
@@ -1853,7 +2931,9 @@ async def export_privacy_data_v2(
         prefs = await _get_or_default_preferences(db, ctx.user)
         subs = (
             await db.execute(
-                select(Submission).where(Submission.user_id == ctx.user.id).order_by(Submission.created_at.desc())
+                select(Submission)
+                .where(Submission.user_id == ctx.user.id, *_submission_visibility(profile))
+                .order_by(Submission.created_at.desc())
             )
         ).scalars().all()
         sub_dtos = [_build_submission_snapshot(s) for s in subs]
@@ -1862,7 +2942,7 @@ async def export_privacy_data_v2(
             await db.execute(
                 select(Assessment, Submission)
                 .join(Submission, Submission.id == Assessment.submission_id)
-                .where(Assessment.user_id == ctx.user.id)
+                .where(Assessment.user_id == ctx.user.id, *_submission_visibility(profile))
                 .order_by(Assessment.created_at.desc())
             )
         ).all()
@@ -1889,6 +2969,11 @@ async def export_privacy_data_v2(
                     job_state=(job.state if job else "queued"),  # type: ignore[arg-type]
                     quality=ass.quality,  # type: ignore[arg-type]
                     overall_estimate=ass.overall_estimate,
+                    prompt_title=_extract_prompt_title(sub),
+                    assessment_scope=sub.assessment_scope,  # type: ignore[arg-type]
+                    question_source=sub.question_source,  # type: ignore[arg-type]
+                    custom_question_id=UUID(sub.custom_question_id) if sub.custom_question_id else None,
+                    question_item_id=sub.question_item_id,
                     created_at=_ensure_utc(ass.created_at),
                     materialized_at=_ensure_utc(ass.materialized_at) if ass.materialized_at else None,
                 )
@@ -1896,7 +2981,11 @@ async def export_privacy_data_v2(
 
         disps = (
             await db.execute(
-                select(Dispute).where(Dispute.user_id == ctx.user.id).order_by(Dispute.created_at.desc())
+                select(Dispute)
+                .join(Assessment, Assessment.id == Dispute.assessment_id)
+                .join(Submission, Submission.id == Assessment.submission_id)
+                .where(Dispute.user_id == ctx.user.id, *_submission_visibility(profile))
+                .order_by(Dispute.created_at.desc())
             )
         ).scalars().all()
         disp_dtos = [
@@ -1925,6 +3014,28 @@ async def export_privacy_data_v2(
             )
         ).scalars().all()
         byok_dtos = [await _build_byok_response(db, b) for b in byok_rows]
+
+        uq_dtos: list[QuestionBankItemV2] = []
+        if profile is not None:
+            uq_rows = list(
+                (
+                    await db.execute(
+                        select(UserQuestion)
+                        .where(UserQuestion.user_id == ctx.user.id)
+                        .order_by(UserQuestion.created_at.desc(), UserQuestion.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            uq_vis_kinds = await _load_visual_kinds_for_questions(db, ctx.user.id, uq_rows)
+            uq_dtos = [
+                _user_question_to_dto(
+                    uq,
+                    visual_stimulus_kind=uq_vis_kinds.get(uq.visual_asset_id) if uq.visual_asset_id else None,
+                )
+                for uq in uq_rows
+            ]
 
         excluded_visual_assets_count = int(
             (
@@ -1956,6 +3067,7 @@ async def export_privacy_data_v2(
                         "submissions_count": len(sub_dtos),
                         "assessments_count": len(ass_dtos),
                         "disputes_count": len(disp_dtos),
+                        "custom_questions_count": len(uq_dtos),
                         "byok_connections_count": len(byok_dtos),
                         "excluded_visual_assets_count": excluded_visual_assets_count,
                         "excluded_audio_artifacts_count": excluded_audio_artifacts_count,
@@ -1972,10 +3084,12 @@ async def export_privacy_data_v2(
             submissions_count=len(sub_dtos),
             assessments_count=len(ass_dtos),
             disputes_count=len(disp_dtos),
+            custom_questions_count=len(uq_dtos),
             byok_connections_masked=byok_dtos,
             submissions=sub_dtos,
             assessments=ass_dtos,
             disputes=disp_dtos,
+            custom_questions=uq_dtos,
         )
         return resp.model_dump(mode="json")
 
@@ -1985,7 +3099,7 @@ async def export_privacy_data_v2(
             user_id=ctx.user.id,
             route_key="POST:/api/v2/privacy/export",
             idempotency_key=idempotency_key,
-            request_payload={"action": "privacy_export", "export_scope": "metadata_only"},
+            request_payload=profile_request_payload(profile, {"action": "privacy_export", "export_scope": "metadata_only"}),
             expected_status=200,
             action=_export,
         )
@@ -1996,7 +3110,7 @@ async def export_privacy_data_v2(
     response.headers["X-Privacy-Export-Scope"] = "metadata_only"
     response.headers["X-Privacy-Includes-Media"] = "false"
     response.headers["X-Privacy-Full-Media-Archive-Supported"] = "false"
-    return PrivacyExportV2Response.model_validate(res)
+    return profile_response(profile, LegacyPrivacyExportV2Response, PrivacyExportV2Response.model_validate(res))
 
 
 @router.post("/privacy/delete", tags=["privacy"], response_model=PrivacyDeleteReceiptV2Response)
@@ -2023,6 +3137,7 @@ async def delete_privacy_account_v2(
     now = utc_now()
     uid = user_row.id
     uid_sha = sha256_hex(uid)
+    await lock_private_visual_owner(db, uid)
 
     # 1. Collect private visual & audio file paths BEFORE cascade deleting DB rows
     vis_rows = (
@@ -2074,7 +3189,8 @@ async def delete_privacy_account_v2(
     )
     cancelled_jobs = int(cancelled_res.rowcount or 0)
 
-    # 3. Delete User (cascades sessions, preferences, submissions, assessments, disputes, BYOK, quota ledgers, idempotency)
+    # 3. Delete User & explicit owned UserQuestion rows (ensuring SQLite + PG cascade parity)
+    await db.execute(delete(UserQuestion).where(UserQuestion.user_id == uid))
     await db.delete(user_row)
     await db.flush()
 

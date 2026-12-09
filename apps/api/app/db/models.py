@@ -154,12 +154,21 @@ class Submission(Base):
             "module IS NULL OR module IN ('academic', 'general_training')",
             name="submission_module_valid",
         ),
+        CheckConstraint(
+            "assessment_scope IS NULL OR assessment_scope IN ('single_question', 'single_part', 'full_task', 'full_speaking')",
+            name="submission_assessment_scope_valid",
+        ),
+        CheckConstraint(
+            "question_source IS NULL OR question_source IN ('catalog', 'custom_saved', 'custom_inline')",
+            name="submission_question_source_valid",
+        ),
         CheckConstraint("length(prompt) >= 1 AND length(prompt) <= 4000", name="prompt_len"),
         CheckConstraint("length(answer) >= 1 AND length(answer) <= 30000", name="answer_len"),
         CheckConstraint("answer_code_points >= 1", name="answer_cp_positive"),
         Index("ix_submissions_user_id", "user_id"),
         Index("ix_submissions_visual_asset_id", "visual_asset_id"),
         Index("ix_submissions_byok_connection_id", "byok_connection_id"),
+        Index("ix_submissions_custom_question_id", "custom_question_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
@@ -194,6 +203,13 @@ class Submission(Base):
         String(36), ForeignKey("byok_connections.id", ondelete="SET NULL"), nullable=True
     )
     session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assessment_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    question_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_question_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_questions.id", ondelete="SET NULL"), nullable=True
+    )
+    question_item_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_snapshot_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -230,6 +246,7 @@ class Assessment(Base):
     version_calibration: Mapped[str | None] = mapped_column(Text, nullable=True)
     speaking_transcript_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     visual_grounding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_source_evidence_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     model_runs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     materialized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -685,6 +702,7 @@ class SpeakingAudioArtifact(Base):
             name="audio_artifact_pa_mode_valid",
         ),
         Index("ix_speaking_audio_artifacts_user_id", "user_id"),
+        Index("ix_speaking_audio_artifacts_custom_question_id", "custom_question_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
@@ -707,8 +725,68 @@ class SpeakingAudioArtifact(Base):
     pa_short_audio_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pa_mode_supported: Mapped[str] = mapped_column(Text, nullable=False, default="ineligible")
     pa_ineligible_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_question_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_questions.id", ondelete="SET NULL"), nullable=True
+    )
+    question_item_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    question_text_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    single_question_binding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     retention_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserQuestion(Base):
+    __tablename__ = "user_questions"
+    __table_args__ = (
+        CheckConstraint(
+            "title IS NULL OR (length(title) >= 1 AND length(title) <= 200)",
+            name="uq_title_len",
+        ),
+        CheckConstraint("skill IN ('writing', 'speaking')", name="uq_skill_valid"),
+        CheckConstraint(
+            "task IN ('task1', 'task2', 'part1', 'part2', 'part3', 'speaking_full')",
+            name="uq_task_valid",
+        ),
+        CheckConstraint(
+            "module IS NULL OR module IN ('academic', 'general_training')",
+            name="uq_module_valid",
+        ),
+        CheckConstraint("length(prompt) >= 1 AND length(prompt) <= 4000", name="uq_prompt_len"),
+        CheckConstraint(
+            "stimulus_source IS NULL OR stimulus_source IN ('none', 'approved_dataset', 'private_upload', 'structured_inline')",
+            name="uq_stimulus_source_valid",
+        ),
+        CheckConstraint("version_num >= 1", name="uq_version_num_pos"),
+        Index("ix_user_questions_user_id", "user_id"),
+        Index("ix_user_questions_user_skill_task_archived", "user_id", "skill", "task", "is_archived"),
+        Index("ix_user_questions_visual_asset_id", "visual_asset_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid7_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skill: Mapped[str] = mapped_column(Text, nullable=False)
+    task: Mapped[str] = mapped_column(Text, nullable=False)
+    module: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task_subtype: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    gt_letter_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stimulus_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_stimulus_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_asset_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("writing_visual_assets.id", ondelete="SET NULL"), nullable=True
+    )
+    structured_visual_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    speaking_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    provenance: Mapped[str] = mapped_column(Text, nullable=False, default="user_custom")
+    version_num: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
 
 
 class WritingComposite(Base):

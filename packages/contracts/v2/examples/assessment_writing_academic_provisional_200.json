@@ -74,11 +74,11 @@
   ],
   "speaking_transcript": null,
   "visual_grounding": {
-    "stimulus_source": "private_upload",
-    "visual_asset_id": "0193a5f0-4b10-7c20-9a11-001122334455",
-    "approved_stimulus_id": null,
+    "stimulus_source": "approved_dataset",
+    "visual_asset_id": null,
+    "approved_stimulus_id": "acad-solar-bar-2018-2024-v1",
     "grounding_status": "grounded",
-    "extraction_provenance": "structured_visual_context+asset_sha256_verified",
+    "extraction_provenance": "approved_dataset:acad-solar-bar-2018-2024-v1; synthetic_input; not an accuracy measurement",
     "verified_facts_count": 3
   },
   "limitations": [

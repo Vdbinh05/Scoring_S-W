@@ -1,0 +1,24 @@
+{
+  "title": "Urban Cycling Trends",
+  "skill": "speaking",
+  "task": "part1",
+  "prompt": "[synthetic_input; not an accuracy measurement] Part 1 custom practice set about daily transport.",
+  "speaking_context": {
+    "questions": [
+      {
+        "question_item_id": "q1",
+        "position": 1,
+        "text": "[synthetic_input; not an accuracy measurement] How do you usually travel to work or school?"
+      },
+      {
+        "question_item_id": "q2",
+        "position": 2,
+        "text": "[synthetic_input; not an accuracy measurement] Would you prefer cycling if safer bike lanes existed?"
+      }
+    ]
+  },
+  "tags": [
+    "transport",
+    "part1"
+  ]
+}

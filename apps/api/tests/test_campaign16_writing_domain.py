@@ -337,7 +337,7 @@ async def test_approved_stimuli_visual_grounding_and_gt_everyday_noun_isolation(
     assert scored_none.overall_estimate is None
     assert next(c for c in scored_none.criteria if c.code == "TA").band is None
 
-    # 3. Private upload: unverified without consent/extractor vs grounded via DeterministicVisualFixtureExtractor
+    # 3. A private upload has no verified facts, including with hash-bound caller notes or the fixture.
     png_bytes = synthesize_minimal_png(80, 60)
     png_meta = inspect_and_validate_image_bytes(png_bytes, "image/png")
     vis_id = uuid7_str()
@@ -408,9 +408,9 @@ async def test_approved_stimuli_visual_grounding_and_gt_everyday_noun_isolation(
         consent_cloud_image=False,
         extractor=None,
     )
-    assert res_priv_inline.grounding_status == "grounded"
-    assert res_priv_inline.extraction_provenance == "structured_visual_context+asset_sha256_verified"
-    assert res_priv_inline.verified_facts_count == 1
+    assert res_priv_inline.grounding_status == "unverified_incomplete"
+    assert res_priv_inline.verified_facts_count == 0
+    assert res_priv_inline.grounded_source_block is None
 
     fix_ext = DeterministicVisualFixtureExtractor(enable_deterministic_fixture_examiner=True)
     res_fix = await resolve_writing_visual_grounding(

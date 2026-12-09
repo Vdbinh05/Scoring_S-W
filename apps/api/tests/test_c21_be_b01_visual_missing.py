@@ -247,7 +247,7 @@ async def test_c21_be_b01_v2_academic_grounded_visual_positive_control(tmp_path:
                 "mode": "daily",
                 "stimulus_source": "approved_dataset",
                 "approved_stimulus_id": approved_id,
-                "prompt": f"[{SYNTH}] Summarise the approved chart covering stage 1, stage 2 and stage 3.",
+                "prompt": f"[{SYNTH}] Summarise the registered bar chart.",
                 "answer": sample_answer,
                 "consent": {"cloud_text": False, "cloud_image": False},
             }

@@ -1,20 +1,15 @@
 """Campaign 21-LQ T07 (`C20-BE-B02` P1) regression tests for Academic Task 1 stimulus provenance.
 
 Verifies:
-1. Blank PNG + unrelated caller-supplied `structured_visual_context` (unbound to the uploaded asset
+1. Private PNG + unrelated caller-supplied `structured_visual_context` (unbound to the uploaded asset
    SHA-256 or mismatched hash/kind) MUST NOT become `grounded`, MUST report `verified_facts_count == 0`,
    and MUST withhold `TA=None` and `overall_estimate=None` (`quality="incomplete"`).
 2. Hash-derived / synthetic `DeterministicVisualFixtureExtractor` facts MUST remain explicitly labeled
    synthetic/unverified (`grounding_status="unverified_incomplete"`, `verified_facts_count == 0`,
    `TA=None`, `overall_estimate=None`) and NEVER counted as verified facts yielding provisional TA.
-3. Positive controls:
-   - Registered authorized stimulus (`approved_dataset`) yields `grounded`, `verified_facts_count >= 1`,
-     and non-null provisional `TA` / `overall_estimate`.
-   - `private_upload` with `structured_visual_context` cryptographically bound to the exact verified
-     uploaded asset SHA-256 + matching `stimulus_kind` yields `grounded`, `verified_facts_count >= 1`,
-     and non-null provisional `TA` / `overall_estimate`.
-   - Real (non-fixture) cloud multimodal vision extractor (`MockTransport`, `consent_cloud_image=True`)
-     yields `grounded`, `verified_facts_count >= 1`, and non-null provisional `TA` / `overall_estimate`.
+3. A registered approved stimulus yields verified facts and non-null provisional `TA` / `overall_estimate`.
+   C22R-F05 requires independent evidence even with an exact asset hash and matching kind, and skips cloud
+   extraction when that evidence is unavailable for a private upload.
 4. Legacy v1 entrypoint (`execute_blind_task1_scoring`) remains unchanged.
 """
 from __future__ import annotations
@@ -102,13 +97,12 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
     tmp_path: Path,
 ) -> None:
     """C20-BE-B02 P1:
-    - Blank PNG + unrelated caller-supplied `structured_visual_context` MUST NOT become grounded
+    - An upload + unrelated caller-supplied `structured_visual_context` MUST NOT become grounded
       or produce verified facts / non-null TA / overall.
-    - Blank PNG + `DeterministicVisualFixtureExtractor` hash-derived synthetic facts MUST stay
+    - An upload + `DeterministicVisualFixtureExtractor` hash-derived synthetic facts MUST stay
       unverified (`verified_facts_count == 0`, `TA=None`, `overall_estimate=None`) with synthetic
       provenance preserved.
-    - Positive controls: registered `approved_dataset` AND exact-hash-bound `structured_visual_context`
-      DO yield grounded provisional TA/overall.
+    - Registered `approved_dataset` remains grounded and produces provisional TA/overall.
     """
     dsn = f"sqlite+aiosqlite:///{(tmp_path / 'c21_be_b02.sqlite3').as_posix()}"
     cfg = Settings(
@@ -137,8 +131,8 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
             f"{approved_ctx.facts[0]} "
             "Clear paragraph cohesion and grammatical accuracy are demonstrated throughout."
         )
-        blank_png = synthesize_minimal_png(32, 32)
-        png_meta = inspect_and_validate_image_bytes(blank_png, "image/png")
+        synthetic_png = synthesize_minimal_png(32, 32)
+        png_meta = inspect_and_validate_image_bytes(synthetic_png, "image/png")
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -155,7 +149,7 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
 
             up = await client.post(
                 "/api/v2/writing/visual-assets",
-                files={"file": ("blank-synthetic.png", blank_png, "image/png")},
+                files={"file": ("synthetic.png", synthetic_png, "image/png")},
                 data={"metadata_json": json.dumps({"stimulus_kind": "bar_chart"})},
                 headers=_csrf_headers(csrf),
             )
@@ -198,7 +192,7 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
             assert crit_unrel["LR"] is not None
             assert crit_unrel["GRA"] is not None
 
-            # 2. Blank PNG + DeterministicVisualFixtureExtractor -> synthetic/unverified, 0 verified facts, TA=None, overall=None
+            # 2. A synthetic extractor keeps its provenance and produces no verified facts or scores.
             res_fixture = await _submit_and_score_v2(
                 client,
                 worker,
@@ -227,7 +221,7 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
             assert crit_fix["LR"] is not None
             assert crit_fix["GRA"] is not None
 
-            # 3a. Positive control: exact uploaded asset SHA-256 bound structured context -> grounded provisional TA/overall
+            # 3a. An exact SHA-256 identifies the uploaded bytes but cannot corroborate caller facts.
             bound_ctx = {
                 "stimulus_kind": "bar_chart",
                 "title": "Verified Asset-Bound Bar Chart",
@@ -252,12 +246,13 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
                 },
             )
             vg_bound = res_bound["visual_grounding"]
-            assert vg_bound["grounding_status"] == "grounded", vg_bound
-            assert vg_bound["verified_facts_count"] == 1, vg_bound
+            assert vg_bound["grounding_status"] == "unverified_incomplete", vg_bound
+            assert vg_bound["verified_facts_count"] == 0, vg_bound
             crit_bound = {c["code"]: c["band"] for c in res_bound["criteria"]}
-            assert res_bound["quality"] == "provisional"
-            assert res_bound["overall_estimate"] is not None
-            assert crit_bound["TA"] is not None
+            assert res_bound["quality"] == "incomplete"
+            assert res_bound["overall_estimate"] is None
+            assert crit_bound["TA"] is None
+            assert all(crit_bound[code] is not None for code in ("CC", "LR", "GRA"))
 
             # 3b. Positive control: registered authorized approved_dataset -> grounded provisional TA/overall
             res_approved = await _submit_and_score_v2(
@@ -290,9 +285,7 @@ async def test_c21_be_b02_blank_png_unrelated_structured_context_and_fixture_ext
 
 @pytest.mark.unit
 async def test_c21_be_b02_domain_provenance_binding_fixture_cloud_and_v1_preserved(tmp_path: Path) -> None:
-    """Domain-level verification of provenance binding, fixture labeling, real cloud extractor
-    positive control (MockTransport), and legacy v1 preservation.
-    """
+    """Verify inline provenance, fixture labeling, private cloud dispatch gating, and legacy v1."""
     png_bytes = synthesize_minimal_png(64, 48)
     png_meta = inspect_and_validate_image_bytes(png_bytes, "image/png")
     vis_id = uuid7_str()
@@ -362,9 +355,11 @@ async def test_c21_be_b02_domain_provenance_binding_fixture_cloud_and_v1_preserv
     assert res_fix.extraction_provenance == FIXTURE_VISION_PROVENANCE
     assert res_fix.model_run is not None and res_fix.model_run.role == "visual_extractor"
 
-    # Real (non-fixture) cloud multimodal vision extractor with MockTransport & consent_cloud_image=True -> grounded
+    # Cloud image consent alone cannot make facts verifiable.
+    cloud_calls = []
+
     def _mock_vision(req: httpx.Request) -> httpx.Response:
-        del req
+        cloud_calls.append(req)
         content = json.dumps(
             {
                 "stimulus_kind": "bar_chart",
@@ -395,9 +390,10 @@ async def test_c21_be_b02_domain_provenance_binding_fixture_cloud_and_v1_preserv
         consent_cloud_image=True,
         extractor=cloud_ext,
     )
-    assert res_cloud.grounding_status == "grounded"
-    assert res_cloud.verified_facts_count == 2
-    assert res_cloud.model_run is not None and res_cloud.model_run.role == "visual_extractor"
+    assert res_cloud.grounding_status == "unverified_incomplete"
+    assert res_cloud.verified_facts_count == 0
+    assert res_cloud.model_run is None
+    assert cloud_calls == []
 
     # Legacy v1 entrypoint unchanged
     v1_res = await execute_blind_task1_scoring(

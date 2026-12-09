@@ -1,0 +1,24 @@
+{
+  "task": "part2",
+  "mode": "daily",
+  "assessment_scope": "single_part",
+  "prompt_title": "Memorable Library Visit",
+  "parts": [
+    {
+      "part": "part2",
+      "prompt": "[synthetic_input; not an accuracy measurement] Describe a public library you visited recently.",
+      "cue_card_topic": "[synthetic_input; not an accuracy measurement] Describe a public library you visited recently.",
+      "cue_card_bullets": [
+        "where it was located",
+        "why you went there",
+        "what you noticed about the space"
+      ],
+      "preparation_seconds": 60,
+      "audio_artifact_id": "01955c6e-0001-7000-8000-000000000225"
+    }
+  ],
+  "consent": {
+    "cloud_text": false,
+    "cloud_audio": false
+  }
+}

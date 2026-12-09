@@ -202,13 +202,13 @@ async def test_c14_be01_pg_alembic_fresh_0003_upgrade_legacy_0004_downgrade_and_
             ).scalar_one()
             assert int(col_len) >= 128
 
-        # 2b. Upgrade 0004 -> head (0005_sw_api_v2_verticals)
+        # 2b. Upgrade 0004 -> head (0008_c22_visual_evidence)
         r_head = await asyncio.to_thread(_run_alembic, pg_url, "upgrade", "head")
         assert r_head.returncode == 0, f"0004->head failed: {r_head.stderr}"
 
         async with engine.connect() as conn:
             ver_num = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert ver_num == "0005_sw_api_v2_verticals"
+            assert ver_num == "0008_c22_visual_evidence"
 
         # Verify synthetic rows preserved + new speech_stt_audio meter accepted
         async with factory() as db, db.begin():

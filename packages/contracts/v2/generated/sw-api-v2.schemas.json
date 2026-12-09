@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sw-api-v2:schemas",
   "contract_version": "sw-api-v2",
-  "openapi_sha256": "5d08067e8b7ee2ba8682705a0526f662d7b5b888a8a58f1b2b54d0ed3a3c71e8",
+  "openapi_sha256": "23d0f3627aa564febcb361f9e100c168a1bae0e2acbae2d111591ac9ddaf33fd",
   "components": {
     "schemas": {
       "LocaleCode": {
@@ -3240,6 +3240,2426 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorBodyDTO"
+          }
+        }
+      },
+      "CustomPracticeAssessmentHistoryItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assessment_id",
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "job_state",
+          "quality",
+          "overall_estimate",
+          "created_at"
+        ],
+        "properties": {
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "protocol_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentQuality"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "materialized_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "prompt_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeAssessmentHistoryListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeAssessmentHistoryItemV2"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssessmentScope": {
+        "type": "string",
+        "enum": [
+          "single_question",
+          "single_part",
+          "full_task",
+          "full_speaking"
+        ]
+      },
+      "CustomPracticeAssessmentV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assessment_id",
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "quality",
+          "overall_estimate",
+          "is_four_skill_ielts_overall",
+          "criteria",
+          "evidence",
+          "limitations",
+          "versions",
+          "model_runs",
+          "created_at",
+          "materialized_at"
+        ],
+        "properties": {
+          "assessment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/AssessmentQuality"
+          },
+          "overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "is_four_skill_ielts_overall": {
+            "type": "boolean",
+            "const": false,
+            "enum": [
+              false
+            ]
+          },
+          "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CriterionEvaluation"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItemV2"
+            }
+          },
+          "speaking_transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakingTranscriptBundleDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisualGroundingSummaryDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/LimitationItem"
+            }
+          },
+          "versions": {
+            "$ref": "#/components/schemas/AssessmentVersions"
+          },
+          "model_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRunProvenanceDTO"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "materialized_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptSnapshotV2DTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeAudioArtifactV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audio_artifact_id",
+          "owner_user_id",
+          "part",
+          "question_version",
+          "source_recording",
+          "media_type",
+          "byte_length",
+          "sha256",
+          "duration_ms",
+          "duration_verified",
+          "pa_short_audio_eligible",
+          "pa_mode_supported",
+          "created_at"
+        ],
+        "properties": {
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "question_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "question_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "source_recording": {
+            "type": "string",
+            "enum": [
+              "microphone_live",
+              "file_upload",
+              "synthetic_fixture"
+            ]
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "audio/wav",
+              "audio/ogg",
+              "audio/webm",
+              "audio/flac",
+              "audio/mpeg"
+            ]
+          },
+          "codec_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "byte_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 26214400
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "duration_verified": {
+            "type": "boolean"
+          },
+          "sample_rate_hz": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "channels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "pa_short_audio_eligible": {
+            "type": "boolean"
+          },
+          "pa_mode_supported": {
+            "type": "string",
+            "enum": [
+              "short_rest",
+              "chunked_unscripted_rest_gated",
+              "ineligible"
+            ]
+          },
+          "pa_ineligible_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "retention_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_text_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CreateCustomQuestionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skill",
+          "task",
+          "prompt"
+        ],
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "enum": [
+              "task1",
+              "task2",
+              "part1",
+              "part2",
+              "part3",
+              "speaking_full"
+            ]
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gt_letter",
+                  "academic_visual_report",
+                  "academic_essay",
+                  "gt_essay"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_stimulus_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaking_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakingQuestionContextInputV2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        }
+      },
+      "CustomPracticeCreateSpeakingSubmissionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "mode",
+          "parts",
+          "consent"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/SpeakingTask"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeSpeakingSubmissionPartV2"
+            }
+          },
+          "consent": {
+            "$ref": "#/components/schemas/SpeakingConsentV2"
+          },
+          "byok_connection_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocaleCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "single_question",
+                  "single_part",
+                  "full_speaking"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeCreateWritingSubmissionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "module",
+          "task",
+          "task_subtype",
+          "mode",
+          "answer",
+          "consent"
+        ],
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/WritingModule"
+          },
+          "task": {
+            "type": "string",
+            "enum": [
+              "task1",
+              "task2"
+            ]
+          },
+          "task_subtype": {
+            "type": "string",
+            "enum": [
+              "gt_letter",
+              "academic_visual_report",
+              "academic_essay",
+              "gt_essay"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "prompt_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30000
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "$ref": "#/components/schemas/StimulusSource"
+          },
+          "approved_stimulus_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "visual_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "consent": {
+            "$ref": "#/components/schemas/WritingConsentV2"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocaleCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_prompt_transcription_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DeleteQuestionV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "deleted",
+          "deleted_at"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deleted": {
+            "const": true
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CustomPracticePrivacyExportV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "export_receipt_id",
+          "exported_at",
+          "user",
+          "preferences",
+          "submissions_count",
+          "assessments_count",
+          "disputes_count",
+          "byok_connections_masked",
+          "submissions",
+          "assessments",
+          "disputes"
+        ],
+        "properties": {
+          "export_receipt_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummaryV2"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UserPreferencesDTO"
+          },
+          "submissions_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "assessments_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disputes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byok_connections_masked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ByokConnectionV2Response"
+            }
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeSubmissionSnapshotV2Response"
+            }
+          },
+          "assessments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeAssessmentHistoryItemV2"
+            }
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisputeMetadataItem"
+            }
+          },
+          "custom_questions_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "custom_questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeQuestionBankItemV2"
+            }
+          }
+        }
+      },
+      "PromptSnapshotV2DTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_source",
+          "skill",
+          "task",
+          "prompt"
+        ],
+        "properties": {
+          "question_source": {
+            "$ref": "#/components/schemas/QuestionSource"
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "prompt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_stimulus_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_mime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/webp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_stimulus_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_prompt_transcription_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingQuestionItemV2"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topic_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_bullets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaking_parts": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingPromptSnapshotPartV2DTO"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeQuestionBankItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "version",
+          "skill",
+          "task",
+          "prompt",
+          "provenance"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "custom"
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_stimulus_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaking_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakingQuestionContextV2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version_num": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "is_archived": {
+            "type": "boolean"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeQuestionBankListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeQuestionBankItemV2"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QuestionSource": {
+        "type": "string",
+        "enum": [
+          "catalog",
+          "custom_saved",
+          "custom_inline"
+        ]
+      },
+      "SpeakingPromptSnapshotPartV2DTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "prompt",
+          "audio_artifact_id",
+          "audio_artifact_sha256",
+          "question_text_sha256"
+        ],
+        "properties": {
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingQuestionItemV2"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topic_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_bullets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "audio_artifact_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "question_text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "SpeakingQuestionContextInputV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "questions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingQuestionItemInputV2"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topic_context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_bullets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SpeakingQuestionContextV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "questions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingQuestionItemV2"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topic_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_bullets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SpeakingQuestionItemInputV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "position",
+          "text"
+        ],
+        "properties": {
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      },
+      "SpeakingQuestionItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_item_id",
+          "position",
+          "text"
+        ],
+        "properties": {
+          "question_item_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      },
+      "CustomPracticeSpeakingSubmissionPartV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "audio_artifact_id"
+        ],
+        "properties": {
+          "part": {
+            "$ref": "#/components/schemas/SpeakingPart"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "question_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "audio_artifact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "$ref": "#/components/schemas/SpeakingQuestionItemV2"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topic_context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cue_card_bullets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeSubmissionHistoryItemV2": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "prompt_preview",
+          "answer_code_points",
+          "created_at"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_preview": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "answer_code_points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latest_assessment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "latest_job_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentQuality"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_overall_estimate": {
+            "$ref": "#/components/schemas/BandScoreOrNull"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "prompt_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CustomPracticeSubmissionHistoryListV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeSubmissionHistoryItemV2"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CustomPracticeSubmissionSnapshotV2Response": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "skill",
+          "task",
+          "mode",
+          "prompt",
+          "answer",
+          "answer_code_points",
+          "consent",
+          "created_at"
+        ],
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skill": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "speaking"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WritingModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "prompt_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "answer_code_points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visual_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "speaking_parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomPracticeSpeakingSubmissionPartV2"
+            }
+          },
+          "consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cloud_text",
+              "cloud_image",
+              "cloud_audio"
+            ],
+            "properties": {
+              "cloud_text": {
+                "type": "boolean"
+              },
+              "cloud_image": {
+                "type": "boolean"
+              },
+              "cloud_audio": {
+                "type": "boolean"
+              }
+            }
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assessment_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptSnapshotV2DTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UpdateCustomQuestionV2Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_subtype": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gt_letter",
+                  "academic_visual_report",
+                  "academic_essay",
+                  "gt_essay"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gt_letter_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GtLetterContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stimulus_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StimulusSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_stimulus_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "structured_visual_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StructuredVisualContextDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaking_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakingQuestionContextInputV2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       }

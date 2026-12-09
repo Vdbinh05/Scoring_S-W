@@ -57,6 +57,21 @@
         "verified_audio_artifact",
         "consent_cloud_audio_for_live_providers"
       ]
+    },
+    {
+      "id": "writing.prompt_ocr",
+      "skill": "writing",
+      "task": "task1",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "unavailable",
+      "reason": "OCR_AUTO=UNAVAILABLE: automatic prompt OCR extraction is not configured; learners must paste or transcribe prompt text manually.",
+      "modes": [],
+      "prerequisites": [
+        "verified_zero_training_ocr_vision_pipeline"
+      ]
     }
   ],
   "providers": [

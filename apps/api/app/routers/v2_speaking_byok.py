@@ -2,21 +2,31 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Body, Depends, Request, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api_profile import (
+    ApiProfileDep,
+    profile_request_payload,
+    profile_response,
+    require_custom_profile,
+    validate_profile_body,
+)
 from app.config import Settings
 from app.db.models import (
     ByokConnection,
     QuotaLedger,
     SpeakingAudioArtifact,
     Submission,
+    UserQuestion,
 )
 from app.deps import (
     AuthDep,
@@ -30,6 +40,7 @@ from app.errors import AppError
 from app.ids import utc_now, uuid7_str
 from app.multipart_v2 import parse_multipart_upload
 from app.schemas_v2 import (
+    AssessmentScope,
     AudioArtifactV2Response,
     ByokConnectionListV2Response,
     ByokConnectionV2Response,
@@ -40,15 +51,26 @@ from app.schemas_v2 import (
     CreateSpeakingSubmissionV2Request,
     CreateSubmissionV2Response,
     MediaDeleteReceiptV2Response,
+    PromptSnapshotV2DTO,
+    QuestionSource,
     RotateByokConnectionV2Request,
     SpeakingPart,
+    SpeakingPromptSnapshotPartV2DTO,
+    SpeakingQuestionItemV2,
+    SpeakingSubmissionPartV2,
     UpsertByokConnectionV2Request,
     VerifyByokConnectionV2Request,
+)
+from app.schemas_v2_legacy import (
+    LegacyAudioArtifactV2Response,
+    LegacyCreateSpeakingSubmissionV2Request,
+    LegacySpeakingSubmissionPartV2,
 )
 from app.security import sha256_hex
 from app.services.idempotency import execute_idempotent
 from app.services.modality_readiness import evaluate_byok_vault_readiness
 from app.services.provider_policy import CLOUD_PROVIDER_IDS, KNOWN_PROVIDER_IDS
+from app.services.speaking_binding import SingleQuestionAudioBinding
 from services.byok.vault import (
     ALLOWED_AZURE_REGIONS,
     CIPHERTEXT_V2_PREFIX,
@@ -74,9 +96,10 @@ _VALID_SPEAKING_PARTS: frozenset[str] = frozenset({"part1", "part2", "part3"})
 _VALID_SOURCE_RECORDINGS: frozenset[str] = frozenset(
     {"microphone_live", "file_upload", "synthetic_fixture"}
 )
-_ALLOWED_AUDIO_METADATA_KEYS: frozenset[str] = frozenset(
-    {"part", "question_id", "question_version", "source_recording"}
-)
+_CUSTOM_AUDIO_FIELDS = frozenset({"custom_question_id", "question_item_id", "question_text", "question_text_sha256"})
+_ALLOWED_AUDIO_METADATA_KEYS = {"part", "question_id", "question_version", "source_recording"} | _CUSTOM_AUDIO_FIELDS
+_CATALOG_SPEAKING_PROMPT_IDS: frozenset[str] = frozenset({"spk-p1-transit-v1"})
+_HEX64_LOWER_RE = re.compile(r"^[0-9a-f]{64}$")
 _AZURE_F0_REFERENCE_MONTHLY_CAP_SECONDS: int = 18_000
 _PORTAL_F0_VERIFICATION_HINT: str = (
     "User self-attestation only (not provider-verified Azure entitlement): confirm Pricing tier is 'Free F0' "
@@ -104,14 +127,61 @@ def _artifact_row_to_response(row: SpeakingAudioArtifact) -> AudioArtifactV2Resp
         pa_short_audio_eligible=row.pa_short_audio_eligible,
         pa_mode_supported=row.pa_mode_supported,  # type: ignore[arg-type]
         pa_ineligible_reason=row.pa_ineligible_reason,
+        custom_question_id=UUID(row.custom_question_id) if row.custom_question_id else None,
+        question_item_id=row.question_item_id,
+        question_text_sha256=row.question_text_sha256,
         retention_expires_at=row.retention_expires_at,
         created_at=row.created_at,
     )
 
 
+def _parse_saved_speaking_context(raw_json: str | None) -> dict[str, Any]:
+    if not raw_json:
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _find_saved_question_item_by_id(
+    speaking_ctx: dict[str, Any],
+    question_item_id: str,
+) -> dict[str, Any] | None:
+    raw_items = speaking_ctx.get("questions")
+    if not isinstance(raw_items, list):
+        return None
+    matches = [
+        item for item in raw_items if isinstance(item, dict) and item.get("question_item_id") == question_item_id
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _exact_question_text_sha256(text: str) -> str:
+    try:
+        return sha256_hex(text)
+    except UnicodeEncodeError as exc:
+        raise AppError(
+            status_code=422,
+            code="validation_error",
+            message="Speaking question text must be encodable as UTF-8.",
+            retryable=False,
+        ) from exc
+
+
 def _validate_audio_upload_metadata(
     raw_meta: dict[str, Any],
-) -> tuple[SpeakingPart, str | None, str, Literal["microphone_live", "file_upload", "synthetic_fixture"]]:
+) -> tuple[
+    SpeakingPart,
+    str | None,
+    str,
+    Literal["microphone_live", "file_upload", "synthetic_fixture"],
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+]:
     extra_keys = set(raw_meta.keys()) - _ALLOWED_AUDIO_METADATA_KEYS
     if extra_keys:
         raise AppError(
@@ -177,7 +247,97 @@ def _validate_audio_upload_metadata(
             retryable=False,
         )
 
-    return part_val, question_id, question_version, source_recording
+    custom_qid_raw = raw_meta.get("custom_question_id")
+    custom_question_id: str | None = None
+    if custom_qid_raw is not None:
+        if not isinstance(custom_qid_raw, str) or "\x00" in custom_qid_raw or not custom_qid_raw.strip():
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="custom_question_id must be a non-empty clean identifier.",
+                retryable=False,
+            )
+        cleaned_cqid = custom_qid_raw.strip()
+        if len(cleaned_cqid) > 36:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="custom_question_id exceeds 36 characters.",
+                retryable=False,
+            )
+        custom_question_id = cleaned_cqid
+
+    qitem_raw = raw_meta.get("question_item_id")
+    question_item_id: str | None = None
+    if qitem_raw is not None:
+        if not isinstance(qitem_raw, str) or "\x00" in qitem_raw or not qitem_raw.strip():
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="question_item_id must be a non-empty clean string.",
+                retryable=False,
+            )
+        cleaned_item = qitem_raw.strip()
+        if len(cleaned_item) > 64:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="question_item_id exceeds 64 characters.",
+                retryable=False,
+            )
+        question_item_id = cleaned_item
+
+    qtext_raw = raw_meta.get("question_text")
+    question_text: str | None = None
+    if qtext_raw is not None:
+        if not isinstance(qtext_raw, str) or "\x00" in qtext_raw or not qtext_raw.strip():
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="question_text must contain non-whitespace characters and no NUL bytes.",
+                retryable=False,
+            )
+        if len(qtext_raw) > 2000:
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="question_text exceeds 2000 characters.",
+                retryable=False,
+            )
+        question_text = qtext_raw
+
+    qsha_raw = raw_meta.get("question_text_sha256")
+    question_text_sha256: str | None = None
+    if qsha_raw is not None:
+        if not isinstance(qsha_raw, str) or not _HEX64_LOWER_RE.fullmatch(qsha_raw):
+            raise AppError(
+                status_code=422,
+                code="validation_error",
+                message="question_text_sha256 must be a 64-character lowercase hexadecimal SHA-256 digest.",
+                retryable=False,
+            )
+        question_text_sha256 = qsha_raw
+
+    if question_text is not None and question_text_sha256 is not None:
+        computed_sha = _exact_question_text_sha256(question_text)
+        if computed_sha != question_text_sha256:
+            raise AppError(
+                status_code=422,
+                code="stale_question_audio_mismatch",
+                message="Supplied question_text does not match question_text_sha256.",
+                retryable=False,
+            )
+
+    return (
+        part_val,
+        question_id,
+        question_version,
+        source_recording,
+        custom_question_id,
+        question_item_id,
+        question_text,
+        question_text_sha256,
+    )
 
 
 def _require_byok_vault(settings: Settings) -> ByokVaultService:
@@ -334,7 +494,7 @@ def _translate_byok_error(exc: ByokError) -> AppError:
 
 @router.post(
     "/speaking/audio-artifacts",
-    response_model=AudioArtifactV2Response,
+    response_model=AudioArtifactV2Response | LegacyAudioArtifactV2Response,
     status_code=status.HTTP_201_CREATED,
     tags=["speaking"],
 )
@@ -345,7 +505,8 @@ async def upload_speaking_audio_artifact_v2(
     settings: SettingsDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
-) -> AudioArtifactV2Response:
+    profile: ApiProfileDep,
+) -> AudioArtifactV2Response | LegacyAudioArtifactV2Response:
     eff_max_bytes = min(int(settings.max_audio_upload_bytes), GROQ_FREE_MAX_AUDIO_BYTES)
     raw_body = await request.body()
     content_type_header = request.headers.get("content-type", "")
@@ -354,9 +515,20 @@ async def upload_speaking_audio_artifact_v2(
         content_type_header=content_type_header,
         max_file_bytes=eff_max_bytes,
     )
-    part_val, question_id, question_version, source_recording = _validate_audio_upload_metadata(
-        parsed.metadata
-    )
+    require_custom_profile(profile, _CUSTOM_AUDIO_FIELDS.intersection(parsed.metadata))
+    (
+        part_val,
+        question_id,
+        question_version,
+        source_recording,
+        custom_question_id,
+        question_item_id,
+        question_text,
+        question_text_sha256,
+    ) = _validate_audio_upload_metadata(parsed.metadata)
+
+    requested_question_version = question_version
+    requested_question_text_sha256 = _exact_question_text_sha256(question_text) if question_text is not None else None
 
     try:
         inspection = classify_audio_for_artifact(
@@ -388,14 +560,105 @@ async def upload_speaking_audio_artifact_v2(
         "media_type": inspection.media_type,
         "part": part_val,
         "question_id": question_id,
-        "question_version": question_version,
+        "question_version": requested_question_version,
         "source_recording": source_recording,
     }
+    if profile is not None:
+        idem_payload.update(
+            custom_question_id=custom_question_id,
+            question_item_id=question_item_id,
+            question_text_sha256=question_text_sha256 or requested_question_text_sha256,
+            # Supplying a version changes whether saved-question resolution may infer the current one.
+            question_version_supplied=parsed.metadata.get("question_version") is not None,
+        )
     audio_dir = settings.private_storage_dir / "audio"
     written_path: Path | None = None
 
     async def _create() -> dict[str, Any]:
         nonlocal written_path
+        question_version = requested_question_version
+        bound_question_text_sha256 = requested_question_text_sha256
+        saved_binding_version: int | None = None
+        bind_single_question = part_val in {"part1", "part3"} and question_item_id is not None
+
+        if custom_question_id is not None:
+            saved_query = select(UserQuestion).where(
+                UserQuestion.id == custom_question_id,
+                UserQuestion.user_id == ctx.user.id,
+                UserQuestion.skill == "speaking",
+            )
+            if bind_single_question:
+                saved_query = saved_query.with_for_update(read=True)
+            saved_q = (await db.execute(saved_query)).scalar_one_or_none()
+            if saved_q is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced custom_question_id does not exist or does not belong to the current user.",
+                    retryable=False,
+                )
+            if saved_q.task in _VALID_SPEAKING_PARTS and saved_q.task != part_val:
+                raise AppError(
+                    status_code=422,
+                    code="artifact_part_mismatch",
+                    message=f"Saved question task ({saved_q.task!r}) does not match audio upload part ({part_val!r}).",
+                    retryable=False,
+                )
+            saved_ctx = _parse_saved_speaking_context(saved_q.speaking_context_json)
+            if question_item_id is not None:
+                saved_item = _find_saved_question_item_by_id(saved_ctx, question_item_id)
+                if saved_item is None or not isinstance(saved_item.get("text"), str) or not saved_item["text"].strip():
+                    raise AppError(
+                        status_code=422,
+                        code="audio_question_not_found",
+                        message=f"Question item '{question_item_id}' was not found in saved question '{custom_question_id}'.",
+                        retryable=False,
+                    )
+                saved_item_sha = _exact_question_text_sha256(saved_item["text"])
+                if question_text is not None and question_text != saved_item["text"]:
+                    raise AppError(
+                        status_code=422,
+                        code="stale_question_audio_mismatch",
+                        message="Uploaded question_text does not match the saved question item's exact text.",
+                        retryable=False,
+                    )
+                if question_text_sha256 is not None and question_text_sha256 != saved_item_sha:
+                    raise AppError(
+                        status_code=422,
+                        code="stale_question_audio_mismatch",
+                        message="Uploaded question_text_sha256 does not match the saved question item's exact text.",
+                        retryable=False,
+                    )
+                bound_question_text_sha256 = saved_item_sha
+                if bind_single_question and saved_q.task == part_val:
+                    saved_binding_version = saved_q.version_num
+                    saved_version = f"v{saved_binding_version}"
+                    if parsed.metadata.get("question_version") is not None and question_version != saved_version:
+                        raise AppError(
+                            status_code=422,
+                            code="stale_question_audio_mismatch",
+                            message="Uploaded question_version does not match the current saved question version.",
+                            retryable=False,
+                        )
+                    question_version = saved_version
+
+        binding_json = None
+        if (
+            bind_single_question
+            and question_item_id is not None
+            and bound_question_text_sha256 is not None
+            and (custom_question_id is None or saved_binding_version is not None)
+        ):
+            binding_json = SingleQuestionAudioBinding(
+                part=part_val,
+                question_id=question_id,
+                question_version=question_version,
+                question_item_id=question_item_id,
+                question_text_sha256=bound_question_text_sha256,
+                custom_question_id=custom_question_id,
+                custom_question_version=saved_binding_version,
+            ).model_dump_json()
+
         artifact_id = uuid7_str()
         now = utc_now()
         retention_exp = now + timedelta(days=settings.media_retention_days)
@@ -426,12 +689,16 @@ async def upload_speaking_audio_artifact_v2(
             pa_short_audio_eligible=inspection.pa_short_audio_eligible,
             pa_mode_supported=inspection.pa_mode_supported,
             pa_ineligible_reason=inspection.pa_ineligible_reason,
+            custom_question_id=custom_question_id,
+            question_item_id=question_item_id,
+            question_text_sha256=bound_question_text_sha256,
+            single_question_binding_json=binding_json,
             retention_expires_at=retention_exp,
             created_at=now,
         )
         db.add(row)
         await db.flush()
-        return _artifact_row_to_response(row).model_dump(mode="json")
+        return profile_response(profile, LegacyAudioArtifactV2Response, _artifact_row_to_response(row)).model_dump(mode="json")
 
     try:
         res_dict = await execute_idempotent(
@@ -439,7 +706,7 @@ async def upload_speaking_audio_artifact_v2(
             user_id=ctx.user.id,
             route_key="POST:/api/v2/speaking/audio-artifacts",
             idempotency_key=idempotency_key,
-            request_payload=idem_payload,
+            request_payload=profile_request_payload(profile, idem_payload),
             expected_status=201,
             action=_create,
         )
@@ -453,12 +720,12 @@ async def upload_speaking_audio_artifact_v2(
                 pass
         raise
 
-    return AudioArtifactV2Response.model_validate(res_dict)
+    return profile_response(profile, LegacyAudioArtifactV2Response, AudioArtifactV2Response.model_validate(res_dict))
 
 
 @router.get(
     "/speaking/audio-artifacts/{audio_artifact_id}",
-    response_model=AudioArtifactV2Response,
+    response_model=AudioArtifactV2Response | LegacyAudioArtifactV2Response,
     tags=["speaking"],
 )
 async def get_speaking_audio_artifact_v2(
@@ -466,7 +733,8 @@ async def get_speaking_audio_artifact_v2(
     ctx: AuthDep,
     db: DbSessionDep,
     _rl: RateLimitDep,
-) -> AudioArtifactV2Response:
+    profile: ApiProfileDep,
+) -> AudioArtifactV2Response | LegacyAudioArtifactV2Response:
     row = (
         await db.execute(
             select(SpeakingAudioArtifact).where(
@@ -482,7 +750,7 @@ async def get_speaking_audio_artifact_v2(
             message="Audio artifact not found.",
             retryable=False,
         )
-    return _artifact_row_to_response(row)
+    return profile_response(profile, LegacyAudioArtifactV2Response, _artifact_row_to_response(row))
 
 
 @router.delete(
@@ -546,6 +814,101 @@ async def delete_speaking_audio_artifact_v2(
 # ==============================================================================
 
 
+def _resolve_single_question_binding(
+    part: SpeakingSubmissionPartV2,
+    artifact: SpeakingAudioArtifact,
+    *,
+    saved_question: UserQuestion | None,
+    saved_item: dict[str, Any] | None,
+    prompt: str,
+    prompt_sha256: str,
+) -> tuple[str, list[SpeakingQuestionItemV2] | None]:
+    mismatch = AppError(
+        status_code=422,
+        code="audio_question_mismatch",
+        message="Single-question practice requires audio uploaded for this exact question item.",
+        retryable=False,
+    )
+    if part.question_item_id is None or artifact.single_question_binding_json is None:
+        raise mismatch
+    try:
+        binding = SingleQuestionAudioBinding.model_validate_json(artifact.single_question_binding_json)
+    except ValidationError as exc:
+        raise mismatch from exc
+
+    if (
+        binding.part != part.part
+        or binding.question_id != part.question_id
+        or binding.question_item_id != part.question_item_id
+        or binding.custom_question_id != (saved_question.id if saved_question is not None else None)
+    ):
+        raise mismatch
+
+    submitted_item = None
+    if part.questions is not None:
+        submitted_item = next((q for q in part.questions if q.question_item_id == part.question_item_id), None)
+        if submitted_item is None or submitted_item.text != prompt:
+            raise mismatch
+    if part.prompt is not None and part.prompt != prompt:
+        raise mismatch
+
+    saved_version = saved_question.version_num if saved_question is not None else None
+    effective_version = f"v{saved_version}" if saved_version is not None else part.question_version
+    if (
+        binding.question_text_sha256 != prompt_sha256
+        or binding.custom_question_version != saved_version
+        or binding.question_version != effective_version
+        or artifact.question_version != effective_version
+        or ("question_version" in part.model_fields_set and part.question_version != effective_version)
+    ):
+        raise AppError(
+            status_code=422,
+            code="stale_question_audio_mismatch",
+            message="Audio artifact was uploaded for a different Speaking question text or version.",
+            retryable=False,
+        )
+
+    try:
+        canonical_item = SpeakingQuestionItemV2.model_validate(saved_item) if saved_item is not None else submitted_item
+    except ValidationError as exc:
+        raise mismatch from exc
+    return effective_version, [canonical_item] if canonical_item is not None else None
+
+
+_CUSTOM_SPEAKING_FIELDS = frozenset({"assessment_scope", "prompt_title", "custom_question_id"})
+_CUSTOM_SPEAKING_PART_FIELDS = frozenset({
+    "question_item_id", "questions", "topic_context", "cue_card_topic", "cue_card_bullets", "preparation_seconds",
+})
+
+
+def _speaking_request(
+    profile: ApiProfileDep,
+    body: Annotated[Any, Body()],
+) -> tuple[CreateSpeakingSubmissionV2Request, dict[str, Any]]:
+    if profile is not None:
+        payload = validate_profile_body(CreateSpeakingSubmissionV2Request, body)
+        return payload, profile_request_payload(profile, payload.model_dump(mode="json", exclude_unset=True))
+
+    custom_fields = set()
+    if isinstance(body, dict):
+        custom_fields.update(_CUSTOM_SPEAKING_FIELDS.intersection(body))
+        parts = body.get("parts")
+        if isinstance(parts, list):
+            for index, part in enumerate(parts):
+                if isinstance(part, dict):
+                    custom_fields.update(f"parts.{index}.{key}" for key in _CUSTOM_SPEAKING_PART_FIELDS.intersection(part))
+    require_custom_profile(profile, custom_fields)
+    legacy = validate_profile_body(LegacyCreateSpeakingSubmissionV2Request, body)
+    parts = [
+        SpeakingSubmissionPartV2.model_construct(_fields_set=part.model_fields_set, **dict(part))
+        for part in legacy.parts
+    ]
+    legacy_fields = dict(legacy)
+    legacy_fields["parts"] = parts
+    payload = CreateSpeakingSubmissionV2Request.model_construct(_fields_set=legacy.model_fields_set, **legacy_fields)
+    return payload, legacy.model_dump(mode="json")
+
+
 @router.post(
     "/speaking/submissions",
     response_model=CreateSubmissionV2Response,
@@ -553,13 +916,50 @@ async def delete_speaking_audio_artifact_v2(
     tags=["speaking"],
 )
 async def create_speaking_submission_v2(
-    payload: CreateSpeakingSubmissionV2Request,
     ctx: CsrfAuthDep,
     db: DbSessionDep,
     settings: SettingsDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
+    intent: Annotated[tuple[CreateSpeakingSubmissionV2Request, dict[str, Any]], Depends(_speaking_request)],
 ) -> CreateSubmissionV2Response:
+    payload, req_dict = intent
+    # Resolve orthogonal assessment_scope (legacy clients omitting it infer from task)
+    effective_scope: AssessmentScope = (
+        payload.assessment_scope
+        if payload.assessment_scope is not None
+        else ("full_speaking" if payload.task == "speaking_full" else "single_part")
+    )
+    if payload.task == "part2" and effective_scope == "single_question":
+        raise AppError(
+            status_code=422,
+            code="part2_cue_card_must_be_single_part",
+            message="Speaking Part 2 is a complete cue-card long turn and must use assessment_scope='single_part'.",
+            retryable=False,
+        )
+    if effective_scope == "single_question" and payload.task not in {"part1", "part3"}:
+        raise AppError(
+            status_code=422,
+            code="speaking_scope_task_mismatch",
+            message="assessment_scope='single_question' is only supported for Speaking 'part1' and 'part3'.",
+            retryable=False,
+        )
+    if payload.task == "speaking_full" and effective_scope != "full_speaking":
+        raise AppError(
+            status_code=422,
+            code="speaking_scope_task_mismatch",
+            message="Speaking task 'speaking_full' requires assessment_scope='full_speaking'.",
+            retryable=False,
+        )
+    if payload.task in _VALID_SPEAKING_PARTS and effective_scope == "full_speaking":
+        raise AppError(
+            status_code=422,
+            code="speaking_scope_task_mismatch",
+            message=f"Speaking task '{payload.task}' cannot use assessment_scope='full_speaking'.",
+            retryable=False,
+        )
+
     part_labels = [p.part for p in payload.parts]
     if len(part_labels) != len(set(part_labels)):
         raise AppError(
@@ -578,89 +978,329 @@ async def create_speaking_submission_v2(
             retryable=False,
         )
 
-    if payload.provider_id is not None:
-        if payload.provider_id not in KNOWN_PROVIDER_IDS or (
-            payload.provider_id == "deterministic-synthetic-stub"
-            and not settings.enable_deterministic_fixture_examiner
-        ):
-            raise AppError(
-                status_code=403,
-                code="provider_not_allowed",
-                message=f"Provider '{payload.provider_id}' is not enabled in the server allowlist.",
-                retryable=False,
-            )
-        if payload.provider_id in CLOUD_PROVIDER_IDS and not payload.consent.cloud_text:
-            raise AppError(
-                status_code=403,
-                code="consent_required",
-                message="consent.cloud_text must be true when selecting an external cloud LLM provider.",
-                retryable=False,
-            )
-
-    for part_item in payload.parts:
-        artifact = (
-            await db.execute(
-                select(SpeakingAudioArtifact).where(
-                    SpeakingAudioArtifact.id == str(part_item.audio_artifact_id),
-                    SpeakingAudioArtifact.user_id == ctx.user.id,
-                )
-            )
-        ).scalar_one_or_none()
-        if artifact is None:
-            raise AppError(
-                status_code=404,
-                code="not_found",
-                message="Referenced audio artifact was not found.",
-                retryable=False,
-            )
-        if artifact.part != part_item.part:
-            raise AppError(
-                status_code=422,
-                code="artifact_part_mismatch",
-                message=(
-                    f"Audio artifact '{part_item.audio_artifact_id}' was uploaded for '{artifact.part}', "
-                    f"not '{part_item.part}'."
-                ),
-                retryable=False,
-            )
-
-    if payload.byok_connection_id is not None:
-        byok_row = (
-            await db.execute(
-                select(ByokConnection).where(
-                    ByokConnection.id == str(payload.byok_connection_id),
-                    ByokConnection.user_id == ctx.user.id,
-                )
-            )
-        ).scalar_one_or_none()
-        if byok_row is None:
-            raise AppError(
-                status_code=404,
-                code="not_found",
-                message="Referenced BYOK connection was not found.",
-                retryable=False,
-            )
-        if byok_row.status != "active":
-            raise AppError(
-                status_code=409,
-                code="byok_disconnected",
-                message="Referenced BYOK connection is disconnected.",
-                retryable=False,
-            )
-
-    req_dict = payload.model_dump(mode="json")
-
     async def _create() -> dict[str, Any]:
+        # Resolve mutable references and policy only when accepting a new request.
+        if payload.provider_id is not None:
+            if payload.provider_id not in KNOWN_PROVIDER_IDS or (
+                payload.provider_id == "deterministic-synthetic-stub"
+                and not settings.enable_deterministic_fixture_examiner
+            ):
+                raise AppError(
+                    status_code=403,
+                    code="provider_not_allowed",
+                    message=f"Provider '{payload.provider_id}' is not enabled in the server allowlist.",
+                    retryable=False,
+                )
+            if payload.provider_id in CLOUD_PROVIDER_IDS and not payload.consent.cloud_text:
+                raise AppError(
+                    status_code=403,
+                    code="consent_required",
+                    message="consent.cloud_text must be true when selecting an external cloud LLM provider.",
+                    retryable=False,
+                )
+
+        # Resolve owned saved UserQuestion when custom_question_id is supplied (anti-BOLA 404)
+        saved_question: UserQuestion | None = None
+        saved_ctx: dict[str, Any] = {}
+        if payload.custom_question_id is not None:
+            saved_query = select(UserQuestion).where(
+                UserQuestion.id == payload.custom_question_id,
+                UserQuestion.user_id == ctx.user.id,
+                UserQuestion.skill == "speaking",
+            )
+            if effective_scope == "single_question":
+                saved_query = saved_query.with_for_update(read=True)
+            saved_question = (await db.execute(saved_query)).scalar_one_or_none()
+            if saved_question is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced custom_question_id does not exist or does not belong to the current user.",
+                    retryable=False,
+                )
+            if saved_question.task != payload.task:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message=f"Saved question task ({saved_question.task!r}) does not match submission task ({payload.task!r}).",
+                    retryable=False,
+                )
+            saved_ctx = _parse_saved_speaking_context(saved_question.speaking_context_json)
+
+        resolved_parts: list[SpeakingSubmissionPartV2] = []
+        snapshot_parts: list[SpeakingPromptSnapshotPartV2DTO] = []
+
+        for part_item in payload.parts:
+            artifact = (
+                await db.execute(
+                    select(SpeakingAudioArtifact).where(
+                        SpeakingAudioArtifact.id == str(part_item.audio_artifact_id),
+                        SpeakingAudioArtifact.user_id == ctx.user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if artifact is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced audio artifact was not found.",
+                    retryable=False,
+                )
+            if artifact.part != part_item.part:
+                raise AppError(
+                    status_code=422,
+                    code="artifact_part_mismatch",
+                    message=(
+                        f"Audio artifact '{part_item.audio_artifact_id}' was uploaded for '{artifact.part}', "
+                        f"not '{part_item.part}'."
+                    ),
+                    retryable=False,
+                )
+
+            # Resolve exact part prompt & structured context (NEVER resolve saved questions by array position!)
+            part_fields_set = part_item.model_fields_set
+            resolved_prompt: str | None = None
+            saved_item = None
+            if saved_question is not None and part_item.question_item_id is not None:
+                saved_item = _find_saved_question_item_by_id(saved_ctx, part_item.question_item_id)
+                if saved_item is None or not isinstance(saved_item.get("text"), str) or not saved_item["text"].strip():
+                    raise AppError(
+                        status_code=422,
+                        code="audio_question_not_found",
+                        message=f"Question item '{part_item.question_item_id}' was not found in saved question '{saved_question.id}'.",
+                        retryable=False,
+                    )
+                resolved_prompt = saved_item["text"]
+            elif part_item.prompt is not None:
+                resolved_prompt = part_item.prompt
+            elif part_item.question_item_id is not None and part_item.questions:
+                matched_inline = next(
+                    (q for q in part_item.questions if q.question_item_id == part_item.question_item_id),
+                    None,
+                )
+                if matched_inline is None:
+                    raise AppError(
+                        status_code=422,
+                        code="audio_question_not_found",
+                        message=f"Question item '{part_item.question_item_id}' was not found in part questions.",
+                        retryable=False,
+                    )
+                resolved_prompt = matched_inline.text
+            elif saved_question is not None:
+                resolved_prompt = saved_question.prompt
+
+            if resolved_prompt is None or (profile is not None and (not resolved_prompt.strip() or "\x00" in resolved_prompt)):
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message="Each Speaking part requires a non-whitespace prompt (or a valid custom_question_id reference).",
+                    retryable=False,
+                )
+
+            # Strict audio-to-question binding checks
+            if artifact.custom_question_id is not None and artifact.custom_question_id != payload.custom_question_id:
+                raise AppError(
+                    status_code=422,
+                    code="audio_question_mismatch",
+                    message="Audio artifact is bound to a different custom_question_id than this submission.",
+                    retryable=False,
+                )
+            if artifact.question_item_id is not None and artifact.question_item_id != part_item.question_item_id:
+                raise AppError(
+                    status_code=422,
+                    code="audio_question_mismatch",
+                    message="Audio artifact is bound to a different question_item_id than this submission part.",
+                    retryable=False,
+                )
+            resolved_prompt_sha = _exact_question_text_sha256(resolved_prompt)
+            if artifact.question_text_sha256 is not None and artifact.question_text_sha256 != resolved_prompt_sha:
+                raise AppError(
+                    status_code=422,
+                    code="stale_question_audio_mismatch",
+                    message="Audio artifact question_text_sha256 does not match the submitted question text.",
+                    retryable=False,
+                )
+
+            # Inherit optional structured fields from saved_ctx when omitted by caller
+            eff_questions = part_item.questions
+            eff_question_version = part_item.question_version
+            if effective_scope == "single_question":
+                eff_question_version, eff_questions = _resolve_single_question_binding(
+                    part_item,
+                    artifact,
+                    saved_question=saved_question,
+                    saved_item=saved_item,
+                    prompt=resolved_prompt,
+                    prompt_sha256=resolved_prompt_sha,
+                )
+            elif (
+                eff_questions is None
+                and "questions" not in part_fields_set
+                and part_item.part in {"part1", "part3"}
+                and isinstance(saved_ctx.get("questions"), list)
+                and saved_ctx["questions"]
+            ):
+                eff_questions = [SpeakingQuestionItemV2.model_validate(q) for q in saved_ctx["questions"]]
+
+            eff_topic_context = part_item.topic_context
+            if (
+                eff_topic_context is None
+                and "topic_context" not in part_fields_set
+                and part_item.part == "part3"
+                and isinstance(saved_ctx.get("topic_context"), str)
+                and saved_ctx["topic_context"].strip()
+            ):
+                eff_topic_context = saved_ctx["topic_context"]
+
+            eff_cue_topic = part_item.cue_card_topic
+            eff_cue_bullets = part_item.cue_card_bullets
+            eff_prep_sec = part_item.preparation_seconds
+            if part_item.part == "part2" and saved_question is not None:
+                if (
+                    eff_cue_topic is None
+                    and "cue_card_topic" not in part_fields_set
+                    and isinstance(saved_ctx.get("cue_card_topic"), str)
+                    and saved_ctx["cue_card_topic"].strip()
+                ):
+                    eff_cue_topic = saved_ctx["cue_card_topic"]
+                if (
+                    eff_cue_bullets is None
+                    and "cue_card_bullets" not in part_fields_set
+                    and isinstance(saved_ctx.get("cue_card_bullets"), list)
+                    and saved_ctx["cue_card_bullets"]
+                ):
+                    eff_cue_bullets = [str(b) for b in saved_ctx["cue_card_bullets"]]
+                if (
+                    eff_prep_sec is None
+                    and "preparation_seconds" not in part_fields_set
+                    and isinstance(saved_ctx.get("preparation_seconds"), int)
+                    and not isinstance(saved_ctx.get("preparation_seconds"), bool)
+                ):
+                    eff_prep_sec = saved_ctx["preparation_seconds"]
+
+            # The default profile has already been validated by the C21 part schema.
+            if profile is None:
+                resolved_part = part_item
+            else:
+                resolved_part = SpeakingSubmissionPartV2(
+                    part=part_item.part,
+                    prompt=resolved_prompt,
+                    question_id=part_item.question_id,
+                    question_version=eff_question_version,
+                    question_item_id=part_item.question_item_id,
+                    questions=eff_questions,
+                    topic_context=eff_topic_context,
+                    cue_card_topic=eff_cue_topic,
+                    cue_card_bullets=eff_cue_bullets,
+                    preparation_seconds=eff_prep_sec,
+                    audio_artifact_id=part_item.audio_artifact_id,
+                )
+            resolved_parts.append(resolved_part)
+            snapshot_parts.append(
+                SpeakingPromptSnapshotPartV2DTO(
+                    part=resolved_part.part,
+                    prompt=resolved_prompt,
+                    question_id=resolved_part.question_id,
+                    question_version=resolved_part.question_version,
+                    question_item_id=resolved_part.question_item_id,
+                    questions=resolved_part.questions,
+                    topic_context=resolved_part.topic_context,
+                    cue_card_topic=resolved_part.cue_card_topic,
+                    cue_card_bullets=resolved_part.cue_card_bullets,
+                    preparation_seconds=resolved_part.preparation_seconds,
+                    audio_artifact_id=resolved_part.audio_artifact_id,
+                    audio_artifact_sha256=artifact.sha256,
+                    question_text_sha256=resolved_prompt_sha,
+                )
+            )
+
+        if payload.byok_connection_id is not None:
+            byok_row = (
+                await db.execute(
+                    select(ByokConnection).where(
+                        ByokConnection.id == str(payload.byok_connection_id),
+                        ByokConnection.user_id == ctx.user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if byok_row is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced BYOK connection was not found.",
+                    retryable=False,
+                )
+            if byok_row.status != "active":
+                raise AppError(
+                    status_code=409,
+                    code="byok_disconnected",
+                    message="Referenced BYOK connection is disconnected.",
+                    retryable=False,
+                )
+
+        if saved_question is not None:
+            question_source: QuestionSource = "custom_saved"
+        elif any(p.question_id in _CATALOG_SPEAKING_PROMPT_IDS for p in resolved_parts if p.question_id):
+            question_source = "catalog"
+        else:
+            question_source = "custom_inline"
+
         sub_id = uuid7_str()
         now = utc_now()
         effective_locale = payload.locale or ctx.user.locale
-        combined_prompt = "\n\n".join(f"[{p.part}] {p.prompt}" for p in payload.parts)[:4000]
+        combined_prompt = "\n\n".join(f"[{p.part}] {p.prompt or ''}" for p in resolved_parts)[:4000]
         answer_marker = "[speaking_audio_submission]"
+        stored_parts = (
+            [LegacySpeakingSubmissionPartV2.model_validate(part, from_attributes=True) for part in resolved_parts]
+            if profile is None
+            else resolved_parts
+        )
         parts_json = json.dumps(
-            [p.model_dump(mode="json") for p in payload.parts],
+            [part.model_dump(mode="json") for part in stored_parts],
             ensure_ascii=False,
             separators=(",", ":"),
         )
+        single_part = resolved_parts[0] if len(resolved_parts) == 1 else None
+        effective_title = (
+            payload.prompt_title
+            if payload.prompt_title is not None
+            else (saved_question.title if saved_question is not None else None)
+        )
+        eff_prompt_id = (
+            single_part.question_id
+            if (single_part is not None and single_part.question_id is not None)
+            else (saved_question.id if saved_question is not None else None)
+        )
+        eff_prompt_version = (
+            f"v{saved_question.version_num}"
+            if saved_question is not None
+            else (single_part.question_version if single_part is not None else "v1")
+        )
+        snap_prompt = (
+            single_part.prompt
+            if (single_part is not None and single_part.prompt is not None)
+            else combined_prompt
+        )
+        snapshot_dto = PromptSnapshotV2DTO(
+            question_source=question_source,
+            custom_question_id=UUID(saved_question.id) if saved_question is not None else None,
+            custom_question_version=saved_question.version_num if saved_question is not None else None,
+            title=effective_title,
+            skill="speaking",
+            task=payload.task,
+            assessment_scope=effective_scope,
+            prompt=snap_prompt,
+            prompt_id=eff_prompt_id,
+            prompt_version=eff_prompt_version,
+            question_item_id=single_part.question_item_id if single_part is not None else None,
+            questions=single_part.questions if single_part is not None else None,
+            topic_context=single_part.topic_context if single_part is not None else None,
+            cue_card_topic=single_part.cue_card_topic if single_part is not None else None,
+            cue_card_bullets=single_part.cue_card_bullets if single_part is not None else None,
+            preparation_seconds=single_part.preparation_seconds if single_part is not None else None,
+            speaking_parts=snapshot_parts,
+        )
+        snapshot_json = json.dumps(snapshot_dto.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
         sub = Submission(
             id=sub_id,
             user_id=ctx.user.id,
@@ -668,6 +1308,8 @@ async def create_speaking_submission_v2(
             task=payload.task,
             mode=payload.mode,
             prompt=combined_prompt,
+            prompt_id=eff_prompt_id if profile is not None else None,
+            prompt_version=eff_prompt_version if profile is not None else None,
             answer=answer_marker,
             answer_sha256=sha256_hex(answer_marker),
             answer_code_points=len(answer_marker),
@@ -678,6 +1320,11 @@ async def create_speaking_submission_v2(
             byok_connection_id=str(payload.byok_connection_id) if payload.byok_connection_id is not None else None,
             provider_id=payload.provider_id,
             locale=effective_locale,
+            assessment_scope=effective_scope,
+            question_source=question_source,
+            custom_question_id=saved_question.id if saved_question is not None else None,
+            question_item_id=single_part.question_item_id if single_part is not None else None,
+            prompt_snapshot_json=snapshot_json,
             created_at=now,
         )
         db.add(sub)

@@ -15,13 +15,16 @@ import inspect
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from app.db.models import PrivacyReceipt
+from app.ids import utc_now
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.storage.guards import (
@@ -42,6 +45,10 @@ _IMAGE_MIME_SYNONYMS: dict[str, frozenset[str]] = {
     "image/jpeg": frozenset({"image/jpeg", "image/jpg"}),
     "image/webp": frozenset({"image/webp"}),
 }
+
+_IMAGE_PIPE_FORMATS = {"image/png": "png_pipe", "image/jpeg": "jpeg_pipe", "image/webp": "webp_pipe"}
+# Limits the optional diagnostic to a single (at most 32 MiB) RGBA output frame.
+_MAX_VISUAL_DIAGNOSTIC_PIXELS = 8_388_608
 
 _MEDIA_TYPE_TO_EXT: dict[str, str] = {
     "image/png": "png",
@@ -276,6 +283,44 @@ def _visual_storage_dir(storage_root: Path) -> Path:
     return storage_root / "visual"
 
 
+def inspect_visual_content(
+    data: bytes, metadata: ValidatedImageMetadata,
+) -> Literal["nonflat", "blank", "corrupt", "uninspected"]:
+    """Diagnose a still image locally without claiming support for its visual facts."""
+    pixel_count = metadata.width_px * metadata.height_px
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or pixel_count > _MAX_VISUAL_DIAGNOSTIC_PIXELS:
+        return "uninspected"
+
+    try:
+        decoded = subprocess.run(
+            [
+                ffmpeg, "-v", "error", "-xerror", "-nostdin", "-filter_threads", "1",
+                "-protocol_whitelist", "pipe", "-threads", "1", "-err_detect", "crccheck+explode",
+                "-max_pixels", str(_MAX_VISUAL_DIAGNOSTIC_PIXELS),
+                "-f", _IMAGE_PIPE_FORMATS[metadata.media_type], "-i", "pipe:0",
+                "-map", "0:v:0", "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgba",
+                "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1",
+            ],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "uninspected"
+
+    pixels = decoded.stdout
+    if decoded.returncode or len(pixels) != 4 * pixel_count:
+        return "corrupt"
+    # Fully transparent pixels can carry arbitrary hidden RGB. A single repeated
+    # RGBA value is also flat, regardless of color or opacity.
+    if pixels[3::4].count(0) == pixel_count or pixels.count(pixels[:4]) == pixel_count:
+        return "blank"
+    return "nonflat"
+
+
 def store_private_visual_bytes(
     storage_root: Path,
     asset_id: str,
@@ -324,17 +369,18 @@ def read_private_visual_bytes(
     visual_dir = _visual_storage_dir(storage_root)
     target_path = resolve_safe_private_path(visual_dir, object_key)
     try:
-        raw = target_path.read_bytes()
+        with target_path.open("rb") as handle:
+            raw = handle.read(VISUAL_ASSET_MAX_BYTES + 1)
     except OSError as exc:
         raise StorageGuardError(
             "visual_asset_corrupt_or_missing",
             f"Private visual asset '{object_key}' is missing or unreadable on disk.",
         ) from exc
 
-    if not raw:
+    if not raw or len(raw) > VISUAL_ASSET_MAX_BYTES:
         raise StorageGuardError(
             "visual_asset_corrupt_or_missing",
-            f"Private visual asset '{object_key}' is empty on disk.",
+            f"Private visual asset '{object_key}' is empty or exceeds the private visual byte limit.",
         )
 
     if expected_sha256 is not None:
@@ -347,6 +393,36 @@ def read_private_visual_bytes(
     return raw
 
 
+def stage_private_visual_cleanup(
+    db: AsyncSession,
+    *,
+    object_key: str,
+    user_id_sha256: str,
+    asset_id: str,
+) -> PrivacyReceipt:
+    """Queue cleanup in the same transaction that removes the visual's live metadata."""
+    receipt = PrivacyReceipt(
+        user_id_sha256=user_id_sha256,
+        receipt_kind="media_delete_compensation",
+        status="pending_compensation_retry",
+        details_json=json.dumps(
+            {
+                "asset_id": asset_id,
+                "asset_kind": "visual_asset",
+                "storage_subdir": "visual",
+                "object_key": object_key,
+                "path": f"visual/{object_key}",
+                "owner_id_sha256": user_id_sha256,
+                "attempts": 0,
+                "last_error": None,
+            },
+            sort_keys=True,
+        ),
+    )
+    db.add(receipt)
+    return receipt
+
+
 async def unlink_private_visual_compensated(
     db: AsyncSession,
     *,
@@ -354,42 +430,40 @@ async def unlink_private_visual_compensated(
     object_key: str,
     user_id_sha256: str,
     asset_id: str,
+    receipt: PrivacyReceipt | None = None,
 ) -> Literal["deleted", "pending_compensation_retry"]:
-    """Unlink private visual file outside DB; record `PrivacyReceipt` if OS unlink raises non-ENOENT `OSError`."""
-    visual_dir = _visual_storage_dir(storage_root)
-    target_path = resolve_safe_private_path(visual_dir, object_key)
+    """Attempt the unlink and update any staged receipt or record a failure for retry."""
     try:
+        visual_dir = _visual_storage_dir(storage_root)
+        target_path = resolve_safe_private_path(visual_dir, object_key)
         os.unlink(target_path)
-        return "deleted"
     except FileNotFoundError:
-        return "deleted"
-    except OSError as exc:
-        receipt = PrivacyReceipt(
-            user_id_sha256=user_id_sha256,
-            receipt_kind="media_delete_compensation",
-            status="pending_compensation_retry",
-            details_json=json.dumps(
-                {
-                    "asset_id": asset_id,
-                    "asset_kind": "visual_asset",
-                    "storage_subdir": "visual",
-                    "object_key": object_key,
-                    "path": f"visual/{object_key}",
-                    "owner_id_sha256": user_id_sha256,
-                    "attempts": 1,
-                    "last_error": f"{type(exc).__name__}: {exc}",
-                    "error_type": type(exc).__name__,
-                },
-                sort_keys=True,
-            ),
-        )
-        db.add(receipt)
+        pass  # Already cleaned up.
+    except (OSError, StorageGuardError) as exc:
+        if receipt is None:
+            receipt = stage_private_visual_cleanup(
+                db, object_key=object_key, user_id_sha256=user_id_sha256, asset_id=asset_id,
+            )
+        details = json.loads(receipt.details_json)
+        details["attempts"] += 1
+        details["last_error"] = f"{type(exc).__name__}: {exc}"
+        details["error_type"] = type(exc).__name__
+        receipt.details_json = json.dumps(details, sort_keys=True)
         flush_fn = getattr(db, "flush", None)
         if callable(flush_fn):
             maybe_coro = flush_fn()
             if inspect.isawaitable(maybe_coro):
                 await maybe_coro
         return "pending_compensation_retry"
+
+    if receipt is not None:
+        details = json.loads(receipt.details_json)
+        details["attempts"] += 1
+        details["last_error"] = None
+        details["resolved_at"] = utc_now().isoformat()
+        receipt.details_json = json.dumps(details, sort_keys=True)
+        receipt.status = "completed"
+    return "deleted"
 
 
 def _png_chunk(chunk_type: bytes, payload: bytes) -> bytes:

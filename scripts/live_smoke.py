@@ -505,10 +505,10 @@ async def execute_app_vertical_smoke() -> dict[str, Any]:
 
     mock_calls: list[tuple[str, str]] = []
     answer_text = (
-        f"[{SYNTHETIC_TAG}] Overall, renewable solar share rose steadily across all three synthetic "
-        "bars between 2020 and 2024, with Bar C reaching the highest proportion at 68 percent."
+        f"[{SYNTHETIC_TAG}] Overall, household solar adoption rose across all three synthetic regions. "
+        "Central Valley increased from 18 percent in 2018 to 44 percent in 2024."
     )
-    quote = "renewable solar share rose steadily"
+    quote = "household solar adoption rose across all three synthetic regions"
     q_start = answer_text.index(quote)
     q_end = q_start + len(quote)
     examiner_json = json.dumps(
@@ -531,32 +531,12 @@ async def execute_app_vertical_smoke() -> dict[str, Any]:
             ],
         }
     )
-    vision_json = json.dumps(
-        {
-            "stimulus_kind": "bar_chart",
-            "title": "Synthetic Bar Chart",
-            "unit": "percent",
-            "time_points": ["2020", "2024"],
-            "facts": [
-                "Synthetic Bar A is 28 percent.",
-                "Synthetic Bar C is 68 percent.",
-            ],
-            "stages": [],
-        }
-    )
 
     def _mock_provider_handler(req: httpx.Request) -> httpx.Response:
         mock_calls.append((req.method, str(req.url)))
         body = json.loads(req.content.decode("utf-8"))
         if isinstance(body.get("messages", [{}])[-1].get("content"), list):
-            return httpx.Response(
-                200,
-                json={
-                    "model": "qwen/qwen3.8-27b",
-                    "usage": {"total_tokens": 150},
-                    "choices": [{"message": {"content": vision_json}}],
-                },
-            )
+            raise AssertionError("Uncorroborated private visuals must not dispatch to a vision provider")
         return httpx.Response(
             200,
             json={
@@ -641,55 +621,77 @@ async def execute_app_vertical_smoke() -> dict[str, Any]:
                 if ver_res.status_code != 200 or ver_res.json()["outbound_performed"] is not False:
                     raise RuntimeError(f"App smoke BYOK verify failed: {ver_res.status_code}")
 
-                # 2. Upload structured synthetic bar chart PNG & run Academic Task 1 through real routes + worker
+                # 2. Upload a private test image, then compare it with a registered stimulus.
                 png_bytes = synthesize_synthetic_bar_chart_png()
                 vis_res = await client.post(
                     "/api/v2/writing/visual-assets",
                     headers={"X-CSRF-Token": csrf, "Idempotency-Key": "ops02-app-smoke-vis-1"},
                     files={"file": ("synthetic_chart.png", png_bytes, "image/png")},
-                    data={"metadata": json.dumps({"stimulus_kind": "bar_chart"})},
+                    data={"metadata_json": json.dumps({"stimulus_kind": "bar_chart"})},
                 )
                 if vis_res.status_code != 201:
                     raise RuntimeError(f"App smoke visual upload failed: {vis_res.status_code} {vis_res.text}")
                 vis_id = vis_res.json()["visual_asset_id"]
 
-                sub_res = await client.post(
-                    "/api/v2/writing/submissions",
-                    headers={"X-CSRF-Token": csrf, "Idempotency-Key": "ops02-app-smoke-sub-1"},
-                    json={
-                        "module": "academic",
-                        "task": "task1",
-                        "task_subtype": "academic_visual_report",
-                        "mode": "daily",
-                        "stimulus_source": "private_upload",
-                        "visual_asset_id": vis_id,
-                        "prompt": f"[{SYNTHETIC_TAG}] The bar chart below compares three synthetic categories.",
-                        "answer": answer_text,
-                        "consent": {"cloud_text": True, "cloud_image": True},
-                    },
-                )
-                if sub_res.status_code != 201:
-                    raise RuntimeError(f"App smoke submission failed: {sub_res.status_code} {sub_res.text}")
-                sub_id = sub_res.json()["submission_id"]
-
-                ass_res = await client.post(
-                    "/api/v2/assessments",
-                    headers={"X-CSRF-Token": csrf, "Idempotency-Key": "ops02-app-smoke-ass-1"},
-                    json={"submission_id": sub_id},
-                )
-                if ass_res.status_code != 202:
-                    raise RuntimeError(f"App smoke assessment enqueue failed: {ass_res.status_code}")
-                job_id = ass_res.json()["job_id"]
-                ass_id = ass_res.json()["assessment_id"]
+                async def assess_visual_case(
+                    case: str, stimulus: dict[str, str]
+                ) -> tuple[dict[str, Any], dict[str, Any]]:
+                    sub_res = await client.post(
+                        "/api/v2/writing/submissions",
+                        headers={"X-CSRF-Token": csrf, "Idempotency-Key": f"ops02-app-smoke-sub-{case}"},
+                        json={
+                            "module": "academic",
+                            "task": "task1",
+                            "task_subtype": "academic_visual_report",
+                            "mode": "daily",
+                            "prompt": f"[{SYNTHETIC_TAG}] Compare household solar adoption across three regions.",
+                            "answer": answer_text,
+                            "consent": {"cloud_text": True, "cloud_image": True},
+                            **stimulus,
+                        },
+                    )
+                    if sub_res.status_code != 201:
+                        raise RuntimeError(f"App smoke {case} submission failed: {sub_res.status_code} {sub_res.text}")
+                    ass_res = await client.post(
+                        "/api/v2/assessments",
+                        headers={"X-CSRF-Token": csrf, "Idempotency-Key": f"ops02-app-smoke-ass-{case}"},
+                        json={"submission_id": sub_res.json()["submission_id"]},
+                    )
+                    if ass_res.status_code != 202:
+                        raise RuntimeError(f"App smoke {case} assessment enqueue failed: {ass_res.status_code}")
+                    job_id = ass_res.json()["job_id"]
+                    ass_id = ass_res.json()["assessment_id"]
+                    await worker.process_one(target_job_id=job_id)
+                    job = await client.get(f"/api/v2/jobs/{job_id}")
+                    assessment = await client.get(f"/api/v2/assessments/{ass_id}")
+                    if job.status_code != 200 or assessment.status_code != 200 or job.json()["state"] != "succeeded":
+                        raise RuntimeError(f"App smoke {case} assessment did not materialize")
+                    return job.json(), assessment.json()
 
                 httpx.AsyncClient.__init__ = _patched_async_client_init  # type: ignore[method-assign]
                 try:
-                    await worker.process_one()
+                    _, private_assessment = await assess_visual_case(
+                        "private", {"stimulus_source": "private_upload", "visual_asset_id": vis_id}
+                    )
+                    job_body, ass_body = await assess_visual_case(
+                        "registered",
+                        {"stimulus_source": "approved_dataset", "approved_stimulus_id": "acad-solar-bar-2018-2024-v1"},
+                    )
                 finally:
                     httpx.AsyncClient.__init__ = orig_async_client_init  # type: ignore[method-assign]
 
-                job_body = (await client.get(f"/api/v2/jobs/{job_id}")).json()
-                ass_body = (await client.get(f"/api/v2/assessments/{ass_id}")).json()
+                private_ta = next(c["band"] for c in private_assessment["criteria"] if c["code"] == "TA")
+                if (
+                    private_assessment["visual_grounding"]["grounding_status"] != "unverified_incomplete"
+                    or private_assessment["quality"] != "incomplete"
+                    or private_assessment["overall_estimate"] is not None
+                    or private_ta is not None
+                ):
+                    raise RuntimeError("App smoke unsupported private visual received grounded scoring")
+                registered_ta = next(c["band"] for c in ass_body["criteria"] if c["code"] == "TA")
+                if ass_body["visual_grounding"]["grounding_status"] != "grounded" or registered_ta is None:
+                    raise RuntimeError("App smoke registered evidence did not receive grounded scoring")
+
                 return sanitize_mapping(
                     {
                         "mode": "app_vertical_smoke_mock",
@@ -703,6 +705,9 @@ async def execute_app_vertical_smoke() -> dict[str, Any]:
                         "persisted_assessment_id": ass_body["assessment_id"],
                         "assessment_quality": ass_body["quality"],
                         "verified_spans_count": len(ass_body["evidence"]),
+                        "private_visual_quality": private_assessment["quality"],
+                        "private_visual_ta": private_ta,
+                        "registered_visual_ta": registered_ta,
                         "ielts_accuracy_status": "NOT_MEASURED",
                         "calibration_registry_status": "CLOSED",
                     }

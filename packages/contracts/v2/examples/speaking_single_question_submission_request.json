@@ -1,0 +1,19 @@
+{
+  "task": "part1",
+  "mode": "daily",
+  "assessment_scope": "single_question",
+  "prompt_title": "Urban Cycling Trends",
+  "custom_question_id": "01955c6e-0001-7000-8000-000000000221",
+  "parts": [
+    {
+      "part": "part1",
+      "prompt": "[synthetic_input; not an accuracy measurement] How do you usually travel to work or school?",
+      "question_item_id": "q1",
+      "audio_artifact_id": "01955c6e-0001-7000-8000-000000000224"
+    }
+  ],
+  "consent": {
+    "cloud_text": false,
+    "cloud_audio": false
+  }
+}

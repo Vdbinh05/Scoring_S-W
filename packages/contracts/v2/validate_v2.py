@@ -18,22 +18,36 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 from uuid import UUID
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-V1_OPENAPI_PATH = REPO_ROOT / "packages" / "contracts" / "openapi.json"
-EXPECTED_V1_SHA256 = "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e"
+from generate_v2 import (
+    EXPECTED_V1_SHA256,
+    LOCK_FILE,
+    OPENAPI_FILE,
+    SCHEMA_BUNDLE_ID,
+    SCHEMAS_FILE,
+    TYPES_FILE,
+    V1_OPENAPI_PATH,
+    V2_DIR,
+    generate_artifacts,
+)
 
-V2_DIR = REPO_ROOT / "packages" / "contracts" / "v2"
-OPENAPI_PATH = V2_DIR / "openapi.json"
-LOCK_PATH = V2_DIR / "contract-v2.lock"
+REPO_ROOT = V2_DIR.parents[2]
+OPENAPI_PATH = V2_DIR / OPENAPI_FILE
 EXAMPLES_DIR = V2_DIR / "examples"
-GEN_TYPES_PATH = V2_DIR / "generated" / "sw-api-v2.types.ts"
-GEN_SCHEMAS_PATH = V2_DIR / "generated" / "sw-api-v2.schemas.json"
 
 CONTRACT_DOC_PATH = REPO_ROOT / "docs" / "lanes" / "be" / "CONTRACT-V2.md"
 CAPABILITIES_DOC_PATH = REPO_ROOT / "docs" / "lanes" / "be" / "CAPABILITIES-V2.md"
 OUTBOX_DOC_PATH = REPO_ROOT / "docs" / "lanes" / "be" / "outbox" / "BE-TO-FE-OUTBOX-V2.md"
+
+LEGACY_TYPESCRIPT_EXPORTS = {
+    "SW_API_V2_CONTRACT_ID",
+    "SW_API_V2_DEFAULT_JSON_LIMIT_BYTES",
+    "SW_API_V2_VISUAL_ASSET_LIMIT_BYTES",
+    "SW_API_V2_AUDIO_ARTIFACT_LIMIT_BYTES",
+    "SpeakingAudioUploadMultipartRequest",
+}
 
 REQUIRED_ROUTES: dict[str, set[str]] = {
     "/api/v2/auth/csrf": {"get"},
@@ -63,7 +77,8 @@ REQUIRED_ROUTES: dict[str, set[str]] = {
     "/api/v2/byok/connections/{connection_id}/verify": {"post"},
     "/api/v2/byok/connections/{connection_id}/rotate": {"post"},
     "/api/v2/byok/connections/{connection_id}/disconnect": {"post"},
-    "/api/v2/questions": {"get"},
+    "/api/v2/questions": {"get", "post"},
+    "/api/v2/questions/{question_id}": {"get", "patch", "delete"},
     "/api/v2/vocabulary": {"get"},
     "/api/v2/admin/providers": {"get"},
     "/api/v2/admin/invitations": {"post"},
@@ -72,16 +87,68 @@ REQUIRED_ROUTES: dict[str, set[str]] = {
 }
 
 
-def resolve_pointer(doc: dict[str, Any], ref: str) -> dict[str, Any]:
+def resolve_pointer(doc: dict[str, Any], ref: str) -> dict[str, Any] | bool:
+    if not isinstance(ref, str):
+        raise ValueError(f"$ref must be a string: {ref!r}")
+    if ref == "#":
+        return doc
     if not ref.startswith("#/"):
         raise ValueError(f"Unsupported external $ref: {ref}")
     node: Any = doc
-    for part in ref[2:].split("/"):
+    for part in unquote(ref[2:]).split("/"):
         part = part.replace("~1", "/").replace("~0", "~")
-        node = node[part]
-    if not isinstance(node, dict):
-        raise ValueError(f"Resolved $ref {ref} is not a schema object")
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and re.fullmatch(r"0|[1-9][0-9]*", part) and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            raise ValueError(f"Unresolved $ref: {ref}")
+    if not isinstance(node, (dict, bool)):
+        raise ValueError(f"Resolved $ref {ref} is not a JSON Schema")
     return node
+
+
+def verify_bundle_references(bundle: dict[str, Any]) -> int:
+    """Check all references, including schemas that are absent from the example map."""
+    assert bundle.get("$id") == SCHEMA_BUNDLE_ID, "Generated bundle changed its public schema ID"
+    assert isinstance(bundle.get("components", {}).get("schemas"), dict), (
+        "Generated bundle must expose components/schemas"
+    )
+
+    def walk(node: Any, path: str) -> int:
+        if isinstance(node, list):
+            return sum(walk(item, f"{path}/{index}") for index, item in enumerate(node))
+        if not isinstance(node, dict):
+            return 0
+        ref_count = 0
+        if "$ref" in node:
+            try:
+                resolve_pointer(bundle, node["$ref"])
+            except ValueError as exc:
+                raise ValueError(f"Generated bundle {path}: {exc}") from exc
+            ref_count = 1
+        return ref_count + sum(
+            walk(value, f"{path}/{key.replace('~', '~0').replace('/', '~1')}") for key, value in node.items()
+        )
+
+    return walk(bundle, "#")
+
+
+def verify_generated_artifacts(raw_openapi: bytes, v2_dir: Path) -> tuple[dict[str, Any], int]:
+    actual = {name: (v2_dir / name).read_bytes() for name in (TYPES_FILE, SCHEMAS_FILE, LOCK_FILE)}
+    bundle = json.loads(actual[SCHEMAS_FILE])
+    refs_verified = verify_bundle_references(bundle)
+    typescript = actual[TYPES_FILE].decode("utf-8")
+    exports = set(re.findall(r"^export (?:const|interface|type) (\w+)", typescript, re.MULTILINE))
+    missing_exports = LEGACY_TYPESCRIPT_EXPORTS.union(bundle["components"]["schemas"]).difference(exports)
+    assert not missing_exports, f"{TYPES_FILE} missing public exports {sorted(missing_exports)}"
+
+    expected = generate_artifacts(raw_openapi, v2_dir / "examples")
+    for name, content in expected.items():
+        assert actual[name] == content, (
+            f"{name} differs from canonical generation. Run packages/contracts/v2/generate_v2.py"
+        )
+    return bundle, refs_verified
 
 
 def check_format(value: str, fmt: str, path: str) -> None:
@@ -118,7 +185,12 @@ def matches_js_type(value: Any, expected: str) -> bool:
     raise ValueError(f"Unknown JSON Schema type: {expected}")
 
 
-def validate_stdlib_schema(instance: Any, schema: dict[str, Any], root_doc: dict[str, Any], path: str = "$") -> None:
+def validate_stdlib_schema(
+    instance: Any, schema: dict[str, Any] | bool, root_doc: dict[str, Any], path: str = "$"
+) -> None:
+    if isinstance(schema, bool):
+        assert schema, f"{path}: schema rejects all instances"
+        return
     if "$ref" in schema:
         target = resolve_pointer(root_doc, schema["$ref"])
         validate_stdlib_schema(instance, target, root_doc, path)
@@ -219,6 +291,7 @@ def validate_stdlib_schema(instance: Any, schema: dict[str, Any], root_doc: dict
 
 def try_external_validators(
     openapi_doc: dict[str, Any],
+    bundle: dict[str, Any],
     examples: dict[str, Any],
     schema_map: dict[str, str],
 ) -> list[str]:
@@ -236,16 +309,22 @@ def try_external_validators(
         from referencing import Registry, Resource  # type: ignore
         from referencing.jsonschema import DRAFT202012  # type: ignore
 
-        resource = Resource.from_contents(openapi_doc, default_specification=DRAFT202012)
-        registry = Registry().with_resource("urn:sw-api-v2:openapi", resource)
-        for fname, ref in sorted(schema_map.items()):
-            validator = jsonschema.Draft202012Validator(
-                {"$ref": f"urn:sw-api-v2:openapi{ref}"},
-                registry=registry,
-                format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
-            )
-            validator.validate(examples[fname])
-        notes.append("jsonschema Draft202012Validator: PASS")
+        validator_class = jsonschema.Draft202012Validator
+        validator_class.check_schema(bundle)
+        for schema in bundle["components"]["schemas"].values():
+            validator_class.check_schema(schema)
+        for name, doc in (("OpenAPI", openapi_doc), ("generated bundle", bundle)):
+            uri = doc.get("$id", "urn:sw-api-v2:openapi")
+            resource = Resource.from_contents(doc, default_specification=DRAFT202012)
+            registry = Registry().with_resource(uri, resource)
+            for fname, ref in sorted(schema_map.items()):
+                validator = validator_class(
+                    {"$ref": f"{uri}{ref}"},
+                    registry=registry,
+                    format_checker=validator_class.FORMAT_CHECKER,
+                )
+                validator.validate(examples[fname])
+            notes.append(f"jsonschema Draft202012Validator {name}: PASS")
     except ImportError:
         notes.append("jsonschema: skipped (stdlib validator active)")
     return notes
@@ -314,7 +393,8 @@ def main() -> int:
         else:
             raise AssertionError(f"BandScoreOrNull erroneously accepted {bad!r}!")
 
-    # 3. Validate all example files
+    # 3. Verify generated artifact parity, bundle references, and all example files
+    bundle, refs_verified = verify_generated_artifacts(raw_openapi, V2_DIR)
     schema_map: dict[str, str] = openapi_doc.get("x-example-schema-map", {})
     disk_files = sorted(p.name for p in EXAMPLES_DIR.glob("*.json"))
     assert len(disk_files) >= 24, f"Expected >= 24 v2 examples, found {len(disk_files)}"
@@ -328,8 +408,9 @@ def main() -> int:
         payload = json.loads((EXAMPLES_DIR / fname).read_bytes().decode("utf-8"))
         loaded[fname] = payload
         validate_stdlib_schema(payload, {"$ref": schema_map[fname]}, openapi_doc, fname)
+        validate_stdlib_schema(payload, {"$ref": schema_map[fname]}, bundle, fname)
 
-    ext_notes = try_external_validators(openapi_doc, loaded, schema_map)
+    ext_notes = try_external_validators(openapi_doc, bundle, loaded, schema_map)
 
     # 4. Verify Writing Unicode/CRLF text offsets & Academic visual + GT Task 1 text offsets
     w_sub = loaded["writing_submission_academic_visual_request.json"]
@@ -349,15 +430,7 @@ def main() -> int:
     }
     verify_audio_offsets(part_durs, s_ass_pa["evidence"], "v2_speaking_pa")
 
-    # 6. Verify lockfile, generated TS/JSON-Schema hashes, and Markdown outbox docs
-    lock_doc = json.loads(LOCK_PATH.read_bytes().decode("utf-8"))
-    assert lock_doc["contract_version"] == "sw-api-v2"
-    assert lock_doc["openapi_path"] == "packages/contracts/v2/openapi.json"
-    assert lock_doc["sha256"] == actual_sha256
-    assert lock_doc["v1_preserved_sha256"] == EXPECTED_V1_SHA256
-    assert hashlib.sha256(GEN_TYPES_PATH.read_bytes()).hexdigest() == lock_doc["generated_types_sha256"]
-    assert hashlib.sha256(GEN_SCHEMAS_PATH.read_bytes()).hexdigest() == lock_doc["generated_schemas_sha256"]
-
+    # 6. Verify Markdown outbox docs
     for doc_p in (CONTRACT_DOC_PATH, CAPABILITIES_DOC_PATH, OUTBOX_DOC_PATH):
         txt = doc_p.read_text(encoding="utf-8")
         assert actual_sha256 in txt, f"{doc_p.name} missing v2 sha256 {actual_sha256}"
@@ -373,6 +446,7 @@ def main() -> int:
                 "v1_preserved_sha256": v1_sha,
                 "routes_verified": len(REQUIRED_ROUTES),
                 "examples_verified": len(disk_files),
+                "generated_references_verified": refs_verified,
                 "validators": ["stdlib-strict: PASS", *ext_notes],
             },
             indent=2,

@@ -357,7 +357,6 @@ async def test_c16_full_writing_v2_verticals_task2_gt_academic_visual_bola_unico
             )
             assert vis_up.status_code == 201, vis_up.text
             vis_id = vis_up.json()["visual_asset_id"]
-            vis_sha = vis_up.json()["sha256"]
 
             # Anti-BOLA: User B gets 404 on GET, DELETE, and submission reference to User A's visual_asset_id
             assert (await client_b.get(f"/api/v2/writing/visual-assets/{vis_id}")).status_code == 404
@@ -384,7 +383,7 @@ async def test_c16_full_writing_v2_verticals_task2_gt_academic_visual_bola_unico
             )
             assert bola_sub.status_code == 404
 
-            # User A grounded Academic Task 1 submission in same session "sess-acad-01" (exact-hash-bound structured facts)
+            # User A grounded Academic Task 1 submission with the registered chart in the same session.
             acad_sub = await client_a.post(
                 "/api/v2/writing/submissions",
                 headers={"X-CSRF-Token": csrf_a, "Idempotency-Key": "c16-acad-grounded-1"},
@@ -399,17 +398,8 @@ async def test_c16_full_writing_v2_verticals_task2_gt_academic_visual_bola_unico
                         "with Central Valley reaching 44% and North Coast climbing from 12% to 39%, whereas Highland Basin "
                         "remained the lowest at 14%."
                     ),
-                    "stimulus_source": "private_upload",
-                    "visual_asset_id": vis_id,
-                    "structured_visual_context": {
-                        "stimulus_kind": "bar_chart",
-                        "title": "Household Solar Adoption (%) 2018-2024",
-                        "facts": [
-                            "Central Valley rose to 44% in 2024.",
-                            "North Coast climbed from 12% in 2018 to 39% in 2024.",
-                        ],
-                        "source_provenance": f"asset_sha256:{vis_sha}; {SYNTH}",
-                    },
+                    "stimulus_source": "approved_dataset",
+                    "approved_stimulus_id": "acad-solar-bar-2018-2024-v1",
                     "session_id": "sess-acad-01",
                     "consent": {"cloud_text": False, "cloud_image": False},
                     "locale": "vi",

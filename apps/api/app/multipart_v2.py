@@ -14,8 +14,9 @@ from app.errors import AppError
 
 _BOUNDARY_PARAM_RE = re.compile(r'(?:^|;)\s*boundary=(?:"([^"\\]+)"|([^\s;]+))', re.IGNORECASE)
 _DISPOSITION_PARAM_RE = re.compile(r';\s*([a-zA-Z0-9_\-]+)=(?:"([^"\\]*)"|([^\s;]+))')
-MAX_MULTIPART_PARTS: int = 8
+MAX_MULTIPART_PARTS: int = 12
 MAX_PART_HEADER_BYTES: int = 8192
+_RAW_PRESERVE_FORM_FIELDS: frozenset[str] = frozenset({"question_text"})
 
 
 @dataclass(slots=True, frozen=True)
@@ -209,7 +210,10 @@ def parse_multipart_upload(
                     message=f"Form field '{field_name}' exceeds 4096-byte scalar limit.",
                     retryable=False,
                 )
-            extra_form_fields[field_name] = body.decode("utf-8", errors="strict").strip()
+            raw_val = body.decode("utf-8", errors="strict")
+            extra_form_fields[field_name] = (
+                raw_val if field_name in _RAW_PRESERVE_FORM_FIELDS else raw_val.strip()
+            )
 
     if file_bytes is None:
         raise AppError(

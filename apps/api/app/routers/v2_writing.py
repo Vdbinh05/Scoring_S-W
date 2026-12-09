@@ -4,16 +4,33 @@ and Full Writing `1:2` (`sw-writing-1to2-v1`, `sw-rounding-v1`) single-skill com
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Body, Depends, Request, status
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Assessment, Submission, WritingComposite, WritingVisualAsset
+from app.api_profile import (
+    ApiProfileDep,
+    profile_request_payload,
+    require_custom_profile,
+    validate_profile_body,
+)
+from app.db.models import (
+    Assessment,
+    AssessmentJob,
+    PrivacyReceipt,
+    Submission,
+    User,
+    UserQuestion,
+    WritingComposite,
+    WritingVisualAsset,
+)
 from app.deps import (
     AuthDep,
     CsrfAuthDep,
@@ -30,12 +47,18 @@ from app.schemas_v2 import (
     CreateSubmissionV2Response,
     CreateWritingCompositeV2Request,
     CreateWritingSubmissionV2Request,
+    GtLetterContextDTO,
     MediaDeleteReceiptV2Response,
+    PromptSnapshotV2DTO,
+    QuestionSource,
     StimulusKind,
+    StimulusSource,
+    StructuredVisualContextDTO,
     VisualAssetV2Response,
     WritingCompositeV2Response,
     WritingModule,
 )
+from app.schemas_v2_legacy import LegacyCreateWritingSubmissionV2Request
 from app.security import sha256_hex
 from app.services.idempotency import execute_idempotent
 from app.services.provider_policy import (
@@ -45,6 +68,7 @@ from app.services.provider_policy import (
     has_configured_cloud_provider,
     has_enabled_non_cloud_provider,
 )
+from services.scoring.chart_ocr_runtime import ready_chart_ocr
 from services.scoring.visual_grounding import (
     ALLOWED_STIMULUS_KINDS,
     APPROVED_VISUAL_STIMULI,
@@ -57,11 +81,28 @@ from services.storage.guards import StorageGuardError
 from services.storage.image_guards import (
     VISUAL_ASSET_MAX_BYTES,
     inspect_and_validate_image_bytes,
+    stage_private_visual_cleanup,
     store_private_visual_bytes,
     unlink_private_visual_compensated,
 )
 
 router = APIRouter(prefix="/api/v2/writing", tags=["writing"])
+logger = logging.getLogger(__name__)
+
+
+async def lock_private_visual_owner(db: DbSessionDep, user_id: str) -> None:
+    """Serialize mutations of a learner's visual references before taking child or idempotency locks."""
+    stmt = select(User.id).where(User.id == user_id)
+    if db.get_bind().dialect.name == "postgresql":
+        # FOR NO KEY UPDATE is exclusive to visual writers and compatible with FK KEY SHARE.
+        stmt = stmt.with_for_update(key_share=True)
+    if await db.scalar(stmt) is None:
+        raise AppError(
+            status_code=401,
+            code="unauthenticated",
+            message="Valid invitation session cookie is required.",
+            retryable=False,
+        )
 
 WRITING_COMPOSITE_ONLY_LIMITATION = LimitationItemDTO(
     code="writing_skill_composite_only",
@@ -73,6 +114,15 @@ WRITING_COMPOSITE_ONLY_LIMITATION = LimitationItemDTO(
         "writing_band_estimate chỉ gộp Task 1 và Task 2 theo tỷ lệ 1:2 cho riêng kỹ năng Writing, "
         "tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
     ),
+)
+
+
+_CATALOG_WRITING_PROMPT_IDS: frozenset[str] = frozenset(
+    {
+        "w-t2-urban-green-spaces-v1",
+        "w-t1-gt-community-hall-v1",
+        "acad-solar-bar-2018-2024-v1",
+    }
 )
 
 
@@ -222,6 +272,7 @@ async def upload_writing_visual_asset_v2(
         return _visual_asset_to_response(row).model_dump(mode="json")
 
     try:
+        await lock_private_visual_owner(db, ctx.user.id)
         result = await execute_idempotent(
             session=db,
             user_id=ctx.user.id,
@@ -283,11 +334,13 @@ async def delete_writing_visual_asset_v2(
     settings: SettingsDep,
     _rl: RateLimitDep,
 ) -> MediaDeleteReceiptV2Response:
+    user_id = ctx.user.id
+    await lock_private_visual_owner(db, user_id)
     row = (
         await db.execute(
             select(WritingVisualAsset).where(
                 WritingVisualAsset.id == str(visual_asset_id),
-                WritingVisualAsset.user_id == ctx.user.id,
+                WritingVisualAsset.user_id == user_id,
             )
         )
     ).scalar_one_or_none()
@@ -301,27 +354,94 @@ async def delete_writing_visual_asset_v2(
 
     asset_id_str = row.id
     object_key = row.object_key
-
-    try:
+    owner_sha = sha256_hex(user_id)
+    is_postgres = db.get_bind().dialect.name == "postgresql"
+    linked_submissions = (
+        Submission.user_id == user_id,
+        Submission.visual_asset_id == asset_id_str,
+    )
+    if is_postgres:
+        # Assessment inserts in both API versions acquire FK KEY SHARE on their submission.
+        # Wait for in-flight inserts before checking for active jobs.
         await db.execute(
-            update(Submission)
-            .where(Submission.visual_asset_id == asset_id_str)
-            .values(visual_asset_id=None)
+            select(Submission.id).where(*linked_submissions).order_by(Submission.id).with_for_update()
+        )
+
+    job_states = (
+        select(AssessmentJob.state)
+        .join(Assessment, Assessment.id == AssessmentJob.assessment_id)
+        .join(Submission, Submission.id == Assessment.submission_id)
+        .where(
+            *linked_submissions,
+            AssessmentJob.user_id == user_id,
+            AssessmentJob.state.in_(("queued", "processing", "deferred", "failed")),
+        )
+        .order_by(AssessmentJob.id)
+    )
+    if is_postgres:
+        # Deferred and failed jobs can be reactivated. The worker and retry endpoint update these same rows.
+        job_states = job_states.with_for_update(of=AssessmentJob)
+    if any(state in {"queued", "processing"} for state in (await db.scalars(job_states)).all()):
+        raise AppError(
+            status_code=409,
+            code="visual_asset_in_use",
+            message="Visual asset is referenced by an active queued or processing assessment job and cannot be deleted yet.",
+            retryable=True,
+        )
+
+    deleted_at = utc_now()
+    try:
+        await db.execute(update(Submission).where(*linked_submissions).values(visual_asset_id=None))
+        await db.execute(
+            update(UserQuestion)
+            .where(
+                UserQuestion.user_id == user_id,
+                UserQuestion.visual_asset_id == asset_id_str,
+            )
+            .values(
+                stimulus_source="none",
+                visual_asset_id=None,
+                approved_stimulus_id=None,
+                structured_visual_context_json=None,
+                version_num=UserQuestion.version_num + 1,
+                updated_at=deleted_at,
+            )
         )
         await db.delete(row)
-        await db.flush()
-        cleanup_state = await unlink_private_visual_compensated(
+        receipt = stage_private_visual_cleanup(
             db,
-            storage_root=settings.private_storage_dir,
+            user_id_sha256=owner_sha,
             object_key=object_key,
-            user_id_sha256=sha256_hex(ctx.user.id),
             asset_id=asset_id_str,
         )
-        deleted_at = utc_now()
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+
+    # The worker can complete the durable receipt if this request dies after the commit.
+    cleanup_state: Literal["deleted", "pending_compensation_retry"] = "pending_compensation_retry"
+    try:
+        async with db.begin():
+            receipt = await db.get(
+                PrivacyReceipt, receipt.id, with_for_update=is_postgres, populate_existing=True,
+            )
+            if receipt is not None:
+                if receipt.status == "completed":
+                    cleanup_state = "deleted"
+                else:
+                    cleanup_state = await unlink_private_visual_compensated(
+                        db,
+                        storage_root=settings.private_storage_dir,
+                        object_key=object_key,
+                        user_id_sha256=owner_sha,
+                        asset_id=asset_id_str,
+                        receipt=receipt,
+                    )
+    except SQLAlchemyError:
+        # The original pending receipt survives errors in the immediate cleanup transaction.
+        logger.warning("Could not finalize visual cleanup receipt for asset %s", asset_id_str)
+        cleanup_state = "pending_compensation_retry"
 
     return MediaDeleteReceiptV2Response(
         asset_id=UUID(asset_id_str),
@@ -332,23 +452,33 @@ async def delete_writing_visual_asset_v2(
     )
 
 
-def _validate_writing_submission_cross_fields(payload: CreateWritingSubmissionV2Request) -> None:
-    if payload.task == "task1" and payload.module == "general_training":
-        if payload.task_subtype != "gt_letter":
+def _validate_writing_submission_cross_fields(
+    *,
+    task: Literal["task1", "task2"],
+    module: WritingModule,
+    task_subtype: Literal["gt_letter", "academic_visual_report", "academic_essay", "gt_essay"],
+    gt_letter_context: GtLetterContextDTO | None,
+    stimulus_source: StimulusSource,
+    approved_stimulus_id: str | None,
+    visual_asset_id: UUID | None,
+    structured_visual_context: StructuredVisualContextDTO | None,
+) -> None:
+    if task == "task1" and module == "general_training":
+        if task_subtype != "gt_letter":
             raise AppError(
                 status_code=422,
                 code="validation_error",
                 message="General Training Task 1 requires task_subtype='gt_letter'.",
                 retryable=False,
             )
-        if payload.gt_letter_context is None:
+        if gt_letter_context is None:
             raise AppError(
                 status_code=422,
                 code="validation_error",
                 message="General Training Task 1 requires non-null gt_letter_context.",
                 retryable=False,
             )
-        if payload.stimulus_source != "none":
+        if stimulus_source != "none":
             raise AppError(
                 status_code=422,
                 code="validation_error",
@@ -356,9 +486,9 @@ def _validate_writing_submission_cross_fields(payload: CreateWritingSubmissionV2
                 retryable=False,
             )
         if (
-            payload.visual_asset_id is not None
-            or payload.approved_stimulus_id is not None
-            or payload.structured_visual_context is not None
+            visual_asset_id is not None
+            or approved_stimulus_id is not None
+            or structured_visual_context is not None
         ):
             raise AppError(
                 status_code=422,
@@ -368,71 +498,71 @@ def _validate_writing_submission_cross_fields(payload: CreateWritingSubmissionV2
             )
         return
 
-    if payload.task == "task1" and payload.module == "academic":
-        if payload.task_subtype != "academic_visual_report":
+    if task == "task1" and module == "academic":
+        if task_subtype != "academic_visual_report":
             raise AppError(
                 status_code=422,
                 code="validation_error",
                 message="Academic Task 1 requires task_subtype='academic_visual_report'.",
                 retryable=False,
             )
-        if payload.gt_letter_context is not None:
+        if gt_letter_context is not None:
             raise AppError(
                 status_code=422,
                 code="validation_error",
                 message="Academic Task 1 forbids gt_letter_context.",
                 retryable=False,
             )
-        if payload.stimulus_source == "approved_dataset":
-            if payload.approved_stimulus_id is None or payload.approved_stimulus_id not in APPROVED_VISUAL_STIMULI:
+        if stimulus_source == "approved_dataset":
+            if approved_stimulus_id is None or approved_stimulus_id not in APPROVED_VISUAL_STIMULI:
                 raise AppError(
                     status_code=422,
                     code="unknown_approved_stimulus",
-                    message=f"Unknown or missing approved_stimulus_id {payload.approved_stimulus_id!r}.",
+                    message=f"Unknown or missing approved_stimulus_id {approved_stimulus_id!r}.",
                     retryable=False,
                 )
-            if payload.visual_asset_id is not None:
+            if visual_asset_id is not None:
                 raise AppError(
                     status_code=422,
                     code="validation_error",
                     message="stimulus_source='approved_dataset' cannot also specify visual_asset_id.",
                     retryable=False,
                 )
-        elif payload.stimulus_source == "private_upload":
-            if payload.visual_asset_id is None:
+        elif stimulus_source == "private_upload":
+            if visual_asset_id is None:
                 raise AppError(
                     status_code=422,
                     code="missing_visual_asset_id",
                     message="stimulus_source='private_upload' requires visual_asset_id.",
                     retryable=False,
                 )
-            if payload.approved_stimulus_id is not None:
+            if approved_stimulus_id is not None:
                 raise AppError(
                     status_code=422,
                     code="validation_error",
                     message="stimulus_source='private_upload' cannot specify approved_stimulus_id.",
                     retryable=False,
                 )
-        elif payload.stimulus_source == "structured_inline":
-            if payload.structured_visual_context is None:
+        elif stimulus_source == "structured_inline":
+            if structured_visual_context is None:
                 raise AppError(
                     status_code=422,
                     code="missing_structured_visual_context",
                     message="stimulus_source='structured_inline' requires structured_visual_context.",
                     retryable=False,
                 )
-            if payload.visual_asset_id is not None or payload.approved_stimulus_id is not None:
+            if visual_asset_id is not None or approved_stimulus_id is not None:
                 raise AppError(
                     status_code=422,
                     code="validation_error",
                     message="stimulus_source='structured_inline' forbids visual_asset_id and approved_stimulus_id.",
                     retryable=False,
                 )
-        elif payload.stimulus_source == "none":
+        elif stimulus_source == "none":
             if (
-                payload.visual_asset_id is not None
-                or payload.approved_stimulus_id is not None
-                or payload.structured_visual_context is not None
+                visual_asset_id is not None
+                or approved_stimulus_id is not None
+                or structured_visual_context is not None
             ):
                 raise AppError(
                     status_code=422,
@@ -442,21 +572,21 @@ def _validate_writing_submission_cross_fields(payload: CreateWritingSubmissionV2
                 )
         return
 
-    # payload.task == "task2"
-    expected_t2_subtype = "academic_essay" if payload.module == "academic" else "gt_essay"
-    if payload.task_subtype != expected_t2_subtype:
+    # task == "task2"
+    expected_t2_subtype = "academic_essay" if module == "academic" else "gt_essay"
+    if task_subtype != expected_t2_subtype:
         raise AppError(
             status_code=422,
             code="validation_error",
-            message=f"Writing Task 2 with module={payload.module!r} requires task_subtype={expected_t2_subtype!r}.",
+            message=f"Writing Task 2 with module={module!r} requires task_subtype={expected_t2_subtype!r}.",
             retryable=False,
         )
     if (
-        payload.gt_letter_context is not None
-        or payload.visual_asset_id is not None
-        or payload.stimulus_source != "none"
-        or payload.approved_stimulus_id is not None
-        or payload.structured_visual_context is not None
+        gt_letter_context is not None
+        or visual_asset_id is not None
+        or stimulus_source != "none"
+        or approved_stimulus_id is not None
+        or structured_visual_context is not None
     ):
         raise AppError(
             status_code=422,
@@ -466,120 +596,288 @@ def _validate_writing_submission_cross_fields(payload: CreateWritingSubmissionV2
         )
 
 
+_CUSTOM_WRITING_FIELDS = frozenset({
+    "prompt_title",
+    "custom_question_id",
+    "visual_prompt_transcription_confirmed",
+})
+
+
+def _writing_request(
+    profile: ApiProfileDep,
+    body: Annotated[Any, Body()],
+) -> tuple[CreateWritingSubmissionV2Request, dict[str, Any]]:
+    if profile is not None:
+        payload = validate_profile_body(CreateWritingSubmissionV2Request, body)
+        return payload, profile_request_payload(profile, payload.model_dump(mode="json", exclude_unset=True))
+
+    require_custom_profile(profile, _CUSTOM_WRITING_FIELDS.intersection(body) if isinstance(body, dict) else ())
+    legacy = validate_profile_body(LegacyCreateWritingSubmissionV2Request, body)
+    payload = CreateWritingSubmissionV2Request.model_construct(_fields_set=legacy.model_fields_set, **dict(legacy))
+    return payload, legacy.model_dump(mode="json")
+
+
 @router.post(
     "/submissions",
     response_model=CreateSubmissionV2Response,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_writing_submission_v2(
-    payload: CreateWritingSubmissionV2Request,
     ctx: CsrfAuthDep,
     db: DbSessionDep,
     settings: SettingsDep,
     idempotency_key: IdempotencyKeyDep,
     _rl: RateLimitDep,
+    profile: ApiProfileDep,
+    intent: Annotated[tuple[CreateWritingSubmissionV2Request, dict[str, Any]], Depends(_writing_request)],
 ) -> CreateSubmissionV2Response:
-    _validate_writing_submission_cross_fields(payload)
+    payload, req_dict = intent
 
-    # Anti-BOLA owner check for referenced private visual asset
-    if payload.visual_asset_id is not None:
-        owned_asset = (
-            await db.execute(
-                select(WritingVisualAsset.id).where(
-                    WritingVisualAsset.id == str(payload.visual_asset_id),
-                    WritingVisualAsset.user_id == ctx.user.id,
+    async def _create() -> dict[str, Any]:
+        # Resolve mutable references and policy only when accepting a new request.
+        # Resolve owned saved UserQuestion when custom_question_id is supplied (anti-BOLA 404)
+        saved_question: UserQuestion | None = None
+        if payload.custom_question_id is not None:
+            saved_question = (
+                await db.execute(
+                    select(UserQuestion).where(
+                        UserQuestion.id == payload.custom_question_id,
+                        UserQuestion.user_id == ctx.user.id,
+                        UserQuestion.skill == "writing",
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        if owned_asset is None:
-            raise AppError(
-                status_code=404,
-                code="not_found",
-                message="Referenced visual_asset_id does not exist or does not belong to the current user.",
-                retryable=False,
-            )
+            ).scalar_one_or_none()
+            if saved_question is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced custom_question_id does not exist or does not belong to the current user.",
+                    retryable=False,
+                )
+            if saved_question.task != payload.task:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message=f"Saved question task ({saved_question.task!r}) does not match submission task ({payload.task!r}).",
+                    retryable=False,
+                )
+            if saved_question.module is not None and saved_question.module != payload.module:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message=f"Saved question module ({saved_question.module!r}) does not match submission module ({payload.module!r}).",
+                    retryable=False,
+                )
+            if saved_question.task_subtype is not None and saved_question.task_subtype != payload.task_subtype:
+                raise AppError(
+                    status_code=422,
+                    code="validation_error",
+                    message=(
+                        f"Saved question task_subtype ({saved_question.task_subtype!r}) does not match "
+                        f"submission task_subtype ({payload.task_subtype!r})."
+                    ),
+                    retryable=False,
+                )
 
-    # Provider, mode, and consent policy verification
-    if payload.provider_id is not None:
-        if payload.provider_id not in KNOWN_PROVIDER_IDS or (
-            payload.provider_id == "deterministic-synthetic-stub"
-            and not settings.enable_deterministic_fixture_examiner
-        ):
+        # Resolve effective prompt, title, GT context, and visual stimulus (explicit caller overrides win)
+        fields_set = payload.model_fields_set
+        effective_prompt = payload.prompt if payload.prompt is not None else (saved_question.prompt if saved_question else "")
+        if profile is not None and (not effective_prompt or not effective_prompt.strip()):
             raise AppError(
-                status_code=403,
-                code="provider_not_allowed",
-                message=f"Provider '{payload.provider_id}' is not enabled in the server allowlist.",
+                status_code=422,
+                code="validation_error",
+                message="prompt must contain non-whitespace characters.",
                 retryable=False,
             )
-        if payload.provider_id in CLOUD_PROVIDER_IDS:
-            if not payload.consent.cloud_text:
+        effective_title = (
+            payload.prompt_title
+            if "prompt_title" in fields_set and payload.prompt_title is not None
+            else (saved_question.title if saved_question else None)
+        )
+        effective_gt_ctx = payload.gt_letter_context
+        if (
+            effective_gt_ctx is None
+            and "gt_letter_context" not in fields_set
+            and saved_question is not None
+            and saved_question.gt_letter_context_json
+        ):
+            effective_gt_ctx = GtLetterContextDTO.model_validate(json.loads(saved_question.gt_letter_context_json))
+
+        effective_stimulus_source: StimulusSource = payload.stimulus_source
+        effective_approved_id = payload.approved_stimulus_id
+        effective_visual_asset_id = payload.visual_asset_id
+        effective_structured_ctx = payload.structured_visual_context
+
+        if saved_question is not None and "stimulus_source" not in fields_set:
+            if saved_question.stimulus_source in {"none", "approved_dataset", "private_upload", "structured_inline"}:
+                effective_stimulus_source = saved_question.stimulus_source  # type: ignore[assignment]
+            if effective_approved_id is None and "approved_stimulus_id" not in fields_set:
+                effective_approved_id = saved_question.approved_stimulus_id
+            if effective_visual_asset_id is None and "visual_asset_id" not in fields_set and saved_question.visual_asset_id:
+                effective_visual_asset_id = UUID(saved_question.visual_asset_id)
+            if (
+                effective_structured_ctx is None
+                and "structured_visual_context" not in fields_set
+                and saved_question.structured_visual_context_json
+            ):
+                effective_structured_ctx = StructuredVisualContextDTO.model_validate(
+                    json.loads(saved_question.structured_visual_context_json)
+                )
+
+        _validate_writing_submission_cross_fields(
+            task=payload.task,
+            module=payload.module,
+            task_subtype=payload.task_subtype,
+            gt_letter_context=effective_gt_ctx,
+            stimulus_source=effective_stimulus_source,
+            approved_stimulus_id=effective_approved_id,
+            visual_asset_id=effective_visual_asset_id,
+            structured_visual_context=effective_structured_ctx,
+        )
+
+        # Anti-BOLA owner check for referenced private visual asset & capture immutable visual metadata
+        owned_asset_row: WritingVisualAsset | None = None
+        if effective_visual_asset_id is not None:
+            owned_asset_row = (
+                await db.execute(
+                    select(WritingVisualAsset).where(
+                        WritingVisualAsset.id == str(effective_visual_asset_id),
+                        WritingVisualAsset.user_id == ctx.user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if owned_asset_row is None:
+                raise AppError(
+                    status_code=404,
+                    code="not_found",
+                    message="Referenced visual_asset_id does not exist or does not belong to the current user.",
+                    retryable=False,
+                )
+
+        # Local verification sends no image to the text provider.
+        local_visual_verification = (
+            effective_stimulus_source == "private_upload"
+            and ready_chart_ocr(settings.chart_tesseract_path, settings.chart_tessdata_dir) is not None
+        )
+        # Provider, mode, and consent policy verification
+        if payload.provider_id is not None:
+            if payload.provider_id not in KNOWN_PROVIDER_IDS or (
+                payload.provider_id == "deterministic-synthetic-stub"
+                and not settings.enable_deterministic_fixture_examiner
+            ):
+                raise AppError(
+                    status_code=403,
+                    code="provider_not_allowed",
+                    message=f"Provider '{payload.provider_id}' is not enabled in the server allowlist.",
+                    retryable=False,
+                )
+            if payload.provider_id in CLOUD_PROVIDER_IDS:
+                if not payload.consent.cloud_text:
+                    raise AppError(
+                        status_code=422,
+                        code="consent_required",
+                        message="consent.cloud_text must be true when selecting an external cloud LLM provider.",
+                        retryable=False,
+                    )
+                if (
+                    effective_stimulus_source == "private_upload"
+                    and effective_structured_ctx is None
+                    and not payload.consent.cloud_image
+                    and not local_visual_verification
+                    and not settings.enable_deterministic_fixture_examiner
+                ):
+                    raise AppError(
+                        status_code=422,
+                        code="image_consent_required",
+                        message="consent.cloud_image must be true when requesting cloud vision extraction on a private upload.",
+                        retryable=False,
+                    )
+            decision = evaluate_provider_policy(payload.provider_id, settings)
+            if decision.status == "unavailable":
+                raise AppError(
+                    status_code=403,
+                    code=decision.reason_code,
+                    message=decision.reason,
+                    retryable=False,
+                )
+        else:
+            if not payload.consent.cloud_text and (
+                payload.mode in {"advanced", "mock"}
+                or (has_configured_cloud_provider(settings) and not has_enabled_non_cloud_provider(settings))
+            ):
                 raise AppError(
                     status_code=422,
                     code="consent_required",
-                    message="consent.cloud_text must be true when selecting an external cloud LLM provider.",
+                    message="consent.cloud_text must be true when cloud LLM execution is required.",
                     retryable=False,
                 )
             if (
-                payload.stimulus_source == "private_upload"
-                and payload.structured_visual_context is None
+                effective_stimulus_source == "private_upload"
+                and effective_structured_ctx is None
                 and not payload.consent.cloud_image
+                and not local_visual_verification
                 and not settings.enable_deterministic_fixture_examiner
+                and has_configured_cloud_provider(settings)
             ):
                 raise AppError(
                     status_code=422,
                     code="image_consent_required",
-                    message="consent.cloud_image must be true when requesting cloud vision extraction on a private upload.",
+                    message="consent.cloud_image must be true when cloud multimodal extraction is required for private uploads.",
                     retryable=False,
                 )
-        decision = evaluate_provider_policy(payload.provider_id, settings)
-        if decision.status == "unavailable":
-            raise AppError(
-                status_code=403,
-                code=decision.reason_code,
-                message=decision.reason,
-                retryable=False,
-            )
-    else:
-        if not payload.consent.cloud_text and (
-            payload.mode in {"advanced", "mock"}
-            or (has_configured_cloud_provider(settings) and not has_enabled_non_cloud_provider(settings))
-        ):
-            raise AppError(
-                status_code=422,
-                code="consent_required",
-                message="consent.cloud_text must be true when cloud LLM execution is required.",
-                retryable=False,
-            )
-        if (
-            payload.stimulus_source == "private_upload"
-            and payload.structured_visual_context is None
-            and not payload.consent.cloud_image
-            and not settings.enable_deterministic_fixture_examiner
-            and has_configured_cloud_provider(settings)
-        ):
-            raise AppError(
-                status_code=422,
-                code="image_consent_required",
-                message="consent.cloud_image must be true when cloud multimodal extraction is required for private uploads.",
-                retryable=False,
-            )
 
-    req_dict = payload.model_dump(mode="json")
+        if saved_question is not None:
+            question_source: QuestionSource = "custom_saved"
+        elif (
+            effective_stimulus_source == "approved_dataset"
+            or (payload.prompt_id is not None and payload.prompt_id in _CATALOG_WRITING_PROMPT_IDS)
+        ):
+            question_source = "catalog"
+        else:
+            question_source = "custom_inline"
 
-    async def _create() -> dict[str, Any]:
         now = utc_now()
         sub_id = uuid7_str()
         effective_locale = payload.locale or ctx.user.locale
         gt_json = (
-            json.dumps(payload.gt_letter_context.model_dump(mode="json"), ensure_ascii=False)
-            if payload.gt_letter_context is not None
+            json.dumps(effective_gt_ctx.model_dump(mode="json"), ensure_ascii=False)
+            if effective_gt_ctx is not None
             else None
         )
         vis_ctx_json = (
-            json.dumps(payload.structured_visual_context.model_dump(mode="json"), ensure_ascii=False)
-            if payload.structured_visual_context is not None
+            json.dumps(effective_structured_ctx.model_dump(mode="json"), ensure_ascii=False)
+            if effective_structured_ctx is not None
             else None
         )
+        eff_prompt_id = payload.prompt_id if payload.prompt_id is not None else (saved_question.id if saved_question else None)
+        eff_prompt_version = (
+            f"v{saved_question.version_num}"
+            if (saved_question is not None and "prompt_version" not in fields_set)
+            else payload.prompt_version
+        )
+        snapshot_dto = PromptSnapshotV2DTO(
+            question_source=question_source,
+            custom_question_id=UUID(saved_question.id) if saved_question is not None else None,
+            custom_question_version=saved_question.version_num if saved_question is not None else None,
+            title=effective_title,
+            skill="writing",
+            task=payload.task,
+            module=payload.module,
+            task_subtype=payload.task_subtype,
+            assessment_scope="full_task",
+            prompt=effective_prompt,
+            prompt_id=eff_prompt_id,
+            prompt_version=eff_prompt_version,
+            stimulus_source=effective_stimulus_source,
+            approved_stimulus_id=effective_approved_id,
+            visual_asset_id=effective_visual_asset_id,
+            visual_asset_sha256=owned_asset_row.sha256 if owned_asset_row is not None else None,
+            visual_asset_mime=owned_asset_row.media_type if owned_asset_row is not None else None,  # type: ignore[arg-type]
+            visual_asset_stimulus_kind=owned_asset_row.stimulus_kind if owned_asset_row is not None else None,  # type: ignore[arg-type]
+            gt_letter_context=effective_gt_ctx,
+            visual_prompt_transcription_confirmed=payload.visual_prompt_transcription_confirmed,
+        )
+        snapshot_json = json.dumps(snapshot_dto.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
         # Preserve raw prompt and answer byte-for-byte / code-point-for-code-point (CRLF, NFD, emoji)!
         sub = Submission(
             id=sub_id,
@@ -587,7 +885,7 @@ async def create_writing_submission_v2(
             skill="writing",
             task=payload.task,
             mode=payload.mode,
-            prompt=payload.prompt,
+            prompt=effective_prompt,
             answer=payload.answer,
             answer_sha256=sha256_hex(payload.answer),
             answer_code_points=len(payload.answer),
@@ -598,14 +896,19 @@ async def create_writing_submission_v2(
             locale=effective_locale,
             module=payload.module,
             task_subtype=payload.task_subtype,
-            prompt_id=payload.prompt_id,
-            prompt_version=payload.prompt_version,
+            prompt_id=eff_prompt_id,
+            prompt_version=eff_prompt_version,
             gt_letter_context_json=gt_json,
-            stimulus_source=payload.stimulus_source,
-            approved_stimulus_id=payload.approved_stimulus_id,
-            visual_asset_id=str(payload.visual_asset_id) if payload.visual_asset_id is not None else None,
+            stimulus_source=effective_stimulus_source,
+            approved_stimulus_id=effective_approved_id,
+            visual_asset_id=str(effective_visual_asset_id) if effective_visual_asset_id is not None else None,
             structured_visual_context_json=vis_ctx_json,
             session_id=payload.session_id,
+            assessment_scope="full_task",
+            question_source=question_source,
+            custom_question_id=saved_question.id if saved_question is not None else None,
+            question_item_id=None,
+            prompt_snapshot_json=snapshot_json,
             created_at=now,
         )
         db.add(sub)
@@ -618,6 +921,12 @@ async def create_writing_submission_v2(
         ).model_dump(mode="json")
 
     try:
+        if (
+            payload.task == "task1"
+            and payload.module == "academic"
+            and (payload.visual_asset_id is not None or payload.custom_question_id is not None)
+        ):
+            await lock_private_visual_owner(db, ctx.user.id)
         result = await execute_idempotent(
             session=db,
             user_id=ctx.user.id,

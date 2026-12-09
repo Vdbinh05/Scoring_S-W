@@ -44,6 +44,10 @@ from app.db.models import (
     WritingVisualAsset,
 )
 from app.ids import utc_now
+from app.schemas_v2 import PromptSnapshotV2DTO, SpeakingPromptSnapshotPartV2DTO
+from app.security import sha256_hex
+from app.services.speaking_binding import SingleQuestionAudioBinding
+from pydantic import ValidationError
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -155,8 +159,58 @@ class ClaimedJobPayload:
     visual_asset_id: str | None = None
     structured_visual_context_json: str | None = None
     speaking_parts_json: str | None = None
+    assessment_scope: str | None = None
     consent_cloud_image: bool = False
     consent_cloud_audio: bool = False
+    prompt_snapshot_json: str | None = None
+
+
+def _load_single_question_snapshot(
+    claimed: ClaimedJobPayload,
+) -> tuple[SpeakingPromptSnapshotPartV2DTO, SingleQuestionAudioBinding]:
+    invalid = StorageGuardError(
+        "invalid_single_question_snapshot", "Single-question practice requires one immutable, bound prompt snapshot."
+    )
+    try:
+        snapshot = PromptSnapshotV2DTO.model_validate_json(claimed.prompt_snapshot_json or "")
+    except ValidationError as exc:
+        raise invalid from exc
+    if (
+        snapshot.skill != "speaking"
+        or snapshot.assessment_scope != "single_question"
+        or snapshot.task != claimed.task
+        or not snapshot.speaking_parts
+        or len(snapshot.speaking_parts) != 1
+    ):
+        raise invalid
+    part = snapshot.speaking_parts[0]
+    if (
+        part.part not in {"part1", "part3"}
+        or part.part != claimed.task
+        or not part.question_item_id
+        or part.question_item_id != snapshot.question_item_id
+        or part.prompt != snapshot.prompt
+        or part.question_version != snapshot.prompt_version
+        or part.questions != snapshot.questions
+        or part.question_text_sha256 != sha256_hex(part.prompt)
+    ):
+        raise invalid
+    if part.questions is not None:
+        if len(part.questions) != 1:
+            raise invalid
+        item = part.questions[0]
+        if item.question_item_id != part.question_item_id or item.text != part.prompt:
+            raise invalid
+    binding = SingleQuestionAudioBinding(
+        part=part.part,
+        question_id=part.question_id,
+        question_version=part.question_version,
+        question_item_id=part.question_item_id,
+        question_text_sha256=part.question_text_sha256,
+        custom_question_id=str(snapshot.custom_question_id) if snapshot.custom_question_id else None,
+        custom_question_version=snapshot.custom_question_version,
+    )
+    return part, binding
 
 
 @dataclass(slots=True, frozen=True)
@@ -301,6 +355,7 @@ class QuotaMeteredExaminer:
         calibration_version: str | None = None,
         consent_cloud_image: bool = False,
         consent_cloud_audio: bool = False,
+        grounding_fingerprint: str = "",
     ) -> None:
         self._inner = inner
         self._quota_manager = quota_manager
@@ -320,6 +375,7 @@ class QuotaMeteredExaminer:
         self._calibration_version = calibration_version or ""
         self._consent_cloud_image = consent_cloud_image
         self._consent_cloud_audio = consent_cloud_audio
+        self._grounding_fingerprint = grounding_fingerprint
 
     @property
     def provider_id(self) -> str:
@@ -390,6 +446,7 @@ class QuotaMeteredExaminer:
                     module=self._claimed_module,
                     prompt=inp.prompt,
                     answer=inp.answer,
+                    extra_grounding_fingerprint=self._grounding_fingerprint,
                 ),
                 consent_fingerprint=build_consent_fingerprint(
                     cloud_text=consent_cloud_text,
@@ -566,6 +623,8 @@ class AssessmentWorker:
         enable_deterministic_fixture_examiner: bool = False,
         private_storage_dir: Path | None = None,
         visual_extractor_resolver: Callable[..., VisualExtractionPort | None] | None = None,
+        chart_tesseract_path: Path | None = None,
+        chart_tessdata_dir: Path | None = None,
         asr_adapter_resolver: Callable[..., SpeechAsrPort | None] | None = None,
         pa_adapter_resolver: Callable[..., PronunciationAssessmentPort | None] | None = None,
         min_billed_stt_seconds: int = GROQ_WHISPER_MIN_BILLED_SECONDS,
@@ -594,6 +653,8 @@ class AssessmentWorker:
         self._enable_deterministic_fixture_examiner = bool(enable_deterministic_fixture_examiner)
         self._private_storage_dir = private_storage_dir
         self._visual_extractor_resolver = visual_extractor_resolver
+        self._chart_tesseract_path = chart_tesseract_path
+        self._chart_tessdata_dir = chart_tessdata_dir
         self._asr_adapter_resolver = asr_adapter_resolver
         self._pa_adapter_resolver = pa_adapter_resolver
         self._min_billed_stt_seconds = max(1, int(min_billed_stt_seconds))
@@ -620,6 +681,7 @@ class AssessmentWorker:
         claimed: ClaimedJobPayload,
         ctx: _JobDispatchMeterContext,
         ts: datetime,
+        grounding_fingerprint: str = "",
     ) -> ExaminerPort | None:
         if examiner is None:
             return None
@@ -642,6 +704,7 @@ class AssessmentWorker:
             calibration_version=self._calibration_version,
             consent_cloud_image=claimed.consent_cloud_image,
             consent_cloud_audio=claimed.consent_cloud_audio,
+            grounding_fingerprint=grounding_fingerprint,
         )
 
     async def claim_next_job(
@@ -767,8 +830,10 @@ class AssessmentWorker:
                     visual_asset_id=submission.visual_asset_id,
                     structured_visual_context_json=submission.structured_visual_context_json,
                     speaking_parts_json=submission.speaking_parts_json,
+                    assessment_scope=submission.assessment_scope,
                     consent_cloud_image=bool(submission.consent_cloud_image),
                     consent_cloud_audio=bool(submission.consent_cloud_audio),
+                    prompt_snapshot_json=submission.prompt_snapshot_json,
                 )
 
     async def release_config_holds(
@@ -872,7 +937,9 @@ class AssessmentWorker:
             )
 
         is_v2_writing = claimed.skill == "writing" and claimed.module is not None
-        is_v2_speaking = claimed.skill == "speaking" and claimed.speaking_parts_json is not None
+        is_v2_speaking = claimed.skill == "speaking" and (
+            claimed.speaking_parts_json is not None or claimed.assessment_scope == "single_question"
+        )
 
         if is_v2_speaking:
             return await self._process_v2_speaking_job(claimed=claimed, ts=ts, now=now)
@@ -919,6 +986,8 @@ class AssessmentWorker:
         meter_ctx = _JobDispatchMeterContext()
         api_ver = "v2" if is_v2_writing else "v1"
         visual_grounding_json_out: str | None = None
+        visual_source_evidence_json_out: str | None = None
+        grounding_fingerprint = ""
         model_runs_out: list[dict[str, str]] = []
 
         # External scoring runs strictly OUTSIDE any DB session/transaction
@@ -954,6 +1023,7 @@ class AssessmentWorker:
                 resolved_vis = await resolve_writing_visual_grounding(
                     module=claimed.module,
                     task=claimed.task,
+                    task_prompt=claimed.prompt,
                     stimulus_source=claimed.stimulus_source,
                     approved_stimulus_id=claimed.approved_stimulus_id,
                     visual_asset_row=visual_row,
@@ -964,12 +1034,19 @@ class AssessmentWorker:
                     user_id=claimed.user_id,
                     job_id=claimed.job_id,
                     usage_event_key=vis_usage_key,
+                    prompt_snapshot_json=claimed.prompt_snapshot_json,
+                    chart_tesseract_path=self._chart_tesseract_path,
+                    chart_tessdata_dir=self._chart_tessdata_dir,
                 )
                 if resolved_vis.is_applicable and resolved_vis.summary is not None:
-                    visual_grounding_json_out = json.dumps(
-                        resolved_vis.summary.model_dump(mode="json"),
-                        ensure_ascii=False,
-                    )
+                    visual_record = resolved_vis.summary.model_dump(mode="json")
+                    if resolved_vis.source_evidence is not None:
+                        visual_source_evidence_json_out = json.dumps(
+                            resolved_vis.source_evidence, ensure_ascii=False, sort_keys=True,
+                        )
+                    visual_grounding_json_out = json.dumps(visual_record, ensure_ascii=False, sort_keys=True)
+                    if resolved_vis.stimulus_source == "private_upload":
+                        grounding_fingerprint = visual_source_evidence_json_out or visual_grounding_json_out
                 if claimed.module == "academic":
                     academic_visual_grounded = bool(
                         resolved_vis.grounding_status == "grounded"
@@ -1034,10 +1111,16 @@ class AssessmentWorker:
                 else None
             )
 
-            primary = self._wrap_examiner(raw_primary, claimed=claimed, ctx=meter_ctx, ts=ts)
+            primary = self._wrap_examiner(
+                raw_primary, claimed=claimed, ctx=meter_ctx, ts=ts, grounding_fingerprint=grounding_fingerprint,
+            )
             assert primary is not None
-            secondary = self._wrap_examiner(raw_secondary, claimed=claimed, ctx=meter_ctx, ts=ts)
-            tie_breaker = self._wrap_examiner(raw_tie_breaker, claimed=claimed, ctx=meter_ctx, ts=ts)
+            secondary = self._wrap_examiner(
+                raw_secondary, claimed=claimed, ctx=meter_ctx, ts=ts, grounding_fingerprint=grounding_fingerprint,
+            )
+            tie_breaker = self._wrap_examiner(
+                raw_tie_breaker, claimed=claimed, ctx=meter_ctx, ts=ts, grounding_fingerprint=grounding_fingerprint,
+            )
 
             if claimed.task == "task1":
                 scoring_coro = execute_blind_writing_scoring(
@@ -1259,6 +1342,7 @@ class AssessmentWorker:
                 assessment_id=claimed.assessment_id,
                 result=result,
                 visual_grounding_json=visual_grounding_json_out,
+                visual_source_evidence_json=visual_source_evidence_json_out,
                 model_runs_json=json.dumps(model_runs_out, ensure_ascii=False) if model_runs_out else None,
                 now=finish_ts,
             )
@@ -1285,7 +1369,12 @@ class AssessmentWorker:
         pa_status = "pending" if claimed.byok_connection_id else "skipped_no_byok"
 
         try:
-            raw_parts = json.loads(claimed.speaking_parts_json or "[]")
+            single_question_binding = None
+            if claimed.assessment_scope == "single_question":
+                part, single_question_binding = _load_single_question_snapshot(claimed)
+                raw_parts = [part.model_dump(mode="json")]
+            else:
+                raw_parts = json.loads(claimed.speaking_parts_json or "[]")
             if not isinstance(raw_parts, list) or not raw_parts:
                 raise ValueError("Speaking submission contains zero parts.")
 
@@ -1313,6 +1402,22 @@ class AssessmentWorker:
                             pa_status=pa_status,
                             now=now if now is not None else utc_now(),
                         )
+                    if single_question_binding is not None:
+                        mismatch = StorageGuardError(
+                            "audio_question_mismatch", "Audio artifact does not match the accepted question snapshot."
+                        )
+                        try:
+                            artifact_binding = SingleQuestionAudioBinding.model_validate_json(
+                                art_row.single_question_binding_json or ""
+                            )
+                        except ValidationError as exc:
+                            raise mismatch from exc
+                        if (
+                            artifact_binding != single_question_binding
+                            or art_row.part != p_obj["part"]
+                            or art_row.sha256 != p_obj["audio_artifact_sha256"]
+                        ):
+                            raise mismatch
                     try:
                         audio_root = (
                             self._private_storage_dir / "audio"
@@ -1523,6 +1628,11 @@ class AssessmentWorker:
                 pa_skipped_reason = "pa_adapter_unavailable"
 
             # 4. Score Speaking rubric on VERBATIM ASR transcript (`raw_text`, never cleaned/normalized text!)
+            effective_scope = (
+                claimed.assessment_scope
+                if claimed.assessment_scope in {"single_question", "single_part", "full_speaking"}
+                else ("full_speaking" if claimed.task == "speaking_full" else "single_part")
+            )
             pa_executed = (pa_status == "succeeded") and (len(pa_by_part) == len(transcripts_by_part))
             verbatim_lines = [
                 f"[{p_obj['part']}] {tr.raw_text}" for p_obj, _art, _ab, tr in transcripts_by_part
@@ -1533,6 +1643,37 @@ class AssessmentWorker:
                 "(Evaluate FC/LR/GRA from verbatim transcript only; Pronunciation (P) requires a validated "
                 "acoustic rubric and is withheld as null; never map 0-100 linearly to IELTS 1.0-9.0.)\n"
             )
+            structured_prompt_blocks: list[str] = [f"[assessment_scope={effective_scope}]"]
+            for p_obj in raw_parts:
+                p_label = str(p_obj.get("part") or claimed.task)
+                p_lines = [f"[{p_label}]"]
+                if p_obj.get("question_item_id"):
+                    p_lines.append(f"Question Item ID: {p_obj['question_item_id']}")
+                if p_obj.get("prompt"):
+                    p_lines.append(f"Prompt: {p_obj['prompt']}")
+                if effective_scope == "single_question":
+                    structured_prompt_blocks.append("\n".join(p_lines))
+                    continue
+                if p_obj.get("topic_context"):
+                    p_lines.append(f"Topic Context: {p_obj['topic_context']}")
+                if p_obj.get("cue_card_topic"):
+                    p_lines.append(f"Cue Card Topic: {p_obj['cue_card_topic']}")
+                cue_bullets = p_obj.get("cue_card_bullets")
+                if isinstance(cue_bullets, list) and cue_bullets:
+                    p_lines.append("Cue Card Bullets:\n" + "\n".join(f"- {b}" for b in cue_bullets))
+                if p_obj.get("preparation_seconds") is not None:
+                    p_lines.append(f"Preparation Seconds (metadata only): {p_obj['preparation_seconds']}")
+                q_items = p_obj.get("questions")
+                if isinstance(q_items, list) and q_items:
+                    q_lines = [
+                        f"  {q.get('position')}. ({q.get('question_item_id')}) {q.get('text')}"
+                        for q in q_items
+                        if isinstance(q, dict)
+                    ]
+                    if q_lines:
+                        p_lines.append("Ordered Questions:\n" + "\n".join(q_lines))
+                structured_prompt_blocks.append("\n".join(p_lines))
+            transient_speaking_prompt = "\n\n".join(structured_prompt_blocks)
             raw_eval: RawExaminerEvaluation | None = None
             downstream_text_failure_reason: str | None = None
             try:
@@ -1541,7 +1682,7 @@ class AssessmentWorker:
                         BlindScoringInput(
                             task=claimed.task,
                             mode=claimed.mode,
-                            prompt=pa_context_header + claimed.prompt,
+                            prompt=pa_context_header + transient_speaking_prompt,
                             answer=verbatim_joined,
                             locale=claimed.locale,
                         ),
@@ -1719,6 +1860,7 @@ class AssessmentWorker:
                 pa_skipped_reason=None if pa_executed else (pa_skipped_reason or "pronunciation_requires_audio_assessment"),
                 speaking_calibration_validated=False,
                 acoustic_p_rubric_verified=False,
+                assessment_scope=effective_scope,  # type: ignore[arg-type]
             )
             if spk_eval.defer_job:
                 return await self._transition_non_success(
@@ -1902,7 +2044,11 @@ class AssessmentWorker:
 
             mat_res = MaterializedAssessmentResult(
                 quality=spk_eval.quality or "incomplete",
-                overall_estimate=None if downstream_text_failure_reason is not None else spk_eval.overall_estimate,
+                overall_estimate=(
+                    None
+                    if (downstream_text_failure_reason is not None or effective_scope == "single_question")
+                    else spk_eval.overall_estimate
+                ),
                 criteria=validated_criteria,
                 evidence=[],
                 limitations=limitations_out,
@@ -2220,6 +2366,7 @@ class AssessmentWorker:
         result: MaterializedAssessmentResult,
         speaking_transcript_json: str | None = None,
         visual_grounding_json: str | None = None,
+        visual_source_evidence_json: str | None = None,
         model_runs_json: str | None = None,
         audio_evidence_rows: list[dict[str, Any]] | None = None,
         asr_status: str = "not_applicable",
@@ -2299,6 +2446,7 @@ class AssessmentWorker:
                 assessment.version_calibration = result.version_calibration
                 assessment.speaking_transcript_json = speaking_transcript_json
                 assessment.visual_grounding_json = visual_grounding_json
+                assessment.visual_source_evidence_json = visual_source_evidence_json
                 assessment.model_runs_json = model_runs_json
                 assessment.materialized_at = ts
 

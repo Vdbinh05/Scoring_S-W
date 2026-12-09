@@ -81,3 +81,17 @@ def evaluate_byok_vault_readiness(settings: Settings) -> ModalityReadinessDecisi
             "(live outbound PA requires Azure Portal F0 tier verification + cloud_audio consent)."
         ),
     )
+
+
+def evaluate_writing_prompt_ocr_readiness(settings: Settings) -> ModalityReadinessDecision:
+    """Honest prompt-text OCR readiness gate (`Campaign 22A`: `OCR_AUTO=UNAVAILABLE`)."""
+    del settings
+    return ModalityReadinessDecision(
+        ready=False,
+        reason_code="ocr_auto_unavailable",
+        reason=(
+            "OCR_AUTO=UNAVAILABLE: automated prompt-text OCR from uploaded images is not available; "
+            "paste or transcribe the prompt text manually (and optionally attach a chart/diagram image "
+            "via POST /api/v2/writing/visual-assets)."
+        ),
+    )

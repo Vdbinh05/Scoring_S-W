@@ -1,0 +1,30 @@
+{
+  "task": "part3",
+  "mode": "daily",
+  "assessment_scope": "single_part",
+  "prompt_title": "Public Libraries Follow-up",
+  "parts": [
+    {
+      "part": "part3",
+      "prompt": "[synthetic_input; not an accuracy measurement] Discuss how public libraries serve modern cities.",
+      "topic_context": "Follow-up discussion on community access to public reading spaces.",
+      "questions": [
+        {
+          "question_item_id": "p3_q1",
+          "position": 1,
+          "text": "[synthetic_input; not an accuracy measurement] Why do cities still fund physical libraries in the digital era?"
+        },
+        {
+          "question_item_id": "p3_q2",
+          "position": 2,
+          "text": "[synthetic_input; not an accuracy measurement] How might library services evolve over the next decade?"
+        }
+      ],
+      "audio_artifact_id": "01955c6e-0001-7000-8000-000000000226"
+    }
+  ],
+  "consent": {
+    "cloud_text": false,
+    "cloud_audio": false
+  }
+}

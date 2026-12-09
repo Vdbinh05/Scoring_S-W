@@ -77,6 +77,20 @@ SINGLE_PART_SPEAKING_PRACTICE_LIMITATION = LimitationNotice(
     ),
 )
 
+SINGLE_QUESTION_SPEAKING_PRACTICE_LIMITATION = LimitationNotice(
+    code="single_question_speaking_practice_only",
+    message=(
+        "Single-question Speaking practice provides per-question diagnostic feedback only; "
+        "overall_estimate is always withheld as null and never averaged into a full IELTS Speaking band "
+        "or a 4-skill IELTS Overall Band Score."
+    ),
+    message_vi=(
+        "Luyện tập Speaking từng câu lẻ chỉ cung cấp nhận xét chẩn đoán theo từng câu; "
+        "overall_estimate luôn được giữ là null và tuyệt đối không tính trung bình thành band Speaking toàn bài "
+        "hay điểm IELTS Overall 4 kỹ năng."
+    ),
+)
+
 
 class LinearAzureMappingForbiddenError(ValueError):
     """Raised if any caller attempts to linearly map a 0-100 acoustic score onto IELTS 1.0-9.0."""
@@ -507,10 +521,21 @@ def evaluate_speaking_v2_assessment(
     pa_skipped_reason: str | None = None,
     speaking_calibration_validated: bool = False,
     acoustic_p_rubric_verified: bool = False,
+    assessment_scope: Literal["single_question", "single_part", "full_speaking"] | None = None,
 ) -> SpeakingAssessmentEvaluation:
-    """`sw-api-v2` Speaking evaluator supporting `part1`, `part2`, `part3`, and `speaking_full` (`C13-BE-07`)."""
+    """`sw-api-v2` Speaking evaluator supporting `part1`, `part2`, `part3`, and `speaking_full` (`C13-BE-07`, `C22-22B`)."""
     if task not in {"part1", "part2", "part3", "speaking_full"}:
         raise ValueError(f"Unsupported Speaking v2 task: {task!r}")
+
+    effective_scope: Literal["single_question", "single_part", "full_speaking"] = (
+        assessment_scope
+        if assessment_scope is not None
+        else ("full_speaking" if task == "speaking_full" else "single_part")
+    )
+    if effective_scope == "single_question" and task not in {"part1", "part3"}:
+        raise ValueError(
+            f"assessment_scope='single_question' is only permitted for part1 and part3 (got task={task!r})."
+        )
 
     raw_segments: list[RawTranscriptSegment] = []
     unaligned_texts: list[str] = []
@@ -536,9 +561,12 @@ def evaluate_speaking_v2_assessment(
             present_parts.add(p_inp.part)
     transcript_pair = build_transcript_pair(raw_segments, fallback_unaligned_texts=unaligned_texts)
 
-    is_single_part = task in {"part1", "part2", "part3"}
+    is_single_question = effective_scope == "single_question"
+    is_single_part = (not is_single_question) and (task in {"part1", "part2", "part3"})
     limitations: list[LimitationNotice] = [MANDATORY_SINGLE_TASK_LIMITATION]
-    if is_single_part:
+    if is_single_question:
+        limitations.append(SINGLE_QUESTION_SPEAKING_PRACTICE_LIMITATION)
+    elif is_single_part:
         limitations.append(SINGLE_PART_SPEAKING_PRACTICE_LIMITATION)
 
     if mode == "mock" and not speaking_calibration_validated:
@@ -555,7 +583,7 @@ def evaluate_speaking_v2_assessment(
             is_four_skill_ielts_overall=False,
         )
 
-    if is_single_part or not speaking_calibration_validated:
+    if is_single_question or is_single_part or not speaking_calibration_validated:
         limitations.append(PROVISIONAL_UNCALIBRATED_LIMITATION)
 
     fc = normalize_band_or_none(candidate_criteria.get("FC"))
@@ -712,6 +740,23 @@ def evaluate_speaking_v2_assessment(
         )
 
     bands = {"FC": fc, "LR": lr, "GRA": gra, "P": candidate_p}
+    # C22-22B: Single-question Speaking practice NEVER emits an overall band or calibrated quality,
+    # even when acoustic PA rubric is verified and all criteria are present.
+    if is_single_question:
+        missing_any_crit = any(val is None for val in bands.values())
+        return SpeakingAssessmentEvaluation(
+            defer_job=False,
+            quality="incomplete" if missing_any_crit else "provisional",
+            overall_estimate=None,
+            criteria_bands=bands,
+            transcript_pair=transcript_pair,
+            present_parts=frozenset(present_parts),
+            verified_audio_evidence=verified_ev,
+            limitations=tuple(limitations),
+            reason_code="single_question_speaking_practice_only",
+            is_four_skill_ielts_overall=False,
+        )
+
     overall = compute_task_overall_band("speaking_full", bands)
     if overall is None:
         limitations.append(

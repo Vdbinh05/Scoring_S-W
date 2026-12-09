@@ -171,14 +171,17 @@ async def test_c21_b05_runtime_published_openapi_matches_frozen_v1_and_v2_metada
     finally:
         await app.state.engine.dispose()
 
-    # Exact path & operation counts: 10 v1 + 33 v2 = 43 paths; 10 v1 + 39 v2 = 49 operations
+    # Exact path & operation counts: 10 v1 + 34 v2 = 44 paths; 10 v1 + 43 v2 = 53 operations
+    # (Preserves all 33 C21 paths / 39 C21 ops + C22 additive My Question Bank CRUD)
     pub_v1_paths = {p: obj for p, obj in pub["paths"].items() if p.startswith("/api/v1/")}
     pub_v2_paths = {p: obj for p, obj in pub["paths"].items() if p.startswith("/api/v2/")}
     assert set(pub_v1_paths.keys()) == set(v1_spec["paths"].keys())
     assert set(pub_v2_paths.keys()) == set(v2_spec["paths"].keys())
-    assert len(pub_v2_paths) == 33
+    assert len(pub_v2_paths) == 34
     v2_op_count = sum(1 for obj in pub_v2_paths.values() for m in obj if m.lower() in HTTP_METHODS)
-    assert v2_op_count == 39
+    assert v2_op_count == 43
+    assert {"get", "post"}.issubset({m.lower() for m in pub_v2_paths["/api/v2/questions"]})
+    assert {"get", "patch", "delete"}.issubset({m.lower() for m in pub_v2_paths["/api/v2/questions/{question_id}"]})
 
     # Security schemes present (cookieAuth + csrfHeader)
     sec_schemes = pub.get("components", {}).get("securitySchemes", {})
@@ -226,7 +229,8 @@ def test_c21_fe_outbox_b01_matches_pinned_v2_lock_operations_and_limitations() -
     assert lock_doc["generated_types_sha256"] in outbox_text
     assert lock_doc["generated_schemas_sha256"] in outbox_text
 
-    # Exact 33 path keys, 39 operations, /api/v2/vocabulary (NEVER /api/v2/vocab without ulary!)
+    # Exact C22 34 path keys / 43 operations (plus preserved C21 33/39 reference) & /api/v2/vocabulary
+    assert "34" in outbox_text and "43" in outbox_text
     assert "33" in outbox_text and "39" in outbox_text
     assert "/api/v2/vocabulary" in outbox_text
     assert not re.search(r"/api/v2/vocab(?![a-z])", outbox_text), "Stale /api/v2/vocab found in outbox!"

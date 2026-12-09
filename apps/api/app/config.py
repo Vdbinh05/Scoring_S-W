@@ -52,6 +52,9 @@ class Settings(BaseSettings):
         alias="PRIVATE_STORAGE_DIR",
     )
 
+    chart_tesseract_path: Path | None = Field(default=None, alias="SW_CHART_TESSERACT_PATH")
+    chart_tessdata_dir: Path | None = Field(default=None, alias="SW_CHART_TESSDATA_DIR")
+
     # Rate limit defaults (per user or client IP window)
     rate_limit_requests_per_minute: int = Field(default=120, ge=1, alias="RATE_LIMIT_RPM")
 
@@ -135,6 +138,9 @@ class Settings(BaseSettings):
     byok_master_key_b64: SecretStr | None = Field(default=None, alias="BYOK_MASTER_KEY_B64")
     enable_learning_features: bool = Field(default=False, alias="ENABLE_LEARNING_FEATURES")
     enable_privacy_self_service: bool = Field(default=False, alias="ENABLE_PRIVACY_SELF_SERVICE")
+    max_custom_questions_per_user: int = Field(
+        default=200, ge=1, le=10000, alias="MAX_CUSTOM_QUESTIONS_PER_USER"
+    )
 
     @field_validator(
         "calibration_version",

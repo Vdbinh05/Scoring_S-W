@@ -39,7 +39,8 @@ REQUIRED_V2_PATHS: dict[str, set[str]] = {
     "/api/v2/byok/connections/{connection_id}/verify": {"post"},
     "/api/v2/byok/connections/{connection_id}/rotate": {"post"},
     "/api/v2/byok/connections/{connection_id}/disconnect": {"post"},
-    "/api/v2/questions": {"get"},
+    "/api/v2/questions": {"get", "post"},
+    "/api/v2/questions/{question_id}": {"get", "patch", "delete"},
     "/api/v2/vocabulary": {"get"},
     "/api/v2/admin/providers": {"get"},
     "/api/v2/admin/invitations": {"post"},
@@ -80,7 +81,7 @@ def test_c15_v1_contract_preserved_byte_for_byte_and_v2_lock_validates() -> None
     assert report["status"] == "PASS"
     assert report["contract_version"] == "sw-api-v2"
     assert report["v1_preserved_sha256"] == EXPECTED_V1_SHA256
-    assert report["examples_verified"] >= 24
+    assert report["examples_verified"] >= 33
 
     # 3. Verify required routes, per-operation byte caps, and generated artifacts outside FE tree
     v2_raw = (v2_dir / "openapi.json").read_bytes()

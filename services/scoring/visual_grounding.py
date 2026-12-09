@@ -3,12 +3,14 @@
 Invariants (`sw-api-v2` Campaign 16):
 - Chart/table/map/diagram facts are NEVER inferred or fabricated from candidate `answer` prose.
 - `APPROVED_VISUAL_STIMULI` provides 6 clean-room synthetic stimuli (`synthetic_input; not an accuracy measurement`).
+- Private uploads require source-bound facts from the local optical and geometric verifier. A digest or visual
+  extraction proposal alone cannot supply facts to the Writing examiner.
 - `DeterministicVisualFixtureExtractor` runs strictly when `enable_deterministic_fixture_examiner=True` and tags
   provenance `"deterministic_fixture_not_real_vision; synthetic_input; not an accuracy measurement"`.
 - `CloudMultimodalVisionExtractor` (`GroqVisionExtractor` on `qwen/qwen3.8-27b`, `GeminiVisionExtractor` on active
   Gemini models) enforces `consent_cloud_image=True` BEFORE reading API credentials or base64-encoding image bytes,
   validates HTTPS SSRF allowlists, verifies free-tier gates, validates `<= 5 MiB` image headers, reserves/settles
-  `QuotaManager` units, sets `follow_redirects=False`, and rejects empty or placeholder/hallucinated facts.
+  `QuotaManager` units, sets `follow_redirects=False`, and rejects empty or placeholder facts.
 - `build_grounded_writing_prompt` prepares transient scoring context for `AssessmentWorker` without mutating
   `Submission.prompt` or `Submission.answer`, keeping `module="general_training"` authoritative as `gt_letter`
   even when everyday nouns like `"table"`, `"map"`, or `"figure"` appear in the prompt.
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import secrets
@@ -31,6 +34,7 @@ from app.ids import utc_now
 from app.schemas_v2 import (
     GtLetterContextDTO,
     ModelRunProvenanceDTO,
+    PromptSnapshotV2DTO,
     StimulusKind,
     StimulusSource,
     StructuredVisualContextDTO,
@@ -57,10 +61,13 @@ from services.providers.base import (
 )
 from services.providers.circuit_breaker import CircuitBreakerRegistry
 from services.quota.manager import QuotaError, QuotaManager
+from services.scoring.chart_ocr_runtime import ready_chart_ocr
+from services.scoring.private_visual_evidence import verify_private_visual
 from services.storage.guards import StorageGuardError
 from services.storage.image_guards import (
     VISUAL_ASSET_MAX_BYTES,
     inspect_and_validate_image_bytes,
+    inspect_visual_content,
     read_private_visual_bytes,
 )
 
@@ -987,38 +994,56 @@ class ResolvedVisualGrounding:
     grounded_source_block: str | None = None
     summary: VisualGroundingSummaryDTO | None = None
     model_run: ModelRunProvenanceDTO | None = None
-
-
-def _has_verified_asset_sha256_binding(
-    ctx: StructuredVisualContextDTO,
-    *,
-    expected_sha256: str,
-    expected_stimulus_kind: str,
-) -> bool:
-    """Verify caller-supplied structured facts explicitly bind to the exact uploaded asset SHA-256 and stimulus kind (`C20-BE-B02`)."""
-    sha_norm = expected_sha256.strip().lower()
-    if len(sha_norm) != 64 or any(c not in "0123456789abcdef" for c in sha_norm):
-        return False
-    if ctx.stimulus_kind != expected_stimulus_kind:
-        return False
-    return bool(
-        re.search(
-            rf"(?i)(?:^|[\s;,|])(?:asset_)?sha256:{re.escape(sha_norm)}(?:$|[\s;,|])",
-            ctx.source_provenance,
-        )
-    )
+    source_evidence: dict[str, Any] | None = None
 
 
 def _find_registered_stimulus_binding(ctx: StructuredVisualContextDTO) -> str | None:
-    """Return registered approved stimulus ID if `source_provenance` explicitly binds to one with matching kind."""
+    """Resolve inline evidence only when its claim fields match the selected registry entry."""
     match = re.search(r"(?i)(?:^|[\s;,|])approved_dataset:([a-z0-9][a-z0-9._-]{2,127})(?:$|[\s;,|])", ctx.source_provenance)
     if match is None:
         return None
     stim_id = match.group(1)
     approved = APPROVED_VISUAL_STIMULI.get(stim_id)
-    if approved is None or approved.stimulus_kind != ctx.stimulus_kind:
+    if approved is None or ctx.model_dump(exclude={"source_provenance"}) != approved.model_dump(
+        exclude={"source_provenance"},
+    ):
         return None
     return stim_id
+
+
+# Curated task wordings refer to exact registry entries. Normalizing these labels
+# does not change the submitted prompt or let prompt text establish source facts.
+_REGISTERED_TASK_WORDINGS: dict[str, frozenset[str]] = {
+    "acad-solar-bar-2018-2024-v1": frozenset({
+        "the bar chart compares household solar adoption (%) between 2018 and 2024",
+        "the bar chart compares household solar adoption (%) in three regions (2018-2024)",
+        "the bar chart compares household solar adoption (%) in three regions in 2018, 2021, and 2024",
+        "the bar chart compares household solar adoption (%) across three regions in 2018, 2021, and 2024. "
+        "summarise the main features and make comparisons",
+        "summarise the registered regional solar adoption bar chart",
+        "compare household solar adoption across three regions",
+    }),
+    "acad-transit-line-2015-2025-v1": frozenset({
+        "summarize annual urban public transit ridership from 2015 to 2025",
+    }),
+}
+
+
+def _matches_registered_task(prompt: str, stimulus_id: str, source: StructuredVisualContextDTO) -> bool:
+    wording = " ".join(prompt.casefold().split())
+    wording = wording.removeprefix(f"[{SYNTHETIC_PROVENANCE}] ").removesuffix(".")
+    if wording in _REGISTERED_TASK_WORDINGS.get(stimulus_id, ()):
+        return True
+
+    # These complete deictic instructions select the provided source without
+    # claiming another subject, set of units, or observation period.
+    kind = source.stimulus_kind.replace("_", " ")
+    references = {f"the {kind}", f"the registered {kind}", "the registered visual"}
+    if source.stimulus_kind.endswith("_chart") or source.stimulus_kind == "line_graph":
+        references.add("the approved chart")
+    if source.title:
+        references.add(" ".join(source.title.casefold().split()))
+    return any(wording == f"{verb} {ref}" for verb in ("summarise", "summarize", "describe") for ref in references)
 
 
 def _build_resolved(
@@ -1030,6 +1055,7 @@ def _build_resolved(
     extraction_provenance: str | None,
     context: StructuredVisualContextDTO | None,
     model_run: ModelRunProvenanceDTO | None = None,
+    source_evidence: dict[str, Any] | None = None,
 ) -> ResolvedVisualGrounding:
     facts_count = len(context.facts) if (grounding_status == "grounded" and context is not None) else 0
     block = (
@@ -1057,13 +1083,39 @@ def _build_resolved(
         grounded_source_block=block,
         summary=summary,
         model_run=model_run,
+        source_evidence=source_evidence,
     )
+
+
+def _private_snapshot_binding(
+    snapshot_json: str | None, task_prompt: str | None, visual_asset_row: Any,
+) -> PromptSnapshotV2DTO | None:
+    if snapshot_json is None:
+        return None
+    try:
+        snapshot = PromptSnapshotV2DTO.model_validate_json(snapshot_json)
+    except ValidationError:
+        return None
+    if (
+        snapshot.skill == "writing"
+        and snapshot.module == "academic"
+        and snapshot.task == "task1"
+        and snapshot.stimulus_source == "private_upload"
+        and snapshot.prompt == task_prompt
+        and str(snapshot.visual_asset_id) == str(visual_asset_row.id)
+        and snapshot.visual_asset_sha256 == str(visual_asset_row.sha256)
+        and snapshot.visual_asset_mime == str(visual_asset_row.media_type)
+        and snapshot.visual_asset_stimulus_kind == visual_asset_row.stimulus_kind
+    ):
+        return snapshot
+    return None
 
 
 async def resolve_writing_visual_grounding(
     *,
     module: WritingModule | str | None,
     task: str,
+    task_prompt: str | None = None,
     stimulus_source: StimulusSource | str | None = "none",
     approved_stimulus_id: str | None = None,
     visual_asset_row: Any | None = None,
@@ -1074,8 +1126,15 @@ async def resolve_writing_visual_grounding(
     user_id: str | None = None,
     job_id: str | None = None,
     usage_event_key: str | None = None,
+    prompt_snapshot_json: str | None = None,
+    chart_tesseract_path: Path | None = None,
+    chart_tessdata_dir: Path | None = None,
 ) -> ResolvedVisualGrounding:
-    """Resolve Academic Task 1 visual stimulus grounding without ever reading candidate `answer` prose."""
+    """Resolve visual evidence for the task prompt without reading candidate answer prose.
+
+    A missing prompt is reserved for trusted registry inspection. Assessment workers
+    pass the accepted submission prompt and only ground sources with a verified task wording.
+    """
     norm_source: StimulusSource = (
         stimulus_source  # type: ignore[assignment]
         if stimulus_source in {"none", "approved_dataset", "private_upload", "structured_inline"}
@@ -1103,8 +1162,6 @@ async def resolve_writing_visual_grounding(
             model_run=None,
         )
 
-    inline_ctx = coerce_structured_visual_context(structured_visual_context)
-
     if norm_source == "approved_dataset":
         clean_id = (approved_stimulus_id or "").strip() or None
         approved_ctx = APPROVED_VISUAL_STIMULI.get(clean_id) if clean_id else None
@@ -1117,6 +1174,15 @@ async def resolve_writing_visual_grounding(
                 extraction_provenance=None,
                 context=None,
             )
+        if task_prompt is not None and not _matches_registered_task(task_prompt, clean_id or "", approved_ctx):
+            return _build_resolved(
+                stimulus_source="approved_dataset",
+                visual_asset_id=None,
+                approved_stimulus_id=clean_id,
+                grounding_status="unverified_incomplete",
+                extraction_provenance="unverified_registered_visual_prompt_mismatch",
+                context=None,
+            )
         return _build_resolved(
             stimulus_source="approved_dataset",
             visual_asset_id=None,
@@ -1127,6 +1193,7 @@ async def resolve_writing_visual_grounding(
         )
 
     if norm_source == "structured_inline":
+        inline_ctx = coerce_structured_visual_context(structured_visual_context)
         if inline_ctx is None:
             return _build_resolved(
                 stimulus_source="structured_inline",
@@ -1146,13 +1213,23 @@ async def resolve_writing_visual_grounding(
                 extraction_provenance="unverified_caller_structured_context_unbound",
                 context=None,
             )
+        approved_ctx = APPROVED_VISUAL_STIMULI[registered_id]
+        if task_prompt is not None and not _matches_registered_task(task_prompt, registered_id or "", approved_ctx):
+            return _build_resolved(
+                stimulus_source="structured_inline",
+                visual_asset_id=None,
+                approved_stimulus_id=registered_id,
+                grounding_status="unverified_incomplete",
+                extraction_provenance="unverified_registered_visual_prompt_mismatch",
+                context=None,
+            )
         return _build_resolved(
             stimulus_source="structured_inline",
             visual_asset_id=None,
             approved_stimulus_id=registered_id,
             grounding_status="grounded",
-            extraction_provenance=f"structured_inline+approved_dataset:{registered_id}; {inline_ctx.source_provenance}",
-            context=inline_ctx,
+            extraction_provenance=f"structured_inline+approved_dataset:{registered_id}; {approved_ctx.source_provenance}",
+            context=approved_ctx,
         )
 
     if norm_source == "private_upload":
@@ -1181,117 +1258,80 @@ async def resolve_writing_visual_grounding(
                 context=None,
             )
 
-        if inline_ctx is not None:
-            if _has_verified_asset_sha256_binding(
-                inline_ctx,
-                expected_sha256=str(visual_asset_row.sha256),
-                expected_stimulus_kind=str(visual_asset_row.stimulus_kind),
-            ):
-                return _build_resolved(
-                    stimulus_source="private_upload",
-                    visual_asset_id=asset_uuid,
-                    approved_stimulus_id=None,
-                    grounding_status="grounded",
-                    extraction_provenance="structured_visual_context+asset_sha256_verified",
-                    context=inline_ctx,
-                )
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance="unverified_caller_structured_context_unbound",
-                context=None,
-            )
-
-        if extractor is None:
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance=None,
-                context=None,
-            )
-
-        if not bool(getattr(extractor, "is_fixture", False)) and not consent_cloud_image:
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance=None,
-                context=None,
-            )
-
-        asset_media = str(getattr(visual_asset_row, "media_type", "image/png"))
-        raw_stim_kind = str(getattr(visual_asset_row, "stimulus_kind", "bar_chart"))
-        stim_kind: StimulusKind = (
-            raw_stim_kind  # type: ignore[assignment]
-            if raw_stim_kind in ALLOWED_STIMULUS_KINDS
-            else "bar_chart"
-        )
+        asset_media = str(visual_asset_row.media_type)
         try:
-            ext_res = await extractor.extract(
+            metadata = inspect_and_validate_image_bytes(raw_bytes, asset_media)
+        except StorageGuardError:
+            diagnostic = "corrupt"
+        else:
+            local_ocr = await asyncio.to_thread(ready_chart_ocr, chart_tesseract_path, chart_tessdata_dir)
+            if local_ocr is not None:
+                binding = _private_snapshot_binding(prompt_snapshot_json, task_prompt, visual_asset_row)
+                reason = "unverified_private_visual_snapshot_mismatch"
+                context = None
+                source_evidence = None
+                if binding is not None and task_prompt is not None:
+                    if structured_visual_context is not None:
+                        reason = "unverified_private_visual_caller_context_unbound"
+                    else:
+                        verified = await asyncio.to_thread(
+                            verify_private_visual, raw_bytes, metadata, visual_asset_row.stimulus_kind,
+                            task_prompt, ocr_path=local_ocr.executable, tessdata_dir=local_ocr.tessdata_dir,
+                        )
+                        reason = verified.reason
+                        if verified.evidence is not None:
+                            context = verified.evidence.to_context()
+                            source_evidence = {
+                                **verified.evidence.to_record(),
+                                "asset_id": str(asset_uuid),
+                                "prompt_sha256": hashlib.sha256(task_prompt.encode("utf-8")).hexdigest(),
+                                "prompt_version": binding.prompt_version,
+                                "ocr_engine": local_ocr.version,
+                            }
+                return _build_resolved(
+                    stimulus_source="private_upload", visual_asset_id=asset_uuid, approved_stimulus_id=None,
+                    grounding_status="grounded" if context is not None else "unverified_incomplete",
+                    extraction_provenance=reason, context=context, source_evidence=source_evidence,
+                )
+            diagnostic = await asyncio.to_thread(inspect_visual_content, raw_bytes, metadata)
+
+        provenance = {
+            "blank": "unverified_private_visual_blank",
+            "corrupt": "unverified_private_visual_decode_failed",
+            "nonflat": "unverified_private_visual_no_independent_evidence",
+            "uninspected": "unverified_private_visual_inspection_unavailable",
+        }[diagnostic]
+        model_run = None
+        # The local fixture emits synthetic facts for test provenance only. No
+        # cloud extractor can corroborate facts independently for these uploads.
+        if (
+            diagnostic in {"nonflat", "uninspected"}
+            and structured_visual_context is None
+            and isinstance(extractor, DeterministicVisualFixtureExtractor)
+        ):
+            result = await extractor.extract(
                 raw_bytes,
                 media_type=asset_media,
-                stimulus_kind=stim_kind,
+                stimulus_kind=visual_asset_row.stimulus_kind,
                 consent_cloud_image=consent_cloud_image,
                 user_id=user_id,
                 job_id=job_id,
                 usage_event_key=usage_event_key,
             )
-        except (
-            ExaminerOutputParseError,
-            ProviderPolicyError,
-            ProviderMissingCredentialsError,
-            StorageGuardError,
-            ValueError,
-        ):
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance=None,
-                context=None,
-            )
-
-        verified_ctx = coerce_structured_visual_context(ext_res.context)
-        if verified_ctx is None:
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance=None,
-                context=None,
-            )
-
-        run_dto = ModelRunProvenanceDTO(
-            role="visual_extractor",
-            provider_id=ext_res.provider_id,
-            model_version=ext_res.model_version,
-        )
-        # Hash-derived deterministic fixture facts are strictly synthetic/unverified and NEVER counted as verified facts (`C20-BE-B02`).
-        if bool(ext_res.is_fixture) or bool(getattr(extractor, "is_fixture", False)):
-            return _build_resolved(
-                stimulus_source="private_upload",
-                visual_asset_id=asset_uuid,
-                approved_stimulus_id=None,
-                grounding_status="unverified_incomplete",
-                extraction_provenance=ext_res.extraction_provenance,
-                context=None,
-                model_run=run_dto,
+            provenance = result.extraction_provenance
+            model_run = ModelRunProvenanceDTO(
+                role="visual_extractor",
+                provider_id=result.provider_id,
+                model_version=result.model_version,
             )
         return _build_resolved(
             stimulus_source="private_upload",
             visual_asset_id=asset_uuid,
             approved_stimulus_id=None,
-            grounding_status="grounded",
-            extraction_provenance=ext_res.extraction_provenance,
-            context=verified_ctx,
-            model_run=run_dto,
+            grounding_status="unverified_incomplete",
+            extraction_provenance=provenance,
+            context=None,
+            model_run=model_run,
         )
 
     # stimulus_source == "none"
