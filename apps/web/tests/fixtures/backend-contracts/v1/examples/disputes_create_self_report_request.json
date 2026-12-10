@@ -1,0 +1,8 @@
+{
+  "criterion": "TR",
+  "reason": "band_lower_than_recent_test",
+  "description": "synthetic_input; not an accuracy measurement. I achieved Band 7.5 in Writing last month, so I want to understand why this Task 2 essay was estimated lower.",
+  "evidence_id": "ev-tr-1",
+  "reference_kind": "self_report",
+  "reported_band": 7.5
+}

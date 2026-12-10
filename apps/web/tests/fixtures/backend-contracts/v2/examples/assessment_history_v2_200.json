@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "assessment_id": "0193a5f1-1111-7000-8000-111111111111",
+      "submission_id": "0193a5f1-0001-7000-8000-000000000001",
+      "skill": "writing",
+      "task": "task1",
+      "module": "academic",
+      "mode": "daily",
+      "protocol_version": "sw-blind-protocol-v1",
+      "job_state": "succeeded",
+      "quality": "provisional",
+      "overall_estimate": 6.5,
+      "created_at": "2026-12-08T12:01:01Z",
+      "materialized_at": "2026-12-08T12:01:02Z"
+    }
+  ],
+  "next_cursor": null,
+  "has_more": false
+}

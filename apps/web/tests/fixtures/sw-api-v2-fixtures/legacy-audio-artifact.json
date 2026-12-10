@@ -1,0 +1,21 @@
+{
+  "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+  "owner_user_id": "01a25c40-1eed-7393-905d-d509e8d5b3ae",
+  "part": "part1",
+  "question_id": null,
+  "question_version": "v1",
+  "source_recording": "synthetic_fixture",
+  "media_type": "audio/wav",
+  "codec_hint": "pcm",
+  "byte_length": 96044,
+  "sha256": "d303811b8c84619667cd0501342f84ec6cbe69f7aa3856dcf52fabda374c92b8",
+  "duration_ms": 3000,
+  "duration_verified": true,
+  "sample_rate_hz": 16000,
+  "channels": 1,
+  "pa_short_audio_eligible": true,
+  "pa_mode_supported": "short_rest",
+  "pa_ineligible_reason": null,
+  "retention_expires_at": "2027-01-08T19:20:36.421149",
+  "created_at": "2026-12-09T19:20:36.421149"
+}

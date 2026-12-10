@@ -1,0 +1,13 @@
+{
+  "module": "academic",
+  "task": "task1",
+  "task_subtype": "academic_visual_report",
+  "mode": "daily",
+  "prompt": "[synthetic_input; not an accuracy measurement] Compare weekly visitors to two community gardens.",
+  "answer": "[synthetic_input; not an accuracy measurement]\nShared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain an accessible path. For example, people could plant flowers near a public bench. Some residents still need a parking space close to home. However, shared gardens can use land that is already empty. In conclusion, I support a limited trial that preserves access. Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain an accessible path. For example, people could plant flowers near a public bench. Some residents still need a parking space close to home. However, shared gardens can use land that is already empty. In conclusion, I support a limited trial that preserves access. Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain an accessible path. For example, people could plant flowers near a public bench. Some residents still need a parking space close to home. However, shared gardens can use land that is already empty. In conclusion, I support a limited trial that preserves access. Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain an accessible path. For example, people could plant flowers near a public bench. Some residents still need a parking space close to home. However, shared gardens can use land that is already empty. In conclusion, I support a limited trial that preserves access. Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain an accessible path. For example, people could plant flowers near a public bench. Some residents still need a parking space close to home. However, shared gardens can use land that is already empty. In conclusion, I support a limited trial that preserves access. ",
+  "consent": {
+    "cloud_text": false,
+    "cloud_image": false
+  },
+  "stimulus_source": "none"
+}

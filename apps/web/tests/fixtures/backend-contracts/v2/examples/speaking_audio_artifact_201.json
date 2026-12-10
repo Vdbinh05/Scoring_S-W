@@ -1,0 +1,21 @@
+{
+  "audio_artifact_id": "0193a600-1001-7000-8000-000000000001",
+  "owner_user_id": "0193a500-0000-7000-8000-000000000001",
+  "part": "part1",
+  "question_id": "spk-p1-transit-v1",
+  "question_version": "v1",
+  "source_recording": "synthetic_fixture",
+  "media_type": "audio/wav",
+  "codec_hint": "pcm",
+  "byte_length": 256044,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "duration_ms": 8000,
+  "duration_verified": true,
+  "sample_rate_hz": 16000,
+  "channels": 1,
+  "pa_short_audio_eligible": true,
+  "pa_mode_supported": "short_rest",
+  "pa_ineligible_reason": null,
+  "retention_expires_at": "2027-01-07T12:00:00Z",
+  "created_at": "2026-12-08T12:10:00Z"
+}

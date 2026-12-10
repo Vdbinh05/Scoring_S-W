@@ -1,0 +1,17 @@
+{
+  "job_id": "01a25c40-26aa-7531-9da2-34160a6daa0e",
+  "assessment_id": "01a25c40-26aa-7a40-a65d-683b5c7725fb",
+  "submission_id": "01a25c40-26a4-7108-96ea-76dcc90101e2",
+  "skill": "writing",
+  "task": "task2",
+  "state": "cancelled",
+  "pipeline_stage": "terminal",
+  "asr_status": "not_applicable",
+  "pa_status": "not_applicable",
+  "reason_code": "cancelled_by_user",
+  "retry_after_seconds": null,
+  "attempt_count": 0,
+  "max_attempts": 3,
+  "created_at": "2026-12-09T19:20:37.802937Z",
+  "updated_at": "2026-12-09T19:20:37.828791Z"
+}

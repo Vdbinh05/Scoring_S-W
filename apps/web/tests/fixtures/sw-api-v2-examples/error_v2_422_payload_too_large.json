@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "payload_too_large",
+    "message": "Request body exceeds maximum allowed size of 65536 bytes.",
+    "retryable": false,
+    "request_id": "req_fedcba9876543210fedcba9876543210"
+  }
+}

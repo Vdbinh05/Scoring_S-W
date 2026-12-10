@@ -1,0 +1,23 @@
+{
+  "composite_id": "0193a5f2-7d90-7a12-8b34-5566778899aa",
+  "skill": "writing",
+  "module": "academic",
+  "session_id": "sess-writing-full-01",
+  "rounding_version": "sw-rounding-v1",
+  "weight_policy": "sw-writing-1to2-v1",
+  "task1_assessment_id": "0193a5f1-1111-7000-8000-111111111111",
+  "task2_assessment_id": "0193a5f1-2222-7000-8000-222222222222",
+  "task1_band": 6.5,
+  "task2_band": 7.0,
+  "writing_band_estimate": 7.0,
+  "quality": "provisional",
+  "is_four_skill_ielts_overall": false,
+  "limitations": [
+    {
+      "code": "writing_skill_composite_only",
+      "message": "writing_band_estimate combines Task 1 and Task 2 (1:2 weight) for Writing only and is NEVER a 4-skill IELTS Overall Band Score.",
+      "message_vi": "writing_band_estimate chỉ gộp Task 1 và Task 2 theo tỷ lệ 1:2 cho riêng kỹ năng Writing, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
+    }
+  ],
+  "created_at": "2026-12-08T12:05:00Z"
+}

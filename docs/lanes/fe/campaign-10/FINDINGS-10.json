@@ -1,0 +1,613 @@
+{
+  "schema_version": 2,
+  "campaign": "10-M2-FE-OVERNIGHT",
+  "machine": "Machine 2 (Windows PowerShell 5.1)",
+  "generated_at": "2026-12-08T06:02:00+07:00",
+  "orchestration_mode": "Mode B single run_workflow (SWARM_STYLE -> BOOST_STYLE -> VERIFICATION -> HANDOFF)",
+  "workspace_root": "E:\\Scoring_S&W\\m2-campaign-10",
+  "fe_repo": {
+    "path": "E:\\Scoring_S&W\\m2-campaign-10\\fe",
+    "branch": "fix/m2-fe-overnight",
+    "base_sha": "de5823f091deb5ad6ffd92f0f0aee21b590334aa",
+    "head_sha": "de5823f091deb5ad6ffd92f0f0aee21b590334aa",
+    "commits_created": 0,
+    "index_clean": true,
+    "patch_file": "E:\\Scoring_S&W\\m2-campaign-10\\handoff\\fe-v3-from-de5823f.patch",
+    "patch_bytes": 237736,
+    "patch_sha256": "60225c440811d5a63a9d9e93b015bebe05816c28ce131aa6e81502b12a1b7bdd",
+    "manifest_file": "E:\\Scoring_S&W\\m2-campaign-10\\handoff\\fe-v3-manifest.json",
+    "changed_file_count": 20
+  },
+  "be_repo": {
+    "path": "E:\\Scoring_S&W\\m2-campaign-10\\be",
+    "detached_head_sha": "5612d57169c0f65871a35ed79d80968bd81824f3",
+    "source_edits": 0,
+    "untracked_files": 0
+  },
+  "contract_identity": {
+    "contract_id": "sw-api-v1",
+    "openapi_sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+    "consumed_be_contract_pin": "21852273f6404962325db940439e6792bb1adfe8",
+    "vendored_examples_verified": "30/30"
+  },
+  "synthetic_disclaimer": "synthetic_input; not an accuracy measurement",
+  "verdicts": {
+    "FE_LOCAL_CANDIDATE": "PASS",
+    "TASK2_LOOPBACK": "PASS",
+    "POSTGRES_CONCURRENCY": "BLOCKED / NOT_TESTED",
+    "LIVE_PROVIDER": "NOT_TESTED",
+    "IELTS_ACCURACY": "not_measured",
+    "DEPLOY": "NOT_TESTED"
+  },
+  "campaign_10_findings": [
+    {
+      "id": "FE-06-01",
+      "severity": "P1",
+      "owner": "FE",
+      "scope": "Writing submission lifecycle & pre-dispatch file-read cancellation (/writing/task2, /writing)",
+      "source_locations": [
+        "apps/web/src/components/WritingDesk.tsx (handleSubmitEssay, handleLoadRawTxtFile, cancelInFlightAttempt, clear-draft-button)",
+        "apps/web/src/lib/draft-idempotency.ts (SubmitOperationIdentity, isSubmitOperationActive)"
+      ],
+      "reproduction": "Seed synthetic Draft A in essay-editor-textarea, select a .txt file while holding File.prototype.arrayBuffer() on an explicit deterministic barrier, trigger Submit (via pointer, Enter key, or HTMLFormElement.requestSubmit()), click Clear Draft before arrayBuffer() resolves, then release the held read.",
+      "expected": "0 HTTP POST /api/v1/submissions requests and 0 SQLite submission rows for the canceled submit intent; editor and scoped localStorage remain empty ('') immediately and across page reload; subsequent valid Draft B submits once with Draft B payload and rotated Idempotency-Key.",
+      "actual_at_checkpoint_red": "handleSubmitEssay captured answerText ('Draft A') before awaiting pendingRawFileLoadRef.current, fell back to stale Draft A when Clear Draft invalidated the file read (returning null), allocated mySubmitGen after Clear Draft's cancelInFlightAttempt increment, and dispatched 1 POST /api/v1/submissions carrying cleared Draft A.",
+      "fix_applied": "Minted explicit SubmitOperationIdentity ({ cancelEpoch, expectedDraftRevision, sessionResetEpoch, authEpoch, scope }) at handleSubmitEssay entry before any await; separated cancelEpochRef from submitGenerationRef (preserving concurrent double-click single-flight); removed pre-await answerText fallback whenever awaited file read returns status !== 'loaded'; added 7 post-await context checks across createSubmission/createAssessment/404-recovery/poll-start; disabled submit-essay-button during active .txt read with bilingual raw-file-reading-status microcopy and preserved existing draft on arrayBuffer() rejection with raw-file-read-error alert.",
+      "tests_and_evidence": {
+        "red_evidence": [
+          "evidence/01-red/repro-fe-06-01.mjs (RECONSTRUCTED)",
+          "evidence/01-red/fe-06-01-red.json (exit 1, actualCanceledIntentPostCount=1)",
+          "evidence/01-red/fe-06-01-post-stage01-red.json (exit 1)"
+        ],
+        "green_evidence": [
+          "apps/web/tests/unit/remediation-06-lifecycle.test.ts (Vitest PASS)",
+          "apps/web/tests/e2e/http-stub-offline.spec.ts (Playwright HTTP-stub 12/12 PASS)",
+          "evidence/03-browser/retest-cycle1/repro-fe-06-01-green.json (exit 0, actualCanceledIntentPostCount=0)",
+          "evidence/03-browser/retest-cycle1/verify-fe-06-01-02.json (exit 0)",
+          "evidence/03-browser/retest-cycle1/challenger-probe.json (C1_A..C1_G 7/7 adversarial schedules PASS)",
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json & sqlite-row-dumps.json (Journey 3: 0 canceled SQLite rows, 1 valid post-clear row 01a252ad-d1fe-7718-8d6f-6b32313b136b; Journey 6: 20/20 repeat PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "FE-06-02",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "Auth hydration scope resolution & .txt file import isolation (/writing/task2, /writing)",
+      "source_locations": [
+        "apps/web/src/components/WritingDesk.tsx (activeActorKey, isSessionHydrating, hydration useEffect, handleLoadRawTxtFile, 14 disabled desk controls, session-hydration-notice)",
+        "apps/web/src/lib/draft-idempotency.ts (DraftFileReadCoordinator authEpoch-bound tokens)"
+      ],
+      "reproduction": "Reload /writing/task2 under an authenticated session, hold GET /api/v1/auth/me on a deterministic barrier, attempt to select/upload a UTF-8 CRLF .txt file before auth scope settles, allow /api/v1/auth/me to resolve, then release any pending file read (also triggered historical Round 06 9/10 failure in tests/e2e/http-stub-offline.spec.ts after page.reload()).",
+      "expected": "Fail-closed lock on all mutable Writing desk inputs (including load-raw-txt-input) while session scope is hydrating, accompanied by accessible bilingual role='status' explanation ('Đang khôi phục phiên làm việc…' / 'Restoring session…') linked via aria-describedby, unlocking cleanly once scope hydrates (on 200, 401, 503, or network failure) with zero guest->user draft migration and exact authenticated owner storage after hydration.",
+      "actual_at_checkpoint_red": "load-raw-txt-input remained enabled during sessionLoading===true, minted a guest_device_only read token, and silently discarded the uploaded .txt file when /api/v1/auth/me resolved and triggered invalidatePendingFileRead() (leaving editor '' and user storage null); conversely preHydrationEditRef risked flushing unverified pre-hydration edits into resolved user storage.",
+      "fix_applied": "Introduced activeActorKey ('${activeUserId}::${currentAuthEpoch}') and isSessionHydrating = sessionLoading || hydratedActorKey !== activeActorKey (eliminating the 1-frame gap before draft load commits); disabled all 14 mutable desk controls during hydration with bilingual session-hydration-notice (role='status') + aria-describedby; added fail-closed handler entry guards; deleted preHydrationEditRef completely (0 guest->user migration); bound DraftFileReadCoordinator tokens to authEpoch to isolate account switches and same-userId new-epoch re-logins across single-tab and BroadcastChannel flows.",
+      "tests_and_evidence": {
+        "red_evidence": [
+          "evidence/01-red/baseline-fe-e2e-stub.log (exit 1, 9 passed / 1 failed at http-stub-offline.spec.ts:298)",
+          "evidence/01-red/repro-fe-06-02.mjs (RECONSTRUCTED)",
+          "evidence/01-red/fe-06-02-red.json (exit 1, inputDisabledDuringHydration=false, actualEditorLength=0)",
+          "evidence/01-red/fe-06-02-post-stage01-red.json (exit 1)"
+        ],
+        "green_evidence": [
+          "apps/web/tests/unit/remediation-06-lifecycle.test.ts (Vitest PASS)",
+          "apps/web/tests/e2e/http-stub-offline.spec.ts (Playwright HTTP-stub 12/12 PASS across 4 full runs)",
+          "evidence/03-browser/retest-cycle1/repro-fe-06-02-green.json (exit 0, disabled_during_hydration_with_guard, zeroGuestStorageLeak=true)",
+          "evidence/03-browser/retest-cycle1/challenger-probe.json (C2_A..C2_D 4/4 adversarial schedules PASS incl. 401/503/TCP-reset unlock & cross-tab same-userId epoch switch)",
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json & sqlite-row-dumps.json (Journey 4: 0 guest keys, exact CRLF+Unicode SQLite row 01a252ad-de8b-7320-9c06-1e5eeb37d4cf owned by user_id 01a252ad-96b9-7187-add1-70fc9236aa13; Journey 6: 20/20 repeat PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "QA-03-ZOOM-01",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "Responsive reflow at simultaneous 320px viewport width + 200% root font-size (/, /bank, /mock, /settings, /writing/task2 critique sheet)",
+      "source_locations": [
+        "apps/web/src/app/globals.css"
+      ],
+      "reproduction": "Set viewport to 320x720 and root font size to 200% (document.documentElement.style.fontSize = '200%', 1rem = 32px) across all 8 routes in light/dark and vi/en via evidence/03-browser/run1/learner-ui-audit.mjs.",
+      "expected": "document.documentElement.scrollWidth <= 321px across all 268 audited DOM states with 0 clipped primary CTAs, >=6px custom radio/checkbox indicators, and 0 axe-core WCAG 2.1 AA violations.",
+      "actual_in_stage03_run1": "13 of 268 DOM states overflowed horizontally (325px..367px > 320px) due to nested fixed rem horizontal paddings leaving only 108px content width at 1rem=32px, browser UA fieldset min-inline-size: min-content, unwrapped .choice-item / table.data-table caption, and implicit 1fr (min-width: auto) on .critique-grid.",
+      "fix_applied": "Bounded CSS remediation in apps/web/src/app/globals.css (0 Anti-Slop token changes): grid-template-columns: minmax(0, 1fr) on .app-shell & .critique-grid + .critique-grid > * { min-inline-size: 0 }; fieldset min-inline-size: 0; max-inline-size: 100% reset; min-inline-size: 0, max-inline-size: 100%, flex-shrink: 0 on radio/checkbox controls, and overflow-wrap: anywhere across .choice-item, .choice-item > span, .btn, blockquote, .verbatim-sheet, and table.data-table caption/th/td (plus display: block on caption inside @container (max-width: 36rem)); viewport-clamped mobile inline padding below 64em preserving >=246px nested content measure.",
+      "tests_and_evidence": {
+        "red_evidence": [
+          "evidence/03-browser/run1/learner-ui-audit.json (exit 1, verdict='FAIL', matrixFailureCount=13)",
+          "evidence/03-review/independent-review-cycle1.md (Cycle 1 NEEDS_FIX)"
+        ],
+        "green_evidence": [
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (exit 0, verdict='PASS', 268/268 DOM states PASS, matrixFailureCount=0, 148/148 axe-core scans 0 violations, 0 finding-*.png)",
+          "evidence/03-fast-gates/retest-cycle1/fast-gates-summary.json (PASS)",
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journeys 1-6 + 20/20 repeat PASS)",
+          "evidence/03-review/independent-review-cycle2.md (Cycle 2 PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "FE-10-BUCKET-A1",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "Mobile/200%-zoom sign-out parity, dynamic SPA document titles, and Overview (/) hydration/login/draft-resume/critique-reopen UX",
+      "source_locations": [
+        "apps/web/src/components/AppShell.tsx",
+        "apps/web/src/app/page.tsx",
+        "apps/web/src/lib/fixture-engine.ts"
+      ],
+      "reproduction": "Inspect AppShell < 1024px (desktop-rail hidden -> no logout control), client route transitions (static <title>), and / reload while signed in (brief flash of guest login form, unlocalized network error, static draft/history rows).",
+      "expected": "Accessible mobile-logout-button inside mobile <dialog> drawer + overview-logout-button on /, per-route localized document.title, overview-session-hydrating status during /auth/me, localized login errors + onBlur/IME/show-password controls, active-draft word counts + Continue links, and history View Critique (GET /api/v1/assessments/{id}) + Practice Again actions.",
+      "actual_at_checkpoint_red": "Mobile drawer lacked Sign-Out; <title> never updated across SPA routes; / flashed guest login form during sessionLoading and lacked draft-resume / history-reopen links.",
+      "fix_applied": "Implemented Bucket A-1 across AppShell.tsx, src/app/page.tsx, and src/lib/fixture-engine.ts.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "apps/web/tests/e2e/fixture.spec.ts (5/5 PASS)",
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (mobile-logout-button & flow-overview-reopened-critique.png PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "FE-10-BUCKET-A2",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "Speaking upfront live capability gate, ?part=&prompt= deep-links, Part 1-3 official timing cues, specific mic error recovery, and lang='en'/aria-describedby parity",
+      "source_locations": [
+        "apps/web/src/app/speaking/page.tsx"
+      ],
+      "reproduction": "Open /speaking in live mode when speaking.assessment is unavailable (Daily mode showed no upfront gate and left submit enabled until post-click error), navigate from /bank Part 1/3 (defaulted to Part 2), or trigger NotAllowedError vs NotFoundError.",
+      "expected": "Upfront speaking-capability-blocked-alert (role='status') and disabled live submit-speaking-button when speaking.assessment is unavailable while keeping local mic/timer/playback active; ?part=&prompt= deep-link preselection; cleared stale assessment on part switch; distinct mic recovery microcopy; lang='en' + onBlur + focus routing on transcript textarea; speaking-media-error chained into aria-describedby.",
+      "actual_at_checkpoint_red": "Daily live mode lacked upfront capability alert; /bank links dropped part/prompt; mic errors used generic copy; transcript textarea lacked lang='en'.",
+      "fix_applied": "Implemented Bucket A-2 in apps/web/src/app/speaking/page.tsx.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (prod-live-speaking-capability-blocked.png, RES-01, RES-02 PASS)",
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5 live gated Speaking + mic track teardown PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": [
+        "BE-OUTBOX-02"
+      ]
+    },
+    {
+      "id": "FE-10-BUCKET-A3",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "AssessmentCritiqueSheet plain-language quality guidance, post-critique study loop, AudioEvidence lang='en', and full 1.0..9.0 DisputeDialog band options",
+      "source_locations": [
+        "apps/web/src/components/AssessmentCritiqueSheet.tsx",
+        "apps/web/src/components/DisputeDialog.tsx",
+        "apps/web/src/lib/i18n.ts"
+      ],
+      "reproduction": "Inspect AssessmentCritiqueSheet (raw enum token without explanation, AudioEvidence quote missing lang='en', no post-critique Practice Again/Bank bar) and DisputeDialog dispute-band-select (truncated to 5.0..9.0 despite 1.0..9.0 label and schema).",
+      "expected": "Localized assessment-quality-explanation, single-task 2x-weight & null!=0 notes, lang='en' on audio quotes, critique-next-steps-bar returning focus to desk or linking to /bank, and all 17 canonical half-bands (1.0..9.0) + IME Enter guard in DisputeDialog.",
+      "actual_at_checkpoint_red": "Missing quality explanation & post-critique study loop; DisputeDialog omitted bands 1.0..4.5.",
+      "fix_applied": "Implemented Bucket A-3 in AssessmentCritiqueSheet.tsx, DisputeDialog.tsx, and i18n.ts.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (18 select options incl. placeholder + 1.0..9.0, flow-dispute-modal-receipt.png PASS)",
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 1 HTTP 201 dispute + immutable bands PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "FE-10-BUCKET-A4-A5-RES04",
+      "severity": "P2",
+      "owner": "FE",
+      "scope": "/bank English-Only hardcoded Vietnamese fix, form error aria-describedby chaining, bilingual table data-labels, Task 1 async chart decode guard, and Mock mode spellCheck/word-target ergonomics",
+      "source_locations": [
+        "apps/web/src/app/bank/page.tsx",
+        "apps/web/src/app/settings/page.tsx",
+        "apps/web/src/app/mock/page.tsx",
+        "apps/web/src/app/admin/page.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/lib/contracts.ts"
+      ],
+      "reproduction": "Switch locale to English Only on /bank (rendered 'VI Giải thích:'), trigger vocab/BYOK form errors (error IDs unlinked from aria-describedby), switch Task 1->Task 2 mid-chart-decode, or enter Writing Mock mode (browser spellCheck remained active).",
+      "expected": "100% locale-consistent guidance and responsive table headers/data-labels across /bank, /settings, /mock, /admin; error IDs chained into aria-describedby with invalid-field focus; generation/actor-guarded inspectUploadedChartImage; spellCheck={false}/autoCorrect='off'/autoCapitalize='off' in Mock mode + inline 150+/250+ essay-word-target.",
+      "actual_at_checkpoint_red": "/bank leaked Vietnamese prefix in English mode; vocab/BYOK errors lacked aria-describedby chaining; Writing Mock mode left browser spellCheck enabled.",
+      "fix_applied": "Implemented Bucket A-4, A-5, and Stage 02 RES-04 + chartInspectGenRef hygiene.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "apps/web/tests/e2e/fixture.spec.ts (5/5 PASS)",
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (RES-01..05 & 268/268 DOM states PASS)"
+        ]
+      },
+      "status": "FIXED_RETESTED",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "OBS-02-CHALLENGER-01",
+      "severity": "P3",
+      "owner": "FE",
+      "scope": "Same-user rapid double-click ordering on Overview (/) Submission History 'View critique'",
+      "source_locations": [
+        "apps/web/src/app/page.tsx (handleInspectHistoryItem)"
+      ],
+      "reproduction": "Rapidly click 'View critique' on two different history rows belonging to the same authenticated user while the first GET /api/v1/assessments/{id} response is delayed.",
+      "expected": "Zero cross-account data leak (enforced via activeUserIdRef.current === requestedUserId); optional monotonic sequence counter if strict last-click ordering within same user's history is desired.",
+      "actual_in_candidate": "Cross-account isolation is 100% enforced; rapid clicks within the same user's own history are read-only and non-blocking.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/02-findings.md",
+          "evidence/03-review/independent-review-cycle2.md (needs_fix: false)"
+        ]
+      },
+      "status": "TRIAGED_NON_BLOCKING",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "OBS-03-BROWSER-01",
+      "severity": "P3",
+      "owner": "FE",
+      "scope": "Optional local chart uploader visibility when General Training + Task 1 is selected on /writing",
+      "source_locations": [
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "reproduction": "Select General Training module and Task 1 on /writing.",
+      "expected": "Suppress Academic missing-chart warnings (task1-unreadable-chart-warning and missingChartEvidence are already gated on submitModule === 'academic').",
+      "actual_in_candidate": "Missing-chart warning is properly suppressed for General Training; keeping optional local task1-chart-section mounted avoids post-freeze churn in WritingDesk.tsx.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/03-browser/SUMMARY.md",
+          "evidence/03-review/independent-review-cycle2.md (needs_fix: false)"
+        ]
+      },
+      "status": "TRIAGED_NON_BLOCKING",
+      "remaining_dependencies": []
+    },
+    {
+      "id": "OBS-03-BROWSER-02",
+      "severity": "P3",
+      "owner": "FE",
+      "scope": "/bank current-view favorite filter persistence scope",
+      "source_locations": [
+        "apps/web/src/app/bank/page.tsx"
+      ],
+      "reproduction": "Toggle favorite filter on /bank and reload page.",
+      "expected": "Microcopy linked via aria-describedby must match actual persistence scope without introducing unwiped localStorage keys.",
+      "actual_in_candidate": "Microcopy (#fav-micro and per-card favMicroId) explicitly discloses temporary current-view filtering honestly with zero unwiped storage keys.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/03-browser/retest-cycle1/learner-ui-audit.json (RES-01 ADOPTED_VERIFIED)"
+        ]
+      },
+      "status": "TRIAGED_NON_BLOCKING",
+      "remaining_dependencies": [
+        "BE-OUTBOX-05"
+      ]
+    },
+    {
+      "id": "OBS-03C-DISPUTE-DIALOG-01",
+      "severity": "P3",
+      "owner": "FE",
+      "scope": "DisputeDialog initial defaultReferenceKind state commit timing on programmatic immediate read",
+      "source_locations": [
+        "apps/web/src/components/DisputeDialog.tsx"
+      ],
+      "reproduction": "Click report-wrong-TR and inspect select value synchronously before the 1-frame useEffect([target]) React state commit completes.",
+      "expected": "Settles to observable_error within 1 React commit (<16ms) and submits canonical 201 dispute payload.",
+      "actual_in_candidate": "Settles within 1 React commit; verified passing across fixture_e2e and Phase C Journey 1 live SQLite dispute test.",
+      "tests_and_evidence": {
+        "green_evidence": [
+          "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 1 PASS)"
+        ]
+      },
+      "status": "TRIAGED_NON_BLOCKING",
+      "remaining_dependencies": []
+    }
+  ],
+  "preserved_prior_regressions": [
+    {
+      "id": "FE-04B-01",
+      "priority": "P1",
+      "summary": "Monotonic DraftFileReadCoordinator generation/scope/authEpoch guard prevents late File.arrayBuffer() A from resurrecting cleared draft or overwriting draft/user B.",
+      "source_location": "apps/web/src/lib/draft-idempotency.ts, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-04b-races.test.ts",
+        "apps/web/tests/unit/remediation-06-lifecycle.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-04B-02",
+      "priority": "P1",
+      "summary": "Per-(scope, intentHash) single-flight submission lock and expectedIntentHash guard prevent in-flight POST A from swallowing edited Draft B or corrupting B's idempotency record.",
+      "source_location": "apps/web/src/lib/draft-idempotency.ts, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-04b-races.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-04B-03",
+      "priority": "P1",
+      "summary": "Request-captured authEpoch isolation prevents delayed 401 from an old session (including same-userId re-login) from logging out a newer session or wiping activeCsrfToken, while honoring current-epoch 401.",
+      "source_location": "apps/web/src/lib/api-client.ts, apps/web/src/components/LabProvider.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-04b-races.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-001",
+      "priority": "P1",
+      "summary": "Per-user fail-closed consent.cloud_text preference synchronized across /settings, /writing, /speaking, and multi-tab BroadcastChannel.",
+      "source_location": "apps/web/src/lib/draft-idempotency.ts, apps/web/src/app/settings/page.tsx, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 1 & 5 consent_cloud_text=0)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-002",
+      "priority": "P1",
+      "summary": "BoundAssessmentContext in AssessmentPollController prevents slow Essay A or outgoing User A poll results from bleeding into Essay B or User B.",
+      "source_location": "apps/web/src/lib/assessment-poll-controller.ts, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-003",
+      "priority": "P1",
+      "summary": "Strict user:<id> storage prefix boundary on logout/Settings local wipe preserves other users' drafts and external browser keys.",
+      "source_location": "apps/web/src/lib/draft-idempotency.ts, apps/web/src/app/settings/page.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5 User A -> User B)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-004",
+      "priority": "P1",
+      "summary": "SpeakingCaptureController token stops late getUserMedia MediaStream tracks immediately on route exit, cancel, unmount, or logout.",
+      "source_location": "apps/web/src/lib/speaking-capture-controller.ts, apps/web/src/app/speaking/page.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5 2/2 mic tracks ended)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-005",
+      "priority": "P2",
+      "summary": "Empty cleared draft persistence prevents reload resurrection, and reconcileTextareaEditPreservingCrlf preserves raw \\r\\n + NFD + emoji 0-based code-point offsets.",
+      "source_location": "apps/web/src/lib/unicode-evidence.ts, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 1 483 code points & 4/4 quotes)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "FE-006",
+      "priority": "P2",
+      "summary": "Most-specific pathname match ensures single aria-current='page' on /writing/task2 vs /writing, and English passages declare lang='en' under vi locale.",
+      "source_location": "apps/web/src/lib/nav-utils.ts, apps/web/src/components/AppShell.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "evidence/03-browser/retest-cycle1/learner-ui-audit.json"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "BE-001",
+      "priority": "P1",
+      "summary": "Fail-closed Mock launch button on /mock and Mock radio on WritingDesk whenever /api/v1/capabilities reports experimental/unavailable or excludes 'mock'.",
+      "source_location": "apps/web/src/app/mock/page.tsx, apps/web/src/components/WritingDesk.tsx, apps/web/src/lib/contracts.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "evidence/03-browser/retest-cycle1/learner-ui-audit.json (prod-live-mock-blocked.png)",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-001",
+      "priority": "P1",
+      "summary": "Bounded job polling honoring retry_after_seconds and HTTP Retry-After headers, 409 result_not_ready recovery, and parked config-hold deferred state without spin loops.",
+      "source_location": "apps/web/src/lib/assessment-poll-controller.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-002",
+      "priority": "P1",
+      "summary": "Workspace privacy lock + draft preservation when POST /api/v1/auth/logout fails (503/network), plus CSRF token invalidation across 401/403/failed logout.",
+      "source_location": "apps/web/src/components/LabProvider.tsx, apps/web/src/components/AppShell.tsx, apps/web/src/lib/api-client.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-003",
+      "priority": "P2",
+      "summary": "Full wire-payload canonical fingerprint reuses Idempotency-Key on lost-response retry and rotates key on any field mutation (locale, consent, reported_band, evidence_id).",
+      "source_location": "apps/web/src/lib/draft-idempotency.ts, apps/web/src/components/DisputeDialog.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 2 & Journey 6)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-004",
+      "priority": "P2",
+      "summary": "Server-verified probeAdminAccess (/api/v1/admin/providers) replaces email-prefix admin guessing and renders honest 401/403/503 fail-closed gates on /admin.",
+      "source_location": "apps/web/src/components/LabProvider.tsx, apps/web/src/app/admin/page.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5 real 403 & 503)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-005",
+      "priority": "P2",
+      "summary": "Live Writing Task 1 disables submit-essay-button with task-capability-blocked-alert when writing.task1.scoring is unavailable while keeping local drafting open.",
+      "source_location": "apps/web/src/components/WritingDesk.tsx, apps/web/src/lib/contracts.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-browser/retest-cycle1/learner-ui-audit.json (prod-live-writing-task1-gated.png)",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-006",
+      "priority": "P1",
+      "summary": "Relative same-origin /api/v1/* default adapter boundary leaves 0 hardcoded 127.0.0.1:8000 occurrences in built .next/static client bundles.",
+      "source_location": "apps/web/src/lib/api-client.ts, apps/web/next.config.mjs",
+      "reverified_in_campaign_10": [
+        "evidence/03-fast-gates/retest-cycle1/bundle-scan.json (0 hits across 28 files / 1,101,405 bytes)",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (540/541 same-origin 127.0.0.1:13100, 0 direct 18080/8000)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-007",
+      "priority": "P2",
+      "summary": "Standalone vendored contract example loader (30/30 examples.lock.json) and honest http_stub_offline_e2e suite naming + malformed-200/429-Retry-After/409 chain coverage.",
+      "source_location": "apps/web/src/contracts/load-contract-example.ts, apps/web/tests/e2e/http-stub-offline.spec.ts",
+      "reverified_in_campaign_10": [
+        "evidence/03-fast-gates/retest-cycle1/identity-and-contract.json (30/30 PASS)",
+        "evidence/03-browser/retest-cycle1/pw-http-stub-e2e-initial.log (12/12 PASS)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "INT-008",
+      "priority": "P2",
+      "summary": "Oversized request body (>64KB) drains cleanly across Next.js proxy with HTTP 422 payload_too_large, localized error banner, 0 DB rows, and local draft preserved.",
+      "source_location": "apps/web/src/lib/api-client.ts, apps/web/src/lib/i18n.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5 95KB & Journey 6 20/20 ~82KB drain PASS; historical Machine-1 75-run harness unavailable and recorded honestly as not rerun at 75)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "L-01",
+      "priority": "P1",
+      "parent_id": "FE-002",
+      "summary": "In-flight Essay A poll is cancelled immediately on Clear Draft, delete-to-empty, .txt load, sample load, and unmaterialized edits.",
+      "source_location": "apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "L-02",
+      "priority": "P1",
+      "parent_id": "INT-002",
+      "summary": "Current-epoch 401 session expiry during signed-in Submit displays submission-error-banner across user->guest transition while preserving user:<id> local draft.",
+      "source_location": "apps/web/src/components/LabProvider.tsx, apps/web/src/components/WritingDesk.tsx",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/e2e/http-stub-offline.spec.ts",
+        "evidence/03-loopback-e2e/retest-cycle1/e2e-report.json (Journey 5)"
+      ],
+      "status": "VERIFIED_INTACT"
+    },
+    {
+      "id": "L-03",
+      "priority": "P1",
+      "parent_id": "FE-004",
+      "summary": "SpeakingCaptureController.mount() re-arms controller cleanly across React 19 StrictMode mount -> teardown -> remount.",
+      "source_location": "apps/web/src/lib/speaking-capture-controller.ts",
+      "reverified_in_campaign_10": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "evidence/03-browser/retest-cycle1/challenger-probe.json (C2_D StrictMode PASS)"
+      ],
+      "status": "VERIFIED_INTACT"
+    }
+  ],
+  "remaining_be_dependencies": [
+    {
+      "id": "BE-008",
+      "related_ids": [
+        "BE-010",
+        "BE-OUTBOX-06"
+      ],
+      "owner": "BE / INFRA",
+      "status": "POSTGRES_CONCURRENCY = BLOCKED / NOT_TESTED",
+      "description": "PostgreSQL 16 transactional-outbox row-lock concurrency and stale-writer fencing tests (5 PG tests skipped without an isolated disposable PostgreSQL 16 DSN). SQLite loopback verification in Campaign 10 makes zero PG concurrency claims."
+    },
+    {
+      "id": "BE-OUTBOX-01",
+      "related_ids": [
+        "INT-005",
+        "RES-06"
+      ],
+      "owner": "BE / CONTRACT",
+      "status": "GATED_UNAVAILABLE_IN_SW_API_V1",
+      "description": "Live Writing Task 1 scoring (writing.task1.scoring = unavailable; BE returns 403 feature_unavailable) and multimodal chart evaluation require a future sw-api-v2 contract & backend pipeline. FE keeps local Task 1 drafting, word count, timer, and chart pixel-legibility preflight accessible while disabling live submit honestly."
+    },
+    {
+      "id": "BE-OUTBOX-02",
+      "related_ids": [
+        "RES-02",
+        "RES-06"
+      ],
+      "owner": "BE / CONTRACT",
+      "status": "GATED_UNAVAILABLE_IN_SW_API_V1",
+      "description": "Live Speaking audio upload, ASR transcription, acoustic Pronunciation (P) assessment (speaking.assessment = unavailable), and server-side Azure Speech BYOK vault endpoints are outside sw-api-v1. FE shows upfront speaking-capability-blocked-alert in live mode, keeps Part 1-3 local recording/playback active, and enforces P === null without verified audio + Azure."
+    },
+    {
+      "id": "BE-OUTBOX-03",
+      "related_ids": [
+        "BE-001"
+      ],
+      "owner": "BE / CALIBRATION",
+      "status": "GATED_EXPERIMENTAL_IN_SW_API_V1",
+      "description": "Calibrated Mock mode (quality='calibrated' and 'mock' in capability modes) remains closed on BE until a human-scored calibration cohort artifact and >=2 verified cloud examiner model families are configured."
+    },
+    {
+      "id": "BE-OUTBOX-04",
+      "related_ids": [
+        "INT-004"
+      ],
+      "owner": "BE / CONTRACT",
+      "status": "GATED_CAPABILITY_DISABLED_IN_SW_API_V1",
+      "description": "Locked sw-api-v1 UserSummary omits role, and pinned BE 5612d57... returns 503 capability_disabled on GET /api/v1/admin/providers for admin accounts. Live /admin fails closed with admin-role-unverified-gate until UserSummary.role or /api/v1/admin/providers is enabled."
+    },
+    {
+      "id": "BE-OUTBOX-05",
+      "related_ids": [
+        "FE-001",
+        "FE-003",
+        "RES-07"
+      ],
+      "owner": "BE / CONTRACT",
+      "status": "DEFERRED_TO_SW_API_V2",
+      "description": "Server-persisted cross-device submission history list (GET /submissions), global user consent preference endpoint, cloud vocabulary/favorites sync, archive export, and server-side account erasure are absent from sw-api-v1's 10 operations; FE isolates these per user:<id> in browser storage and discloses local-only scope."
+    }
+  ]
+}

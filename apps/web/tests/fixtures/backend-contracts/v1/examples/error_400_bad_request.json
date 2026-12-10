@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "bad_request",
+    "message": "Malformed JSON request payload or missing required Idempotency-Key header.",
+    "retryable": false,
+    "request_id": "req_01939b15000070008000000000000400"
+  }
+}

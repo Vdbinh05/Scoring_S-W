@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Request body failed schema validation.",
+    "retryable": false,
+    "request_id": "req_01939b15000070008000000000000422",
+    "details": [
+      {
+        "field": "answer",
+        "issue": "String should have at least 1 character."
+      }
+    ]
+  }
+}

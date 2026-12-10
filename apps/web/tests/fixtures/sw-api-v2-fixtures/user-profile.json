@@ -1,0 +1,18 @@
+{
+  "user": {
+    "user_id": "01a25c40-1eed-7393-905d-d509e8d5b3ae",
+    "email": "learner1@example.invalid",
+    "display_name": "Learner One",
+    "role": "user",
+    "locale": "vi"
+  },
+  "preferences": {
+    "default_cloud_text_consent": false,
+    "default_cloud_image_consent": false,
+    "default_cloud_audio_consent": false,
+    "preferred_locale": "vi",
+    "updated_at": null
+  },
+  "csrf_token": "synthetic-csrf-placeholder",
+  "expires_at": "2026-12-10T19:20:36.258649Z"
+}

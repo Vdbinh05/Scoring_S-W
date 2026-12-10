@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Request payload failed schema validation.",
+    "retryable": false,
+    "request_id": "req_bcec33ba0e704f91a8a3cf8d20cd520a",
+    "details": [
+      {
+        "field": "mode",
+        "issue": "Input should be 'daily', 'advanced' or 'mock'"
+      }
+    ]
+  }
+}

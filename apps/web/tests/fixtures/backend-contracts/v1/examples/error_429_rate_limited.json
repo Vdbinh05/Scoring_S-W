@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "Rate limit exceeded; retry after the number of seconds in the Retry-After header.",
+    "retryable": true,
+    "request_id": "req_01939b15000070008000000000000429"
+  }
+}

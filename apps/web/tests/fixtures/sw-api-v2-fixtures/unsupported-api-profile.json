@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "unsupported_api_profile",
+    "message": "Use X-SW-API-Profile: custom-practice-v1 or omit the header.",
+    "retryable": false,
+    "request_id": "req_a57cf6c594faeb8429fa9c21e4c85021"
+  }
+}

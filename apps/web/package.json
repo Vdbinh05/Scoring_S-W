@@ -1,0 +1,37 @@
+{
+  "name": "@ielts-ai-lab/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IELTS AI Lab bilingual Speaking & Writing frontend (sw-api-v1)",
+  "scripts": {
+    "dev": "node ./node_modules/next/dist/bin/next dev -H 127.0.0.1",
+    "build": "node ./node_modules/next/dist/bin/next build",
+    "start": "node ./node_modules/next/dist/bin/next start -H 127.0.0.1",
+    "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
+    "lint": "node ./scripts/lint-check.mjs",
+    "test": "node ./node_modules/vitest/vitest.mjs run",
+    "test:e2e": "node ./node_modules/@playwright/test/cli.js test --project=fixture_e2e",
+    "test:e2e:stub": "node ./node_modules/@playwright/test/cli.js test --project=http_stub_offline_e2e",
+    "sync:contract": "node ./scripts/sync-be-contract.mjs"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.1.10",
+    "react-dom": "19.1.10"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.15.3",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "typescript": "5.8.3",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34",
+      "sharp": "0.35.6"
+    }
+  }
+}

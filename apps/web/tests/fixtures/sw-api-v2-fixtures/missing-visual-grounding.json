@@ -1,0 +1,150 @@
+{
+  "assessment_id": "01a25c40-21da-7585-aafd-041fa6eb2819",
+  "submission_id": "01a25c40-2164-76fa-8224-18056ba28f2e",
+  "skill": "writing",
+  "task": "task1",
+  "module": "academic",
+  "mode": "daily",
+  "quality": "incomplete",
+  "overall_estimate": null,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "TA",
+      "band": null,
+      "rationale": "Task Achievement (TA) withheld as null because the Academic Task 1 prompt references an external visual without grounded source data in sw-api-v1; factual chart numbers are never fabricated.",
+      "rationale_vi": "Điểm TA được giữ là null vì đề Academic Task 1 tham chiếu biểu đồ/hình ảnh bên ngoài nhưng thiếu dữ liệu nguồn trong sw-api-v1; hệ thống không bịa hay xác nhận số liệu biểu đồ."
+    },
+    {
+      "code": "CC",
+      "band": 6.5,
+      "rationale": "Evaluates discourse organization and cohesive transitions from candidate prose alone.",
+      "rationale_vi": "Đánh giá bố cục đoạn văn và liên kết câu dựa trên văn bản bài viết."
+    },
+    {
+      "code": "LR",
+      "band": 6.5,
+      "rationale": "Evaluates comparative and descriptive vocabulary precision from candidate prose alone.",
+      "rationale_vi": "Đánh giá độ chính xác từ vựng mô tả và so sánh dựa trên văn bản bài viết."
+    },
+    {
+      "code": "GRA",
+      "band": 6.5,
+      "rationale": "Evaluates clause variety, tense control, and punctuation from candidate prose alone.",
+      "rationale_vi": "Đánh giá cấu trúc câu, thì và dấu câu dựa trên văn bản bài viết."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-cc-1",
+      "kind": "text",
+      "criterion": "CC",
+      "quote": "Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain ",
+      "start": 47,
+      "end": 157,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí CC trên chuỗi gốc."
+    },
+    {
+      "id": "ev-lr-2",
+      "kind": "text",
+      "criterion": "LR",
+      "quote": "Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain ",
+      "start": 47,
+      "end": 157,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí LR trên chuỗi gốc."
+    },
+    {
+      "id": "ev-gra-3",
+      "kind": "text",
+      "criterion": "GRA",
+      "quote": "Shared gardens can",
+      "start": 1535,
+      "end": 1553,
+      "comment": "Cụm danh từ lặp lại lần thứ hai ở phần kết được định vị chính xác theo Unicode code point."
+    }
+  ],
+  "speaking_transcript": null,
+  "visual_grounding": {
+    "stimulus_source": "none",
+    "visual_asset_id": null,
+    "approved_stimulus_id": null,
+    "grounding_status": "missing_visual_incomplete",
+    "extraction_provenance": null,
+    "verified_facts_count": 0
+  },
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 1 submission and is NEVER an official 4-skill IELTS Overall Band Score or 1:2 combined Writing band.",
+      "message_vi": "overall_estimate chỉ ước lượng cho riêng bài Writing Task 1 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng hay điểm gộp Writing 1:2."
+    },
+    {
+      "code": "uncalibrated_provisional_estimate",
+      "message": "Provisional automated rubric estimate; not anchored to a human-calibrated cohort (versions.calibration is null).",
+      "message_vi": "Điểm ước lượng tự động tạm thời (provisional), chưa hiệu chuẩn trên tập dữ liệu chấm chuẩn của giám khảo."
+    },
+    {
+      "code": "task1_visual_context_missing",
+      "message": "Academic Writing Task 1 prompt references an external visual without grounded source data or image attachment in sw-api-v1; Task Achievement (TA) and overall_estimate are withheld as null (incomplete) without fabricating chart numbers.",
+      "message_vi": "Đề Writing Task 1 Academic tham chiếu biểu đồ/hình ảnh bên ngoài nhưng không có dữ liệu nguồn hoặc tệp ảnh trong sw-api-v1; điểm TA và overall_estimate được giữ là null (incomplete), tuyệt đối không bịa số liệu."
+    },
+    {
+      "code": "missing_visual_source_cannot_verify_chart_data",
+      "message": "Factual chart, table, map, or diagram accuracy cannot be verified without grounded visual source context.",
+      "message_vi": "Không thể xác minh độ chính xác số liệu biểu đồ, bảng, bản đồ hoặc sơ đồ khi thiếu ngữ cảnh nguồn hình ảnh."
+    },
+    {
+      "code": "deterministic_fixture_examiner",
+      "message": "Evaluated by deterministic offline fixture examiner (`synthetic_input; not an accuracy measurement`); not a live LLM or human IELTS examiner.",
+      "message_vi": "Được chấm bởi bộ kiểm thử tất định cục bộ (`synthetic_input; not an accuracy measurement`); không phải giám khảo IELTS thật."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "assessment_scope": "full_task",
+  "question_source": "custom_inline",
+  "custom_question_id": null,
+  "question_item_id": null,
+  "prompt_snapshot": {
+    "question_source": "custom_inline",
+    "custom_question_id": null,
+    "custom_question_version": null,
+    "title": null,
+    "skill": "writing",
+    "task": "task1",
+    "module": "academic",
+    "task_subtype": "academic_visual_report",
+    "assessment_scope": "full_task",
+    "prompt": "[synthetic_input; not an accuracy measurement] Compare weekly visitors to two community gardens.",
+    "prompt_id": null,
+    "prompt_version": "v1",
+    "stimulus_source": "none",
+    "approved_stimulus_id": null,
+    "visual_asset_id": null,
+    "visual_asset_sha256": null,
+    "visual_asset_mime": null,
+    "visual_asset_stimulus_kind": null,
+    "gt_letter_context": null,
+    "visual_prompt_transcription_confirmed": null,
+    "question_item_id": null,
+    "questions": null,
+    "topic_context": null,
+    "cue_card_topic": null,
+    "cue_card_bullets": null,
+    "preparation_seconds": null,
+    "speaking_parts": null
+  },
+  "created_at": "2026-12-09T19:20:36.570957Z",
+  "materialized_at": "2026-12-09T19:20:36.579259Z"
+}

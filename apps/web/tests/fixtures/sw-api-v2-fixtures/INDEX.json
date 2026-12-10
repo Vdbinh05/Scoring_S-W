@@ -1,0 +1,378 @@
+{
+  "data_classification": "synthetic_input; not an accuracy measurement",
+  "payloads": {
+    "user-profile.json": {
+      "classification": "Schema verified",
+      "evidence_mode": "Runtime structure with emitted CSRF token replaced by an inert placeholder.",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/auth/me",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "legacy-question-catalog.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/questions",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "api-profile-required.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/questions?source=custom",
+      "status": 422,
+      "snapshot": "latest-e790551"
+    },
+    "unsupported-api-profile.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "unknown",
+      "method": "GET",
+      "url": "/api/v2/questions",
+      "status": 422,
+      "snapshot": "latest-e790551"
+    },
+    "capabilities.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/capabilities",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "empty-data.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "question-catalog.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/questions?source=catalog&limit=2",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "vocabulary-empty.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/vocabulary",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "custom-question.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "POST",
+      "url": "/api/v2/questions",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "visual-asset.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "POST",
+      "url": "/api/v2/writing/visual-assets",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "audio-artifact.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/speaking/audio-artifacts",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "legacy-audio-artifact.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/speaking/audio-artifacts/01a25c40-2145-71eb-a607-901cb3204bd1",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "writing-submission.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/writing/submissions",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "invalid-input.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/writing/submissions",
+      "status": 422,
+      "snapshot": "latest-e790551"
+    },
+    "speaking-submission.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/speaking/submissions",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "assessment-enqueued.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/assessments",
+      "status": 202,
+      "snapshot": "latest-e790551"
+    },
+    "queued-assessment.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/jobs/01a25c40-216a-790b-a175-1362be640b6e",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "processing-assessment.json": {
+      "classification": "Schema verified",
+      "evidence_mode": "Synthetic controlled DB state, real HTTP serializer. Not a worker timing observation.",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/jobs/01a25c40-216a-790b-a175-1362be640b6e",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "complete-result.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-216a-7887-958a-f3ff941b6e07",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "legacy-complete-result.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-216a-7887-958a-f3ff941b6e07",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "legacy-hidden-single-question.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/jobs/01a25c40-21b2-78fc-a7c2-11e20275f198",
+      "status": 404,
+      "snapshot": "latest-e790551"
+    },
+    "missing-pronunciation.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-21b2-7acb-843b-282a26e737a4",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "missing-visual-grounding.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-21da-7585-aafd-041fa6eb2819",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "chart-visual-asset.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "POST",
+      "url": "/api/v2/writing/visual-assets",
+      "status": 201,
+      "snapshot": "latest-e790551"
+    },
+    "grounded-private-visual-result.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-2207-7347-8196-e934008301e5",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "unverified-private-visual-result.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-267d-7860-9962-209347950f7f",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "quota-exhausted.json": {
+      "classification": "Schema verified",
+      "evidence_mode": "Controlled state through real serializer. reason_code and failed state independently observed in C22R fixture probe.",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/jobs/01a25c40-26aa-7531-9da2-34160a6daa0e",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "failed-assessment.json": {
+      "classification": "Schema verified",
+      "evidence_mode": "Controlled state through real serializer. Worker reason_code from runner.py.",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/jobs/01a25c40-26aa-7531-9da2-34160a6daa0e",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "retry-queued.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/jobs/01a25c40-26aa-7531-9da2-34160a6daa0e/retry",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "cancelled-assessment.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/jobs/01a25c40-26aa-7531-9da2-34160a6daa0e/cancel",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "assessment-history.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments?limit=2",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "legacy-assessment-history.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": null,
+      "method": "GET",
+      "url": "/api/v2/assessments?limit=100",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "submission-history.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/submissions?limit=2",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "submission-snapshot.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/submissions/01a25c40-2152-7539-ab8c-317749bf4c73",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "privacy-export.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "POST",
+      "url": "/api/v2/privacy/export",
+      "status": 200,
+      "snapshot": "latest-e790551"
+    },
+    "partial-result.json": {
+      "classification": "Runtime verified",
+      "evidence_mode": "ASGI / SQLite / local fixture settings with Tesseract configured",
+      "profile": "custom-practice-v1",
+      "method": "GET",
+      "url": "/api/v2/assessments/01a25c40-21b2-7acb-843b-282a26e737a4",
+      "status": 200,
+      "snapshot": "latest-e790551",
+      "same_payload_as": "missing-pronunciation.json"
+    },
+    "requests/writing-task2.json": {
+      "snapshot": "latest-e790551",
+      "profile": "custom-practice-v1",
+      "classification": "Runtime verified and schema verified",
+      "evidence_mode": "Local ASGI submission input. Referenced IDs belong to the same synthetic run."
+    },
+    "requests/writing-task1-missing-visual.json": {
+      "snapshot": "latest-e790551",
+      "profile": "custom-practice-v1",
+      "classification": "Runtime verified and schema verified",
+      "evidence_mode": "Local ASGI submission input. Referenced IDs belong to the same synthetic run."
+    },
+    "requests/writing-task1-private-visual.json": {
+      "snapshot": "latest-e790551",
+      "profile": "custom-practice-v1",
+      "classification": "Runtime verified and schema verified",
+      "evidence_mode": "Local ASGI submission input. Referenced IDs belong to the same synthetic run."
+    },
+    "requests/speaking-single-question.json": {
+      "snapshot": "latest-e790551",
+      "profile": "custom-practice-v1",
+      "classification": "Runtime verified and schema verified",
+      "evidence_mode": "Local ASGI submission input. Referenced IDs belong to the same synthetic run."
+    },
+    "requests/speaking-part1-c21.json": {
+      "snapshot": "latest-e790551",
+      "profile": null,
+      "classification": "Schema verified",
+      "evidence_mode": "Legacy V2 request adapted from the locked complete Speaking example."
+    },
+    "requests/speaking-part2-c21.json": {
+      "snapshot": "latest-e790551",
+      "profile": null,
+      "classification": "Schema verified",
+      "evidence_mode": "Legacy V2 request adapted from the locked complete Speaking example."
+    },
+    "requests/speaking-part3-c21.json": {
+      "snapshot": "latest-e790551",
+      "profile": null,
+      "classification": "Schema verified",
+      "evidence_mode": "Legacy V2 request adapted from the locked complete Speaking example."
+    },
+    "requests/speaking-full-c21.json": {
+      "snapshot": "latest-e790551",
+      "profile": null,
+      "classification": "Schema verified",
+      "evidence_mode": "Legacy V2 request adapted from the locked complete Speaking example."
+    }
+  }
+}

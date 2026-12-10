@@ -1,0 +1,60 @@
+{
+  "contract_id": "sw-api-v1",
+  "openapi_version": "3.1.0",
+  "api_version": "1.0.0",
+  "base_sha": "f01dba49995254e49756b302c6425604c65174d4",
+  "consumed_be_sha": "21852273f6404962325db940439e6792bb1adfe8",
+  "openapi_sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+  "operations": [
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/csrf",
+      "operationId": "getCsrfToken"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "operationId": "loginSession"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "operationId": "logoutSession"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "operationId": "getCurrentSession"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/capabilities",
+      "operationId": "getCapabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/submissions",
+      "operationId": "createSubmission"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/assessments",
+      "operationId": "createAssessment"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/jobs/{job_id}",
+      "operationId": "getJobStatus"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/assessments/{assessment_id}",
+      "operationId": "getAssessment"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/assessments/{assessment_id}/disputes",
+      "operationId": "createDispute"
+    }
+  ]
+}

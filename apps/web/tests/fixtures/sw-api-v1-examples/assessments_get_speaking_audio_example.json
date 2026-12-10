@@ -1,0 +1,55 @@
+{
+  "assessment_id": "01939b12-2222-7000-8000-000000000203",
+  "submission_id": "01939b11-1111-7000-8000-000000000103",
+  "quality": "incomplete",
+  "overall_estimate": null,
+  "criteria": [
+    {
+      "code": "FC",
+      "band": 6.5,
+      "rationale": "Maintains flow of speech with occasional hesitation during lexical search.",
+      "rationale_vi": null
+    },
+    {
+      "code": "LR",
+      "band": 6.5,
+      "rationale": "Uses adequate vocabulary to discuss urban transport habits.",
+      "rationale_vi": null
+    },
+    {
+      "code": "GRA",
+      "band": 6.0,
+      "rationale": "Mixes simple and complex forms with some tense inconsistency.",
+      "rationale_vi": null
+    },
+    {
+      "code": "P",
+      "band": null,
+      "rationale": "Acoustic pronunciation scoring unavailable without configured speech provider; band left null rather than 0.",
+      "rationale_vi": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-audio-fc-1",
+      "kind": "audio",
+      "criterion": "FC",
+      "start_ms": 4250,
+      "end_ms": 9800,
+      "transcript_quote": "synthetic_input; not an accuracy measurement - hesitation before reformulating clause"
+    }
+  ],
+  "limitations": [
+    {
+      "code": "speaking_feature_gated_schema_example",
+      "message": "Contract example illustrating FC/LR/GRA/P criteria and millisecond offsets on raw uploaded audio; Speaking runtime is currently feature-gated.",
+      "message_vi": null
+    }
+  ],
+  "versions": {
+    "rubric": "ielts-speaking-v1",
+    "protocol": "sw-speaking-v1",
+    "model": null,
+    "calibration": null
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "region": "southeastasia",
+  "resource_slug": "learner1-personal-f0",
+  "endpoint_url": "https://southeastasia.stt.speech.microsoft.com",
+  "api_key": "synthetic_write_only_azure_f0_key_0000",
+  "tier": "F0",
+  "enable_paid_prosody": false,
+  "shared_f0_opt_in": false,
+  "f0_portal_verified_ack": false,
+  "consent_cloud_audio": true
+}

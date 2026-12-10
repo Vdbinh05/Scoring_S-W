@@ -1,0 +1,561 @@
+{
+  "schema_version": 1,
+  "generated_at_date": "2026-12-07",
+  "timezone": "Asia/Bangkok",
+  "lane": "overnight/fe",
+  "remediation_branch": "fix/m1-fe-review",
+  "fe_base_sha": "66b1d0ed8f54ddd0c28c9f137d048405121de398",
+  "be_base_sha": "95a4aec39d9eed8d63ef2f728ad844670d235f03",
+  "be_patch_sha256": "ea53a0f856307ccc316b098b64498a3d558df1a21ab772e475e1d635ee8cf5d4",
+  "consumed_contract_be_sha": "21852273f6404962325db940439e6792bb1adfe8",
+  "openapi_contract": {
+    "contract_version": "sw-api-v1",
+    "path": "packages/contracts/openapi.json",
+    "sha256": "64aab44dc8902ef3545fb23ecada86b5eec793dd109bed176046f4106b22c89e",
+    "unchanged": true
+  },
+  "working_tree_state": "Uncommitted FE remediation on branch fix/m1-fe-review @ 66b1d0ed8f54ddd0c28c9f137d048405121de398 (.git/index untouched; git diff --cached empty; apps/web/tsconfig.json SHA-256 0066a38d0bd24f8210e92bd3cf79965eacbc35f729bc007cb35a3d2209190c55).",
+  "synthetic_disclaimer": "synthetic_input; not an accuracy measurement",
+  "gates": {
+    "LOCAL_FE_RETEST": "PASS",
+    "FE_WITH_PATCHED_BE_E2E": "PASS",
+    "BE_CANDIDATE_VERIFIED": true,
+    "VERDICT": "READY FOR CODEX RE-REVIEW"
+  },
+  "verification_summary": {
+    "lint": "PASS (exit 0; tsc --noEmit + F0 Anti-Slop & security static checks)",
+    "typecheck": "PASS (exit 0; 0 errors)",
+    "vitest_unit": "PASS (exit 0; 4/4 files, 26/26 tests standalone without BE Git objects)",
+    "next_production_build": "PASS (exit 0; 11/11 static pages, 0 hardcoded 127.0.0.1:8000 in .next/static)",
+    "playwright_fixture_e2e": "PASS (exit 0; 5/5 scenarios incl. axe-core WCAG 2.1 A/AA & Anti-Slop DOM style audit across 1440/768/390/320px Light/Dark & all 8 routes)",
+    "playwright_http_stub_offline_e2e": "PASS (exit 0; 7/7 tests; zero stub tests named live)",
+    "codex_fe_extra_reproducers": "PASS (exit 0; 3/3 checks in unmodified fe-extra.cjs)",
+    "tester_live_patched_be_e2e": "PASS (exit 0; 42/42 checks on Chromium -> 127.0.0.1:3100 next dev StrictMode -> 127.0.0.1:8000 patched FastAPI + app.worker + disposable SQLite; SQLite row audit verified)",
+    "learner_adversarial_live_e2e": "PASS (exit 0; 24/24 checks incl. Round-1 L-01, L-02, L-03 re-verification)",
+    "accuracy_status": "not_measured",
+    "pg_runtime_status": "IMPLEMENTED / PG_RUNTIME_BLOCKED",
+    "live_cloud_models": "LIVE_MODEL_NOT_TESTED"
+  },
+  "findings": [
+    {
+      "id": "FE-001",
+      "owner": "FE",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "settings/page.tsx used an isolated local useState(true) checkbox while WritingDesk.tsx and speaking/page.tsx initialized separate local useState(true) checkboxes without per-user fail-closed persistence or cross-tab sync.",
+      "files_modified": [
+        "apps/web/src/lib/draft-idempotency.ts",
+        "apps/web/src/components/LabProvider.tsx",
+        "apps/web/src/app/settings/page.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/app/speaking/page.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts (FE-001 fail-closed hydration/per-user preference)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (Settings OFF -> Writing OFF -> wire consent.cloud_text=false)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-consent-draft-idemp.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\scoring-sw-review-20261207-141719\\evidence\\fe-extra.cjs (check 1/3 PASS)",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "sw-api-v1 enforces consent.cloud_text per submission and has no server-persisted global user preference endpoint; documented honestly in Settings UI and REMAINING_BE_DEPENDENCIES.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "FE-002",
+      "owner": "FE",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "WritingDesk.tsx stored mutable activeJob, assessment, and submittedAnswerSnapshot separately and polled via an uncancelled useEffect closure without generation/user/submission/job binding or cancellation on Clear Draft / .txt file load (also surfaced live in Round-1 L-01).",
+      "files_modified": [
+        "apps/web/src/lib/assessment-poll-controller.ts",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/components/LabProvider.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts (Essay A slow vs Essay B fast + User A logout -> User B)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (Essay A/B zero bleed + L-01 Clear Draft/.txt load in-flight cancellation)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-context-poll-auth.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "None observed in single-browser and multi-tab loopback verification.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "FE-003",
+      "owner": "FE",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "wipeOnLogout accepted undefined userId (falling back to app-wide prefix deletion across all users on the browser), Settings allowed local wipe during session hydration, and single-key prefixes could collide on prefix substrings (e.g. user_1 vs user_10).",
+      "files_modified": [
+        "apps/web/src/lib/draft-idempotency.ts",
+        "apps/web/src/app/settings/page.tsx",
+        "apps/web/src/app/page.tsx",
+        "apps/web/src/components/LabProvider.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts (unscoped wipe rejection, hydration block, user_1 vs user_10 & external sentinel preservation)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (Settings wipe preserves User B and external_app:sentinel_key)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-context-poll-auth.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "Server-side account erasure remains gated (503 capability_disabled) in sw-api-v1; UI states local-only browser wipe honestly.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "FE-004",
+      "owner": "FE",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "speaking/page.tsx cleanup only stopped streamRef.current if getUserMedia had already resolved, allowing a late getUserMedia resolution after route exit/cancel/logout to leave tracks live; additionally React StrictMode double-mount required an explicit mount() reset on SpeakingCaptureController (Round-1 L-03).",
+      "files_modified": [
+        "apps/web/src/lib/speaking-capture-controller.ts",
+        "apps/web/src/app/speaking/page.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (late getUserMedia track.stop() + L-03 StrictMode mount->teardown->mount)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (navigate /speaking -> /settings before getUserMedia resolves)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "npm run test:e2e",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-fake-media-stream",
+        "playwright-chromium-patched-be-loopback-strictmode"
+      ],
+      "residual_risk": "Verified with Chromium fake media devices and synthetic promises (physical microphone hardware intentionally untouched per operational rules; live Speaking scoring remains gated).",
+      "status": "RETESTED"
+    },
+    {
+      "id": "FE-005",
+      "owner": "FE",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "WritingDesk.tsx persistLocalEdit returned early when nextAnswer.length === 0 without overwriting the saved draft in localStorage, resurrecting deleted drafts on reload, and onChange assigned HTML-normalized textarea.value directly, converting untouched CRLF sequences to LF on edit.",
+      "files_modified": [
+        "apps/web/src/lib/draft-idempotency.ts",
+        "apps/web/src/lib/unicode-evidence.ts",
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts (empty cleared draft persistence, debounce cancellation, CRLF+NFD+emoji edit/paste reconciliation)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (keyboard clear -> reload stays empty; edited CRLF .txt preserves \\r\\n and 0-based code-point quotes)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-consent-draft-idemp.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\scoring-sw-review-20261207-141719\\evidence\\fe-extra.cjs (check 2/3 PASS)",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "None observed; 4/4 Unicode NFD + non-BMP emoji + CRLF quotes verified after live textarea edits.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "FE-006",
+      "owner": "FE",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "AppShell.tsx prefix-matched item.href (`/writing`) even when a more specific sibling nav item (`/writing/task2`) matched pathname, marking two links aria-current='page', and English prompt/quote/vocab passages lacked lang='en' when documentElement.lang was 'vi'.",
+      "files_modified": [
+        "apps/web/src/lib/nav-utils.ts",
+        "apps/web/src/components/AppShell.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/components/AssessmentCritiqueSheet.tsx",
+        "apps/web/src/app/speaking/page.tsx",
+        "apps/web/src/app/bank/page.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (resolveActiveNavHref most-specific match)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (single aria-current='page' + lang='en' attributes)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "npm run test:e2e",
+        "D:\\Code Web\\scoring-sw-review-20261207-141719\\evidence\\fe-extra.cjs (check 3/3 PASS)",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-axe-wcag21aa",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "Automated axe-core and DOM attribute checks PASS; manual OS screen-reader (NVDA/VoiceOver) pronunciation check is NOT_TESTED.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "BE-001",
+      "owner": "SHARED",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "On the FE side, mock/page.tsx only checked the two local confirmation checkboxes on launch-mock-button (`aria-disabled={!timeReadyChecked || !consentChecked}`), allowing navigation into Mock mode even when GET /api/v1/capabilities closed Mock (`experimental` / `unavailable` / `modes` excluding `mock`), and WritingDesk allowed Mock radio before capabilities loaded.",
+      "files_modified": [
+        "apps/web/src/app/mock/page.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/lib/contracts.ts"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (fail-closed Mock readiness)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (/mock launch-mock-button blocked when status='experimental' & modes=['daily','advanced'])"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "npm run test:e2e",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "Mock mode and quality='calibrated' remain intentionally closed end-to-end until a human-scored calibration cohort artifact and >=2 distinct verified cloud model families are configured on BE.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-001",
+      "owner": "SHARED",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "WritingDesk.tsx polled GET /api/v1/jobs/{id} every 350ms (~171 req/min > 120 req/min default limit), ignored retry_after_seconds and HTTP Retry-After headers, halted without recovery on transient 5xx or 409 result_not_ready on GET /assessments/{id}, and lacked explicit parked config-hold vs bounded rate-limit deferral handling.",
+      "files_modified": [
+        "apps/web/src/lib/contracts.ts",
+        "apps/web/src/lib/assessment-poll-controller.ts",
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts (Retry-After seconds & HTTP-date, 5xx, offline->online, 409 result_not_ready, parked config hold vs bounded provider_rate_limited)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (409 result_not_ready recovery & parked missing_credentials deferred hold)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-context-poll-auth.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-fake-timers",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "None observed; live loopback verified >=2000ms server retry_after_seconds spacing and zero spin loops.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-002",
+      "owner": "SHARED",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "LabProvider.tsx ignored apiClient.logout() errors (wiping local drafts and announcing sign-out even when server cookie revocation failed), api-client.ts retained stale activeCsrfToken across 401/403/failed logout, and 401 expiry during Submit swallowed submission-error-banner across the user->guest transition (Round-1 L-02).",
+      "files_modified": [
+        "apps/web/src/lib/api-client.ts",
+        "apps/web/src/lib/fixture-engine.ts",
+        "apps/web/src/components/LabProvider.tsx",
+        "apps/web/src/components/AppShell.tsx",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/app/page.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-context-poll-auth.test.ts (CSRF invalidation on 401, 403 CSRF, and failed logout)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (503 failed logout workspace lock + draft preservation + retry; L-02 401 submit expiry banner + draft preservation + multi-tab sync)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-context-poll-auth.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "None observed.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-003",
+      "owner": "SHARED",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "draft-idempotency.ts omitted locale and consent.cloud_text from submission fingerprints and omitted reported_band and evidence_id from dispute fingerprints, causing key reuse across mutated wire payloads (409 idempotency_conflict on BE).",
+      "files_modified": [
+        "apps/web/src/lib/draft-idempotency.ts",
+        "apps/web/src/lib/fixture-engine.ts",
+        "apps/web/src/components/WritingDesk.tsx",
+        "apps/web/src/components/DisputeDialog.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-consent-draft-idemp.test.ts (canonical full-wire-field key reuse vs mutation rotation across submissions, assessments, disputes)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (dispute reported_band 7.5 -> 8.0 key rotation without 409)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-consent-draft-idemp.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-sqlite-audit.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback-sqlite"
+      ],
+      "residual_risk": "None observed; SQLite row audit confirmed 1 submission row & 1 idempotency record on lost-response retry and 0 409 conflicts on field mutations.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-004",
+      "owner": "SHARED",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "LabProvider.tsx inferred sessionRole from res.data.user.email.toLowerCase().startsWith('admin') and admin/page.tsx rendered a fake client 'HTTP 403' badge even when unauthenticated.",
+      "files_modified": [
+        "apps/web/src/lib/api-client.ts",
+        "apps/web/src/lib/fixture-engine.ts",
+        "apps/web/src/components/LabProvider.tsx",
+        "apps/web/src/components/AppShell.tsx",
+        "apps/web/src/app/admin/page.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (probeAdminAccess 200/403/401/503 + non-admin-prefix admin vs admin-prefix learner)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (admin.student@example.invalid denied via real BE 403 probe)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "npm run test:e2e",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "REMAINING_BE_DEPENDENCY: Locked sw-api-v1 UserSummary omits role and patched BE currently returns 503 capability_disabled on /api/v1/admin/providers for admin users, so live /admin fails closed (admin-role-unverified-gate) until UserSummary.role or /api/v1/admin/providers is enabled.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-005",
+      "owner": "SHARED",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "WritingDesk.tsx only disabled submit-essay-button for Mock capability blocks, leaving Writing Task 1 Daily/Advanced submit enabled in live mode even when capabilities reported writing.task1.scoring as unavailable.",
+      "files_modified": [
+        "apps/web/src/lib/contracts.ts",
+        "apps/web/src/components/WritingDesk.tsx"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (isFeatureModeLiveReady false when unavailable)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (/writing Task 1 Daily shows task-capability-blocked-alert, disables submit with 0 POSTs, keeps local editor/word count open)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "Live Writing Task 1 scoring remains feature-gated on BE in v1; local practice, word count, timer, chart legibility preflight, and isolated drafts remain available.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-006",
+      "owner": "SHARED",
+      "priority": "P1",
+      "category": "BUG",
+      "verification_surface": "source+build",
+      "reproduction_status": "reproduced",
+      "root_cause": "resolveAdapterBoundary defaulted unset/empty/'/' NEXT_PUBLIC_API_BASE_URL to 'http://127.0.0.1:8000', inlining loopback URLs into production client bundles and bypassing Next.js same-origin /api/v1/:path* rewrites.",
+      "files_modified": [
+        "apps/web/src/lib/api-client.ts",
+        "apps/web/package.json",
+        "apps/web/playwright.config.ts"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (resolveAdapterBoundary returns '' for unset/'/' and requests relative '/api/v1/capabilities')"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run build + .next/static scan (0 occurrences of 127.0.0.1:8000)",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-a-summary.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "nextjs-production-build-bundle-audit",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "Verified locally for both relative same-origin bundle generation and explicit loopback NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000; cross-device HTTPS reverse-proxy deployment is NOT_TESTED.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-007",
+      "owner": "SHARED",
+      "priority": "P2",
+      "category": "DOC_MISMATCH",
+      "verification_surface": "source+browser",
+      "reproduction_status": "reproduced",
+      "root_cause": "tests/unit/sw-api-v1.test.ts shelled out to git show 2185227...:packages/contracts/examples/... (failing in FE-only clones lacking BE Git objects), and Playwright named its HTTP-stub/offline suite live_backend_e2e / live-smoke.spec.ts while lacking malformed-200, 409 result_not_ready, and deferred config-hold tests.",
+      "files_modified": [
+        "apps/web/src/contracts/load-contract-example.ts",
+        "apps/web/tests/fixtures/sw-api-v1-examples/examples.lock.json",
+        "apps/web/tests/unit/sw-api-v1.test.ts",
+        "apps/web/package.json",
+        "apps/web/playwright.config.ts",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (standalone contract fixture loader + SHA-256 lock verification)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (malformed 200 JSON, 409 result_not_ready, parked deferred hold)"
+      ],
+      "green_tests": [
+        "npm test",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-b-summary.json"
+      ],
+      "verification_environments": [
+        "vitest-node-standalone-fe",
+        "playwright-chromium-http-stub"
+      ],
+      "residual_risk": "None observed.",
+      "status": "RETESTED"
+    },
+    {
+      "id": "INT-008",
+      "owner": "SHARED",
+      "priority": "P2",
+      "category": "BUG",
+      "verification_surface": "source+browser",
+      "reproduction_status": "guard",
+      "root_cause": "BE body-limit middleware originally rejected oversized payloads outside CORSMiddleware (fixed in patched BE), while FE api-client.ts left await resp.text() unguarded against mid-stream read errors and i18n.ts lacked localized guidance for code='payload_too_large'.",
+      "files_modified": [
+        "apps/web/src/lib/api-client.ts",
+        "apps/web/src/lib/i18n.ts"
+      ],
+      "red_tests": [
+        "apps/web/tests/unit/remediation-gates-nav-mic-api.test.ts (resp.text() stream drop -> response_body_read_failed; 422 payload_too_large localization)",
+        "apps/web/tests/e2e/http-stub-offline.spec.ts (422 payload_too_large structured banner + draft preserved)"
+      ],
+      "green_tests": [
+        "npm test -- tests/unit/remediation-gates-nav-mic-api.test.ts",
+        "npm run test:e2e:stub",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\suite-c-live-results.json",
+        "D:\\Code Web\\sw-m1-be0a968778f0\\evidence\\learner\\full-learner-audit-results.json"
+      ],
+      "verification_environments": [
+        "vitest-node",
+        "playwright-chromium-http-stub",
+        "playwright-chromium-patched-be-loopback"
+      ],
+      "residual_risk": "None observed; live cross-origin 140KB POST to patched FastAPI returned HTTP 422 payload_too_large with CORS headers and preserved local draft.",
+      "status": "RETESTED"
+    }
+  ],
+  "round1_adversarial_subfindings": [
+    {
+      "id": "L-01",
+      "parent_finding_id": "FE-002",
+      "reported_by": "learner (#15)",
+      "summary": "In-flight Essay A poll was not cancelled on Clear Draft / .txt file load / sample load, allowing Essay A critique sheet to appear underneath an unsubmitted Essay B draft.",
+      "fix": "Added cancelInFlightAttempt in WritingDesk.tsx across Clear Draft, delete-to-empty, .txt load, sample load, and in-flight unmaterialized edits.",
+      "status": "RETESTED_PASS (#21, #22)"
+    },
+    {
+      "id": "L-02",
+      "parent_finding_id": "INT-002",
+      "reported_by": "learner (#15)",
+      "summary": "Server-side 401 session expiry during signed-in Submit triggered notifySessionReset() and user->guest scope switch that cleared submitError and left no visible 401 explanation.",
+      "fix": "Added SessionResetEvent { kind: 'unauthorized', error } in LabProvider.tsx and pendingAuthExpiryErrorRef + activeSubmitGenRef in WritingDesk.tsx so submission-error-banner and assertive 401 notice stay visible while preserving user:<id> draft in localStorage.",
+      "status": "RETESTED_PASS (#21, #22)"
+    },
+    {
+      "id": "L-03",
+      "parent_finding_id": "FE-004",
+      "reported_by": "learner (#15)",
+      "summary": "Under next dev (reactStrictMode: true), initial mount -> teardown({ unmounting: true }) -> remount left SpeakingCaptureController.unmounted === true on the reused controllerRef.",
+      "fix": "Added SpeakingCaptureController.mount() resetting unmounted=false on active mount while keeping late pre-teardown getUserMedia track.stop() intact.",
+      "status": "RETESTED_PASS (#21, #22)"
+    }
+  ],
+  "be_only_reference_ids": [
+    "BE-002",
+    "BE-003",
+    "BE-004",
+    "BE-005",
+    "BE-006",
+    "BE-007",
+    "BE-008",
+    "BE-009",
+    "BE-010",
+    "BE-011",
+    "BE-012",
+    "BE-013",
+    "BE-014",
+    "OPS-001",
+    "OPS-002"
+  ]
+}

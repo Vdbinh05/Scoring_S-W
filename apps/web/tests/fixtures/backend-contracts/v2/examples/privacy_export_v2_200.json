@@ -1,0 +1,55 @@
+{
+  "export_receipt_id": "01955c6e-0001-7000-8000-000000000227",
+  "exported_at": "2026-12-09T10:05:00Z",
+  "user": {
+    "user_id": "01955c6e-0001-7000-8000-000000000001",
+    "email": "learner1@example.invalid",
+    "display_name": "Synthetic Learner 1",
+    "role": "user",
+    "locale": "en"
+  },
+  "preferences": {
+    "default_cloud_text_consent": false,
+    "default_cloud_image_consent": false,
+    "default_cloud_audio_consent": false,
+    "preferred_locale": "en",
+    "updated_at": null
+  },
+  "submissions_count": 0,
+  "assessments_count": 0,
+  "disputes_count": 0,
+  "custom_questions_count": 1,
+  "byok_connections_masked": [],
+  "submissions": [],
+  "assessments": [],
+  "disputes": [],
+  "custom_questions": [
+    {
+      "question_id": "01955c6e-0001-7000-8000-000000000221",
+      "version": "v1",
+      "source": "custom",
+      "title": "Urban Cycling Trends",
+      "skill": "speaking",
+      "task": "part1",
+      "module": null,
+      "task_subtype": null,
+      "stimulus_kind": null,
+      "prompt": "[synthetic_input; not an accuracy measurement] Part 1 custom practice set about daily transport.",
+      "gt_letter_context": null,
+      "stimulus_source": null,
+      "approved_stimulus_id": null,
+      "visual_asset_id": null,
+      "structured_visual_context": null,
+      "speaking_context": null,
+      "tags": [
+        "transport"
+      ],
+      "provenance": "user_custom",
+      "version_num": 1,
+      "is_archived": false,
+      "archived_at": null,
+      "created_at": "2026-12-09T10:00:00Z",
+      "updated_at": "2026-12-09T10:00:00Z"
+    }
+  ]
+}

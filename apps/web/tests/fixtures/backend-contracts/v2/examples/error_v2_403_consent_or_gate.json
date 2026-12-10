@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "consent_required",
+    "message": "Explicit cloud modality consent is required before dispatching learner content to a cloud provider.",
+    "retryable": false,
+    "request_id": "req_0123456789abcdef0123456789abcdef"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "connection_id": "0193a601-2000-7000-8000-aaaaaaaaaaaa",
+  "dry_run": true,
+  "outbound_performed": false,
+  "f0_tier_verified": false,
+  "outbound_gate_status": "blocked_unverified_f0_tier",
+  "portal_verification_hint": "Verify SKU=F0 (Free) in Azure Portal -> Speech resource -> Pricing tier before confirming f0_portal_verified_ack; raw Speech keys do not self-certify SKU."
+}

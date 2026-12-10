@@ -1,0 +1,46 @@
+{
+  "assessment_id": "01939b12-2222-7000-8000-000000000202",
+  "submission_id": "01939b11-1111-7000-8000-000000000102",
+  "quality": "needs_human_review",
+  "overall_estimate": null,
+  "criteria": [
+    {
+      "code": "TR",
+      "band": null,
+      "rationale": "Withheld pending human review after bounded quote-verification repair failed; unassessed band is null (never 0).",
+      "rationale_vi": "Tạm giữ chờ người chấm kiểm tra do trích dẫn bằng chứng không khớp sau bước sửa giới hạn; band chưa chấm trả về null (không bao giờ gán 0)."
+    },
+    {
+      "code": "CC",
+      "band": null,
+      "rationale": "Withheld pending human review.",
+      "rationale_vi": "Tạm giữ chờ người chấm kiểm tra."
+    },
+    {
+      "code": "LR",
+      "band": null,
+      "rationale": "Withheld pending human review.",
+      "rationale_vi": "Tạm giữ chờ người chấm kiểm tra."
+    },
+    {
+      "code": "GRA",
+      "band": null,
+      "rationale": "Withheld pending human review.",
+      "rationale_vi": "Tạm giữ chờ người chấm kiểm tra."
+    }
+  ],
+  "evidence": [],
+  "limitations": [
+    {
+      "code": "evidence_verification_failed",
+      "message": "Automated evidence quotes failed deterministic verification against the raw submission; routed to needs_human_review with null bands.",
+      "message_vi": "Trích dẫn tự động không khớp với bài làm gốc khi kiểm chứng tất định; chuyển sang trạng thái needs_human_review với band = null."
+    }
+  ],
+  "versions": {
+    "rubric": "ielts-writing-t2-v1",
+    "protocol": "sw-blind-rubric-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  }
+}
