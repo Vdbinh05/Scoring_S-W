@@ -7,7 +7,7 @@ Bàn giao ứng viên INT-25F cục bộ trên commit ghép `e57d1180bd0b98818d8
 ## 2. Vừa hoàn thành & Quyết định thiết kế
 
 - Compose loopback full stack có migration một lần, mạng BE nội bộ và volume media chung. Hai image ứng dụng lấy revision từ checkout và pin runtime.
-- Chart OCR chạy tại API và Worker dưới user ứng dụng. Nhãn trục gốc bị nhận dạng mơ hồ chỉ được chấp nhận sau lần đọc lại crop xác nhận số 0. Mọi xác nhận điểm vẫn cần nhãn, dữ kiện và hình học nguồn.
+- Chart OCR chạy tại API và Worker dưới user ứng dụng. Nhãn trục mơ hồ hoặc có độ tin cậy thấp chỉ được chấp nhận khi lần đọc lại vùng ảnh khớp với trục đã xác lập. Mọi xác nhận điểm vẫn cần nhãn, dữ kiện và hình học nguồn.
 - Tăng tương phản chữ active và focus của điều hướng mobile Dark Mode. Giữ API V1/V2 và chính sách staging.
 - Câu commit ứng viên `git commit -m "fix(int): make LumiBand reproducible and verify private charts"`.
 

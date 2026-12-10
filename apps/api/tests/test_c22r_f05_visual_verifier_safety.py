@@ -182,12 +182,21 @@ def test_ambiguous_origin_tick_requires_a_successful_isolated_reread() -> None:
     misplaced = OcrWord("10)", PixelRegion(83, 480, 102, 509), 40.0)
     second_label = OcrWord("kg", PixelRegion(78, 319, 103, 338), 81.0)
 
-    def read_zero(region: PixelRegion) -> bool:
-        assert region == origin.region
+    def read_zero(region, expected):
+        assert region == origin.region and expected == (0, None)
         return True
 
     assert _axis_label_matches([anchor, origin], scale, 47, 550, 115, "trips", read_zero)
-    assert not _axis_label_matches([anchor, origin], scale, 47, 550, 115, "trips", lambda _: False)
+    assert not _axis_label_matches([anchor, origin], scale, 47, 550, 115, "trips", lambda _region, _expected: False)
     assert not _axis_label_matches([anchor, foreign_unit], scale, 47, 550, 115, "trips", read_zero)
     assert not _axis_label_matches([anchor, misplaced], scale, 47, 550, 115, "trips", read_zero)
     assert not _axis_label_matches([anchor, origin, second_label], scale, 47, 550, 115, "trips", read_zero)
+
+    faint = OcrWord("40", PixelRegion(82, 363, 103, 381), 61.0)
+    off_scale = OcrWord("39", faint.region, 61.0)
+
+    def confirm_scale(region, expected):
+        return (region, expected) in {(origin.region, (0, None)), (faint.region, (40, None))}
+
+    assert _axis_label_matches([anchor, origin, faint], scale, 47, 550, 115, "trips", confirm_scale)
+    assert not _axis_label_matches([anchor, origin, off_scale], scale, 47, 550, 115, "trips", confirm_scale)

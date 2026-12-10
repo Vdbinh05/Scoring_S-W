@@ -324,14 +324,15 @@ def _isolate_glyphs(raster: Raster, text_pixels: bytes, box: PixelRegion) -> tup
     return outside + cropped + outside, width, height
 
 
-def _reread_origin_as_zero(
-    raster: Raster, text_pixels: bytes, binary: str, tessdata: str | None, region: PixelRegion,
+def _reread_scale_label(
+    raster: Raster, text_pixels: bytes, binary: str, tessdata: str | None,
+    region: PixelRegion, expected: tuple[Decimal, str | None],
 ) -> bool:
     # Threshold the isolated crop so a faint antialiased edge does not become a second glyph.
     crop, width, height = _isolate_glyphs(raster, text_pixels, region)
     thresholded = bytes(0 if level < 160 else 255 for level in crop)
     words = _ocr(thresholded, width, height, binary, tessdata, layout=7, timeout=1.5)
-    return bool(words and len(words) == 1 and words[0].text == "0" and words[0].confidence >= 62)
+    return bool(words and len(words) == 1 and words[0].confidence >= 62 and _number(words[0].text) == expected)
 
 
 def _read_numbers_again(
@@ -728,10 +729,36 @@ def _is_axis_scale_annotation(word: OcrWord, axis: Axis) -> bool:
     )
 
 
+def _reread_tick_on_scale(
+    word: OcrWord, axis: Axis, reread: Callable[[PixelRegion, tuple[Decimal, str | None]], bool],
+) -> bool:
+    box = word.region
+    glyph_height = median(anchor.region.height for anchor in axis.words)
+    if (
+        word.confidence >= 62 or box.width > glyph_height * 2.5 or box.height > glyph_height * 2
+        or abs(box.right - median(anchor.region.right for anchor in axis.words)) > max(10, glyph_height)
+    ):
+        return False
+    parsed = _number(word.text)
+    first = _number(axis.words[0].text)
+    if parsed is not None and first is not None:
+        return (
+            parsed[1] == first[1] and abs(axis.y(parsed[0]) - box.y) <= axis.tolerance_px
+            and reread(box, parsed)
+        )
+    # A faint baseline can be captured as punctuation next to a digit. The crop
+    # must independently confirm a printed zero at the origin of the fitted scale.
+    return (
+        box.width <= glyph_height * 1.5 and re.fullmatch(r"[0-9]{1,2}[)]", word.text) is not None
+        and box.top <= axis.y(Decimal(0)) <= box.bottom
+        and reread(box, (Decimal(0), None))
+    )
+
+
 def _axis_label_matches(
     words: list[OcrWord], axis: Axis, title_bottom: int,
     category_top: int, axis_right: int, unit: str | None,
-    reread_origin: Callable[[PixelRegion], bool] | None = None,
+    reread_scale: Callable[[PixelRegion, tuple[Decimal, str | None]], bool] | None = None,
 ) -> bool:
     """Axis text can corroborate the unit or make the chart ambiguous."""
     axis_words = [
@@ -739,28 +766,17 @@ def _axis_label_matches(
         if word.region.top >= title_bottom and word.region.bottom < category_top
         and word.region.right <= axis_right and not _is_axis_scale_annotation(word, axis)
     ]
+    if reread_scale is not None and len(axis_words) <= 2:
+        axis_words = [word for word in axis_words if not _reread_tick_on_scale(word, axis, reread_scale)]
     if not axis_words:
         return True
-    if reread_origin is not None and len(axis_words) == 1:
-        word = axis_words[0]
-        box = word.region
-        glyph_height = median(anchor.region.height for anchor in axis.words)
-        if (
-            word.confidence < 62
-            and re.fullmatch(r"[0-9]{1,2}[)]", word.text)
-            and box.top <= axis.y(Decimal(0)) <= box.bottom
-            and box.width <= glyph_height * 1.5 and box.height <= glyph_height * 2
-            and abs(box.right - median(anchor.region.right for anchor in axis.words)) <= max(10, glyph_height)
-            and reread_origin(box)
-        ):
-            return True
     label = _label(sorted(axis_words, key=lambda word: (word.region.top, word.region.left)))
     return bool(unit and label and _normal(label) == _normal(unit))
 
 
 def _chart(
     kind: VerifiedKind, raster: Raster, words: list[OcrWord], rows: list[list[OcrWord]], glyph: float,
-    reread_origin: Callable[[PixelRegion], bool] | None = None,
+    reread_scale: Callable[[PixelRegion, tuple[Decimal, str | None]], bool] | None = None,
 ) -> tuple[str, PixelRegion, str | None, tuple[str, ...], list[VerifiedVisualFact], list[OcrWord], list[OcrWord]] | None:
     if len(rows) < 4:
         return None
@@ -807,7 +823,7 @@ def _chart(
     category_top = min(region.top for region in regions)
     if not _axis_label_matches(
         words, axis, title_region.bottom, category_top, plot.left + 4, unit,
-        reread_origin if kind == "bar_chart" else None,
+        reread_scale,
     ):
         return None
 
@@ -973,7 +989,7 @@ def verify_private_visual(
     glyph = median(word.region.height for word in words)
     rows = _rows(words, glyph)
     chart = _table(rows) if kind == "table" else _chart(
-        kind, raster, words, rows, glyph, partial(_reread_origin_as_zero, raster, text_pixels, binary, tessdata_dir),
+        kind, raster, words, rows, glyph, partial(_reread_scale_label, raster, text_pixels, binary, tessdata_dir),
     )
     if chart is None:
         return _unverified("insufficient_evidence")
