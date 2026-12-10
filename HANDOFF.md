@@ -1,24 +1,26 @@
-# HANDOFF.md — Campaign 22R-F05 Backend
+# HANDOFF.md
 
 ## 1. Mục tiêu hiện tại
 
-Hoàn thiện chấm Academic Writing Task 1 từ ảnh riêng có bằng chứng nguồn, giữ wire C21 mặc định và profile Custom Practice của checkpoint 09. Base `c5a763738a28e991667352f194f907ff43bdd1be`.
+Bàn giao ứng viên INT-25F cục bộ trên commit ghép `e57d1180bd0b98818d86b41696114b5599a068d5`. Kết quả nghiệm thu từ clone sạch của ứng viên nằm trong gói INT-25F bên ngoài Git.
 
 ## 2. Vừa hoàn thành & Quyết định thiết kế
 
-- OCR CPU đọc ảnh cục bộ và đối chứng tọa độ cùng cấu trúc của bar chart một series, line graph một series hoặc bảng số. Worker chọn facts từ immutable prompt và asset snapshot. TA và overall giữ `null` theo từng attempt khi thiếu căn cứ.
-- Revision `0008` lưu facts và vùng ảnh riêng với wire summary. Guard PostgreSQL bảo vệ nguồn chứng cứ đã lưu khi downgrade. V1 và V2 OpenAPI, lock, examples và generated types dùng nguyên pin của checkpoint 09.
-- Runtime cần FFmpeg và Tesseract đã kiểm cùng English model pin. Thông tin chấm text, consent và quota theo gateway hiện có. Prompt OCR vẫn `UNAVAILABLE`.
+- Compose loopback full stack có migration một lần, mạng BE nội bộ và volume media chung. Hai image ứng dụng lấy revision từ checkout và pin runtime.
+- Chart OCR chạy tại API và Worker dưới user ứng dụng. Nhãn trục gốc bị nhận dạng mơ hồ chỉ được chấp nhận sau lần đọc lại crop xác nhận số 0. Mọi xác nhận điểm vẫn cần nhãn, dữ kiện và hình học nguồn.
+- Tăng tương phản chữ active và focus của điều hướng mobile Dark Mode. Giữ API V1/V2 và chính sách staging.
+- Câu commit ứng viên `git commit -m "fix(int): make LumiBand reproducible and verify private charts"`.
 
 ## 3. Lối cụt đã thử nhưng FAIL (Cấm lặp lại)
 
-- Hash, JSON đúng cấu trúc và mock extractor từng cấp điểm cho ảnh trắng. Chỉ nhận facts từ pixel được kiểm và khớp đề.
-- Chốt cả ảnh riêng ở mức incomplete bỏ lỡ ảnh rõ. OCR coi vạch trục ngắn là số và binary bỏ qua alpha cũng làm sai kết quả. Giữ kiểm tra độ tin cậy theo từng visual.
+- Dùng công thức Docker không đóng gói OCR hoặc đặt model không đọc được với user runtime.
+- Suy dữ kiện từ tên ảnh hoặc nhận dạng vùng trục có nhiễu. Gán band khi thiếu bằng chứng hình ảnh.
 
 ## 4. Bước tiếp theo ngay lập tức
 
-Dùng manifest, test ledger, receipts và outbox F05 của run cô lập để đối chiếu. Câu commit theo phê duyệt là `git commit -m "fix(be): complete grounded custom writing visuals and preserve v2 compatibility"`. Bàn giao sang FE sau phê duyệt riêng của chủ dự án.
+Xem `infrastructure/FULLSTACK.md` và báo cáo INT-25F để đối chiếu bộ bằng chứng trước quyết định push. Giữ kiểm tra độc lập theo quy tắc checkpoint.
 
 ## 5. Bug / Cảnh báo tồn đọng
 
-Ảnh nhiều series, pie, map, process, mixed và ảnh thiếu nhãn/căn cứ vẫn có thể chỉ nhận feedback partial. `OCR_AUTO=UNAVAILABLE`, `LIVE_PROVIDER=NOT_TESTED`, `IELTS_ACCURACY=NOT_MEASURED`, `CALIBRATION=CLOSED`, `MOCK_LIVE=GATED`, `DEPLOY=NOT_TESTED`, `FE_V2_INTEGRATION=PENDING_FE_ACK`. Scope và kết quả cụ thể nằm ở `VISUAL-SUPPORT-MATRIX.md`.
+- GET media hiện trả metadata theo quyền sở hữu. Phát lại bản thu lịch sử cần route được phê duyệt trong hợp đồng BE.
+- Chế độ AI mô phỏng trên staging cần phương án đã phê duyệt phù hợp guard hiện hành. Provider thật và độ chính xác IELTS chưa được đo.

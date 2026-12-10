@@ -1,0 +1,19 @@
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+WORKDIR /web
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci
+COPY apps/web/ ./
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_API_MODE=live NEXT_PUBLIC_API_VERSION=v2 \
+    NEXT_PUBLIC_API_PROFILE=custom-practice-v1 NEXT_PUBLIC_ENABLE_FIXTURE_E2E=0 \
+    SW_API_UPSTREAM_ORIGIN=http://api:8000
+RUN npm run build
+
+FROM build AS runtime
+ARG GIT_REVISION
+LABEL org.opencontainers.image.revision=${GIT_REVISION} \
+      org.opencontainers.image.source="https://github.com/Vdbinh05/Scoring_S-W"
+RUN npm prune --omit=dev && chown -R node:node .next
+USER node
+EXPOSE 3000
+CMD ["node", "./node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", "3000"]

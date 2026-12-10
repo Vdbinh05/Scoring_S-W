@@ -74,6 +74,9 @@ function localizeLimitationVi(lim: {
   message: string;
   message_vi?: string | null;
 }): string {
+  if (lim.code === 'task1_visual_context_missing') {
+    return 'Chưa xác minh được đủ dữ kiện từ hình của đề. Tiêu chí TA và điểm tổng của bài này vẫn ở trạng thái Chưa chấm.';
+  }
   if (lim.message_vi && lim.message_vi.trim()) return lim.message_vi;
   if (lim.code === 'missing_visual_stimulus') {
     return 'Bài Academic Task 1 nộp không kèm biểu đồ đối chiếu nên tiêu chí TA và điểm tổng được giữ Chưa chấm.';

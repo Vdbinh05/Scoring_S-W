@@ -171,3 +171,23 @@ def test_axis_caption_must_confirm_the_title_unit_before_values_can_ground() -> 
     assert not _axis_label_matches([title, tick, merged], scale, 47, 541, 115, "travellers")
     assert _axis_label_matches([title, tick, below_data, baseline_artifact], scale, 47, 541, 115, "travellers")
     assert not _axis_label_matches([title, tick, conflicting_near_zero], scale, 47, 541, 115, "travellers")
+
+
+@pytest.mark.unit
+def test_ambiguous_origin_tick_requires_a_successful_isolated_reread() -> None:
+    anchor = OcrWord("60", PixelRegion(82, 283, 103, 301), 99.0)
+    scale = Axis((anchor,), -4.0, 532.0, 4.5)
+    origin = OcrWord("10)", PixelRegion(83, 519, 102, 542), 42.0)
+    foreign_unit = OcrWord("kg", origin.region, 48.0)
+    misplaced = OcrWord("10)", PixelRegion(83, 480, 102, 509), 40.0)
+    second_label = OcrWord("kg", PixelRegion(78, 319, 103, 338), 81.0)
+
+    def read_zero(region: PixelRegion) -> bool:
+        assert region == origin.region
+        return True
+
+    assert _axis_label_matches([anchor, origin], scale, 47, 550, 115, "trips", read_zero)
+    assert not _axis_label_matches([anchor, origin], scale, 47, 550, 115, "trips", lambda _: False)
+    assert not _axis_label_matches([anchor, foreign_unit], scale, 47, 550, 115, "trips", read_zero)
+    assert not _axis_label_matches([anchor, misplaced], scale, 47, 550, 115, "trips", read_zero)
+    assert not _axis_label_matches([anchor, origin, second_label], scale, 47, 550, 115, "trips", read_zero)

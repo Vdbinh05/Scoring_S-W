@@ -31,6 +31,8 @@
 - Run zero-key loopback smoke walkthrough: `uv run --project apps/api python scripts/dev_smoke.py`
 - Run zero-outbound live provider preflight (default `--dry-run`): `uv run --project apps/api python scripts/live_smoke.py --dry-run`
 
+- Run the loopback LumiBand full stack with `infrastructure/compose.fullstack.yml` and the [PowerShell runbook](infrastructure/FULLSTACK.md).
+
 ## 3. Multi-AI Handoff & Governance Rules (Bắt buộc tuân thủ nguyên văn)
 - Giữ HANDOFF.md luôn dưới 100 dòng (ghi đè trạng thái mới, xóa việc cũ đã chốt, không nối đuôi).
 - Không kể lể chi tiết dòng code đã sửa (Git lo diff; chỉ ghi mục tiêu, quyết định thiết kế, lối cụt FAIL).

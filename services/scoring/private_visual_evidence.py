@@ -11,8 +11,10 @@ import shutil
 import subprocess
 import time
 from array import array
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -320,6 +322,16 @@ def _isolate_glyphs(raster: Raster, text_pixels: bytes, box: PixelRegion) -> tup
     )
     outside = b"\xff" * (width * margin)
     return outside + cropped + outside, width, height
+
+
+def _reread_origin_as_zero(
+    raster: Raster, text_pixels: bytes, binary: str, tessdata: str | None, region: PixelRegion,
+) -> bool:
+    # Threshold the isolated crop so a faint antialiased edge does not become a second glyph.
+    crop, width, height = _isolate_glyphs(raster, text_pixels, region)
+    thresholded = bytes(0 if level < 160 else 255 for level in crop)
+    words = _ocr(thresholded, width, height, binary, tessdata, layout=7, timeout=1.5)
+    return bool(words and len(words) == 1 and words[0].text == "0" and words[0].confidence >= 62)
 
 
 def _read_numbers_again(
@@ -719,6 +731,7 @@ def _is_axis_scale_annotation(word: OcrWord, axis: Axis) -> bool:
 def _axis_label_matches(
     words: list[OcrWord], axis: Axis, title_bottom: int,
     category_top: int, axis_right: int, unit: str | None,
+    reread_origin: Callable[[PixelRegion], bool] | None = None,
 ) -> bool:
     """Axis text can corroborate the unit or make the chart ambiguous."""
     axis_words = [
@@ -728,12 +741,26 @@ def _axis_label_matches(
     ]
     if not axis_words:
         return True
+    if reread_origin is not None and len(axis_words) == 1:
+        word = axis_words[0]
+        box = word.region
+        glyph_height = median(anchor.region.height for anchor in axis.words)
+        if (
+            word.confidence < 62
+            and re.fullmatch(r"[0-9]{1,2}[)]", word.text)
+            and box.top <= axis.y(Decimal(0)) <= box.bottom
+            and box.width <= glyph_height * 1.5 and box.height <= glyph_height * 2
+            and abs(box.right - median(anchor.region.right for anchor in axis.words)) <= max(10, glyph_height)
+            and reread_origin(box)
+        ):
+            return True
     label = _label(sorted(axis_words, key=lambda word: (word.region.top, word.region.left)))
     return bool(unit and label and _normal(label) == _normal(unit))
 
 
 def _chart(
     kind: VerifiedKind, raster: Raster, words: list[OcrWord], rows: list[list[OcrWord]], glyph: float,
+    reread_origin: Callable[[PixelRegion], bool] | None = None,
 ) -> tuple[str, PixelRegion, str | None, tuple[str, ...], list[VerifiedVisualFact], list[OcrWord], list[OcrWord]] | None:
     if len(rows) < 4:
         return None
@@ -778,7 +805,10 @@ def _chart(
         unit = unit or anchor_unit
 
     category_top = min(region.top for region in regions)
-    if not _axis_label_matches(words, axis, title_region.bottom, category_top, plot.left + 4, unit):
+    if not _axis_label_matches(
+        words, axis, title_region.bottom, category_top, plot.left + 4, unit,
+        reread_origin if kind == "bar_chart" else None,
+    ):
         return None
 
     markers = []
@@ -942,7 +972,9 @@ def verify_private_visual(
         return _unverified("insufficient_evidence")
     glyph = median(word.region.height for word in words)
     rows = _rows(words, glyph)
-    chart = _table(rows) if kind == "table" else _chart(kind, raster, words, rows, glyph)
+    chart = _table(rows) if kind == "table" else _chart(
+        kind, raster, words, rows, glyph, partial(_reread_origin_as_zero, raster, text_pixels, binary, tessdata_dir),
+    )
     if chart is None:
         return _unverified("insufficient_evidence")
     title, title_region, unit, categories, facts, numbers, anchors = chart

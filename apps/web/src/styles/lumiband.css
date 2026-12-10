@@ -714,6 +714,14 @@
     background: var(--studio-soft);
   }
 
+  html[data-theme="dark"] .mob-nav-item.is-active {
+    color: var(--studio-ink) !important;
+  }
+
+  html[data-theme="dark"] .mob-nav-item:focus-visible {
+    outline-color: var(--studio-ink);
+  }
+
   /* Focus Mode */
   .is-focus-mode .app-sidebar,
   .is-focus-mode .workbench-topbar,

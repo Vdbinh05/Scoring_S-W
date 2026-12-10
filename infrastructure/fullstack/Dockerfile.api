@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+FROM ghcr.io/astral-sh/uv:0.12.20@sha256:100047e74f30778ab704942321a09750d6158739573ff58bf3924085cc6cd2d8 AS uv
+
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS app
+COPY --from=uv /uv /usr/local/bin/uv
+
+# Signed Debian repositories at a fixed snapshot keep both tools and their libraries reproducible.
+RUN printf '%s\n' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261210T000000Z/ trixie main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261210T000000Z/ trixie-security main' \
+      > /etc/apt/sources.list \
+    && rm /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=3 update \
+    && apt-get install -y --no-install-recommends ffmpeg=7:7.1.6-0+deb13u1 tesseract-ocr=5.5.0-1+b1 \
+    && rm -rf /var/lib/apt/lists/*
+RUN install -d -m 0755 /opt/lumiband/tessdata
+ADD --checksum=sha256:7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 --chmod=0444 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/923915d4ced2a7235221788285785a29c4a42d4a/eng.traineddata /opt/lumiband/tessdata/eng.traineddata
+
+WORKDIR /app
+COPY apps/api apps/api
+COPY services services
+COPY packages/contracts packages/contracts
+COPY datasets datasets
+COPY scripts/dev_smoke.py scripts/dev_smoke.py
+COPY scripts/live_smoke.py scripts/live_smoke.py
+COPY infrastructure/fullstack/check_runtime.py infrastructure/fullstack/check_runtime.py
+RUN uv sync --locked --project apps/api --no-dev --no-cache \
+    && groupadd --system --gid 10001 lumiband \
+    && useradd --no-create-home --uid 10001 --gid lumiband lumiband \
+    && install -d -m 0700 -o lumiband -g lumiband /media
+
+ENV PATH="/app/apps/api/.venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    SW_CHART_TESSERACT_PATH=/usr/bin/tesseract \
+    SW_CHART_TESSDATA_DIR=/opt/lumiband/tessdata
+
+ARG GIT_REVISION
+LABEL org.opencontainers.image.revision=${GIT_REVISION} \
+      org.opencontainers.image.source="https://github.com/Vdbinh05/Scoring_S-W"
+FROM app AS test
+RUN uv sync --locked --project apps/api --no-cache
+
+FROM app AS runtime
+USER lumiband
+EXPOSE 8000
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
