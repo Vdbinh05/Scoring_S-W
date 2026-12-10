@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "assessment_id": "01a25c40-26aa-7a40-a65d-683b5c7725fb",
+      "submission_id": "01a25c40-26a4-7108-96ea-76dcc90101e2",
+      "skill": "writing",
+      "task": "task2",
+      "module": "academic",
+      "mode": "daily",
+      "protocol_version": null,
+      "job_state": "cancelled",
+      "quality": null,
+      "overall_estimate": null,
+      "prompt_title": null,
+      "assessment_scope": "full_task",
+      "question_source": "custom_inline",
+      "custom_question_id": null,
+      "question_item_id": null,
+      "created_at": "2026-12-09T19:20:37.802937Z",
+      "materialized_at": null
+    },
+    {
+      "assessment_id": "01a25c40-267d-7860-9962-209347950f7f",
+      "submission_id": "01a25c40-2677-7456-a6fb-b48eb9f98826",
+      "skill": "writing",
+      "task": "task1",
+      "module": "academic",
+      "mode": "daily",
+      "protocol_version": "sw-blind-protocol-v1",
+      "job_state": "succeeded",
+      "quality": "incomplete",
+      "overall_estimate": null,
+      "prompt_title": null,
+      "assessment_scope": "full_task",
+      "question_source": "custom_inline",
+      "custom_question_id": null,
+      "question_item_id": null,
+      "created_at": "2026-12-09T19:20:37.757464Z",
+      "materialized_at": "2026-12-09T19:20:37.780072Z"
+    }
+  ],
+  "next_cursor": "eyJ0cyI6IjIwMjYtMTItMDlUMTk6MjA6MzcuNzU3NDY0KzAwOjAwIiwiaWQiOiIwMWEyNWM0MC0yNjdkLTc4NjAtOTk2Mi0yMDkzNDc5NTBmN2YifQ",
+  "has_more": true
+}

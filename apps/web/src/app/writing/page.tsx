@@ -1,12 +1,10 @@
-'use client';
+import React, { Suspense } from 'react';
+import { WritingOverviewOrLegacyEditorRoute } from '@/features/writing/WritingViews';
 
-import React from 'react';
-import { WritingDesk } from '@/components/WritingDesk';
-
-export default function FullWritingPage() {
+export default function Page() {
   return (
-    <div data-testid="writing-studio-page">
-      <WritingDesk />
-    </div>
+    <Suspense fallback={null}>
+      <WritingOverviewOrLegacyEditorRoute />
+    </Suspense>
   );
 }

@@ -1,0 +1,121 @@
+{
+  "assessment_id": "0193a605-3000-7000-8000-bbbbbbbbbbbb",
+  "submission_id": "0193a604-3000-7000-8000-cccccccccccc",
+  "skill": "speaking",
+  "task": "speaking_full",
+  "module": null,
+  "mode": "daily",
+  "quality": "incomplete",
+  "overall_estimate": null,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "FC",
+      "band": 6.5,
+      "rationale": "Maintains coherent turns with natural hesitation.",
+      "rationale_vi": "Duy trì lượt nói mạch lạc."
+    },
+    {
+      "code": "LR",
+      "band": 6.5,
+      "rationale": "Appropriate civic and commuting collocations.",
+      "rationale_vi": "Cụm từ vựng giao thông và đô thị phù hợp."
+    },
+    {
+      "code": "GRA",
+      "band": 6.5,
+      "rationale": "Mix of simple and subordinate clauses.",
+      "rationale_vi": "Kết hợp câu đơn và mệnh đề phụ."
+    },
+    {
+      "code": "P",
+      "band": null,
+      "rationale": "Withheld as null because acoustic Pronunciation Assessment was not executed.",
+      "rationale_vi": "Giữ là null do chưa chạy đánh giá âm học PA."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-fc-1",
+      "kind": "audio",
+      "criterion": "FC",
+      "audio_artifact_id": "0193a600-1001-7000-8000-000000000001",
+      "part": "part1",
+      "start_ms": 500,
+      "end_ms": 6200,
+      "transcript_quote": "Um I usually commute by metro because traffic is calmer.",
+      "evidence_source": "asr_transcript",
+      "source_model_version": "deterministic-fake-whisper-v1",
+      "comment": "Verbatim filler preserved in raw transcript."
+    }
+  ],
+  "speaking_transcript": {
+    "raw_text": "[synthetic_input; not an accuracy measurement] Um I usually commute by metro because traffic is calmer.",
+    "normalized_text": "[synthetic_input; not an accuracy measurement] I usually commute by metro because traffic is calmer.",
+    "segments": [
+      {
+        "id": "seg-part1-1",
+        "part": "part1",
+        "audio_artifact_id": "0193a600-1001-7000-8000-000000000001",
+        "verbatim_text": "Um I usually commute by metro because traffic is calmer.",
+        "start_ms": 500,
+        "end_ms": 6200
+      }
+    ],
+    "words": [
+      {
+        "word": "Um",
+        "part": "part1",
+        "start_ms": 500,
+        "end_ms": 750
+      }
+    ],
+    "asr_model_version": "deterministic-fake-whisper-v1",
+    "decoded_duration_ms": 8000,
+    "admission_estimated_seconds": 10,
+    "provider_reported_seconds": 8,
+    "billed_seconds": 10,
+    "pa_summary": {
+      "executed": false,
+      "mode": "not_executed",
+      "region": null,
+      "assessed_words_count": 0,
+      "accuracy_score_0_100": null,
+      "fluency_score_0_100": null,
+      "note": "Acoustic PA omitted; Pronunciation (P) and overall_estimate withheld as null."
+    }
+  },
+  "visual_grounding": null,
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Speaking assessment and is NEVER a 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ áp dụng cho bài Speaking này."
+    },
+    {
+      "code": "pronunciation_requires_audio_assessment",
+      "message": "Pronunciation (P) requires acoustic Pronunciation Assessment; withheld as null.",
+      "message_vi": "Tiêu chí Phát âm (P) cần phân tích âm học; giữ là null."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "asr=deterministic-fake-whisper-v1;examiner_a=deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "asr",
+      "provider_id": "fake_whisper_asr",
+      "model_version": "deterministic-fake-whisper-v1"
+    },
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "created_at": "2026-12-08T12:12:00Z",
+  "materialized_at": "2026-12-08T12:12:02Z"
+}

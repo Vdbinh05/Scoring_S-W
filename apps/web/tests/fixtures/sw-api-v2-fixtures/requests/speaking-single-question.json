@@ -1,0 +1,17 @@
+{
+  "task": "part1",
+  "mode": "daily",
+  "assessment_scope": "single_question",
+  "parts": [
+    {
+      "part": "part1",
+      "prompt": "[synthetic_input; not an accuracy measurement] What local activity would you try this weekend?",
+      "question_item_id": "q1",
+      "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1"
+    }
+  ],
+  "consent": {
+    "cloud_text": false,
+    "cloud_audio": false
+  }
+}

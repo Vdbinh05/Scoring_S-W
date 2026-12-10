@@ -31,11 +31,8 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    ".next-pw-fixture/types/**/*.ts",
-    ".next-pw-live/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts",
-    ".next/tester-qa011/types/**/*.ts"
+    "next-env.d.ts"
   ],
   "exclude": [
     "node_modules",

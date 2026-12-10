@@ -1,0 +1,45 @@
+{
+  "question_id": "01a25c40-2133-7332-bfef-8a79f4472507",
+  "version": "v1",
+  "source": "custom",
+  "title": "Urban Cycling Trends",
+  "skill": "speaking",
+  "task": "part1",
+  "module": null,
+  "task_subtype": null,
+  "stimulus_kind": null,
+  "prompt": "[synthetic_input; not an accuracy measurement] Part 1 custom practice set about daily transport.",
+  "gt_letter_context": null,
+  "stimulus_source": null,
+  "approved_stimulus_id": null,
+  "visual_asset_id": null,
+  "structured_visual_context": null,
+  "speaking_context": {
+    "questions": [
+      {
+        "question_item_id": "q1",
+        "position": 1,
+        "text": "[synthetic_input; not an accuracy measurement] How do you usually travel to work or school?"
+      },
+      {
+        "question_item_id": "q2",
+        "position": 2,
+        "text": "[synthetic_input; not an accuracy measurement] Would you prefer cycling if safer bike lanes existed?"
+      }
+    ],
+    "topic_context": null,
+    "cue_card_topic": null,
+    "cue_card_bullets": null,
+    "preparation_seconds": null
+  },
+  "tags": [
+    "transport",
+    "part1"
+  ],
+  "provenance": "user_custom",
+  "version_num": 1,
+  "is_archived": false,
+  "archived_at": null,
+  "created_at": "2026-12-09T19:20:36.403147Z",
+  "updated_at": "2026-12-09T19:20:36.403147Z"
+}

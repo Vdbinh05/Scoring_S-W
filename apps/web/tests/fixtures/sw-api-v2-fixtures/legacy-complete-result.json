@@ -1,0 +1,109 @@
+{
+  "assessment_id": "01a25c40-216a-7887-958a-f3ff941b6e07",
+  "submission_id": "01a25c40-2152-7539-ab8c-317749bf4c73",
+  "skill": "writing",
+  "task": "task2",
+  "module": "academic",
+  "mode": "daily",
+  "quality": "provisional",
+  "overall_estimate": 7.0,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "TR",
+      "band": 7.0,
+      "rationale": "Addresses both prompt perspectives with clear position and well-extended supporting arguments.",
+      "rationale_vi": "Giải quyết đầy đủ các khía cạnh của đề bài với quan điểm rõ ràng và lập luận phát triển tốt."
+    },
+    {
+      "code": "CC",
+      "band": 7.0,
+      "rationale": "Organizes ideas with identifiable progression across sentences and paragraphs.",
+      "rationale_vi": "Sắp xếp ý tưởng có trình tự và liên kết câu rõ ràng."
+    },
+    {
+      "code": "LR",
+      "band": 7.0,
+      "rationale": "Uses task-appropriate vocabulary with generally clear lexical meaning.",
+      "rationale_vi": "Sử dụng từ vựng phù hợp ngữ cảnh với nghĩa rõ ràng."
+    },
+    {
+      "code": "GRA",
+      "band": 7.0,
+      "rationale": "Demonstrates control of clause structures and punctuation relative to response length.",
+      "rationale_vi": "Kiểm soát cấu trúc câu và dấu câu tương xứng với độ dài bài viết."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-tr-1",
+      "kind": "text",
+      "criterion": "TR",
+      "quote": "Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain ",
+      "start": 47,
+      "end": 157,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí TR trên chuỗi gốc."
+    },
+    {
+      "id": "ev-cc-2",
+      "kind": "text",
+      "criterion": "CC",
+      "quote": "Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain ",
+      "start": 47,
+      "end": 157,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí CC trên chuỗi gốc."
+    },
+    {
+      "id": "ev-lr-3",
+      "kind": "text",
+      "criterion": "LR",
+      "quote": "Shared gardens can give neighbours a quiet place to meet. The city can allocate space for plants and maintain ",
+      "start": 47,
+      "end": 157,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí LR trên chuỗi gốc."
+    },
+    {
+      "id": "ev-gra-4",
+      "kind": "text",
+      "criterion": "GRA",
+      "quote": "Shared gardens can",
+      "start": 1535,
+      "end": 1553,
+      "comment": "Cụm danh từ lặp lại lần thứ hai ở phần kết được định vị chính xác theo Unicode code point."
+    }
+  ],
+  "speaking_transcript": null,
+  "visual_grounding": null,
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 2 submission and is NEVER an official 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ ước lượng cho riêng bài Writing Task 2 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
+    },
+    {
+      "code": "uncalibrated_provisional_estimate",
+      "message": "Provisional automated rubric estimate; not anchored to a human-calibrated cohort (versions.calibration is null).",
+      "message_vi": "Điểm ước lượng tự động tạm thời (provisional), chưa hiệu chuẩn trên tập dữ liệu chấm chuẩn của giám khảo."
+    },
+    {
+      "code": "deterministic_fixture_examiner",
+      "message": "Evaluated by deterministic offline fixture examiner (`synthetic_input; not an accuracy measurement`); not a live LLM or human IELTS examiner.",
+      "message_vi": "Được chấm bởi bộ kiểm thử tất định cục bộ (`synthetic_input; not an accuracy measurement`); không phải giám khảo IELTS thật."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "created_at": "2026-12-09T19:20:36.458597Z",
+  "materialized_at": "2026-12-09T19:20:36.499964Z"
+}

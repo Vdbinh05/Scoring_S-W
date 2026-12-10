@@ -1,0 +1,5 @@
+# Preserve supplied illustration and licensing bytes in reviews and binary patches.
+public/lumiband/assets/mascot/*.svg -text -diff
+src/styles/fonts/SourceSerif4-OFL.txt -text -diff
+tests/fixtures/backend-contracts/** -text
+tests/fixtures/sw-api-v1-examples/** -text

@@ -1,0 +1,98 @@
+{
+  "contract_version": "sw-api-v1",
+  "features": [
+    {
+      "id": "auth.invitation_session",
+      "skill": "platform",
+      "task": null,
+      "status": "unavailable",
+      "reason": "B0 contract defined; runtime endpoint implementation scheduled in Milestone B2.",
+      "modes": []
+    },
+    {
+      "id": "writing.task2.scoring",
+      "skill": "writing",
+      "task": "task2",
+      "status": "unavailable",
+      "reason": "B0 contract defined; deterministic verifier and local/stub scoring pipeline scheduled in Milestone B2/B3.",
+      "modes": [
+        "daily",
+        "advanced",
+        "mock"
+      ]
+    },
+    {
+      "id": "writing.task1.scoring",
+      "skill": "writing",
+      "task": "task1",
+      "status": "unavailable",
+      "reason": "Schema-ready (TA/CC/LR/GRA) in sw-api-v1; feature-gated outside Writing Task 2 MVP slice.",
+      "modes": [
+        "daily",
+        "advanced",
+        "mock"
+      ]
+    },
+    {
+      "id": "speaking.assessment",
+      "skill": "speaking",
+      "task": "speaking_full",
+      "status": "unavailable",
+      "reason": "Audio evidence & FC/LR/GRA/P schema defined; ASR/pronunciation runtime feature-gated and unconfigured.",
+      "modes": [
+        "daily",
+        "mock"
+      ]
+    },
+    {
+      "id": "disputes.intake",
+      "skill": "platform",
+      "task": null,
+      "status": "unavailable",
+      "reason": "B0 contract defined; dispute persistence and triage scheduled in Milestone B2/B3.",
+      "modes": []
+    }
+  ],
+  "providers": [
+    {
+      "provider_id": "deterministic-synthetic-stub",
+      "modality": "text",
+      "status": "experimental",
+      "reason": "Offline deterministic verifier/contract test fixture engine only; not a calibrated IELTS examiner.",
+      "requires_cloud_consent": false,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "groq",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "No GROQ_API_KEY configured in server environment; provider policy researched as docs_only.",
+      "requires_cloud_consent": true,
+      "supports_byok": true
+    },
+    {
+      "provider_id": "gemini",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "No GEMINI_API_KEY configured in server environment; provider policy researched as docs_only.",
+      "requires_cloud_consent": true,
+      "supports_byok": true
+    },
+    {
+      "provider_id": "openrouter",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "No OPENROUTER_API_KEY configured in server environment; provider policy researched as docs_only.",
+      "requires_cloud_consent": true,
+      "supports_byok": true
+    },
+    {
+      "provider_id": "azure-speech",
+      "modality": "pronunciation",
+      "status": "unavailable",
+      "reason": "No AZURE_SPEECH_KEY configured in server environment and Speaking pipeline is feature-gated.",
+      "requires_cloud_consent": true,
+      "supports_byok": false
+    }
+  ]
+}

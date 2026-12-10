@@ -1,0 +1,17 @@
+{
+  "module": "academic",
+  "task": "task1",
+  "task_subtype": "academic_visual_report",
+  "mode": "daily",
+  "prompt_title": "Renewable Energy Share Chart",
+  "custom_question_id": "01955c6e-0001-7000-8000-000000000222",
+  "prompt": "[synthetic_input; not an accuracy measurement] Summarize the main trends in the uploaded bar chart comparing renewable energy shares.",
+  "answer": "[synthetic_input; not an accuracy measurement] The bar chart illustrates renewable electricity share across three regions from 2015 to 2025.",
+  "stimulus_source": "private_upload",
+  "visual_asset_id": "01955c6e-0001-7000-8000-000000000223",
+  "visual_prompt_transcription_confirmed": true,
+  "consent": {
+    "cloud_text": false,
+    "cloud_image": false
+  }
+}

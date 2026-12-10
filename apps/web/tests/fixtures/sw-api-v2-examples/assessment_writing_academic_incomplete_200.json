@@ -1,0 +1,74 @@
+{
+  "assessment_id": "0193a5f1-1112-7000-8000-111111111112",
+  "submission_id": "0193a5f1-0002-7000-8000-000000000002",
+  "skill": "writing",
+  "task": "task1",
+  "module": "academic",
+  "mode": "daily",
+  "quality": "incomplete",
+  "overall_estimate": null,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "TA",
+      "band": null,
+      "rationale": "Withheld as null because visual chart source data is missing; chart numbers are never inferred from candidate prose.",
+      "rationale_vi": "Giữ là null vì thiếu nguồn biểu đồ gốc; không suy diễn số liệu từ bài làm thí sinh."
+    },
+    {
+      "code": "CC",
+      "band": 6.0,
+      "rationale": "Paragraphing and cohesive devices are discernible.",
+      "rationale_vi": "Chia đoạn và phương tiện liên kết rõ ràng."
+    },
+    {
+      "code": "LR",
+      "band": 6.0,
+      "rationale": "Adequate reporting vocabulary.",
+      "rationale_vi": "Từ vựng mô tả đạt yêu cầu cơ bản."
+    },
+    {
+      "code": "GRA",
+      "band": 6.0,
+      "rationale": "Mix of simple and complex sentences.",
+      "rationale_vi": "Kết hợp câu đơn và câu phức."
+    }
+  ],
+  "evidence": [],
+  "speaking_transcript": null,
+  "visual_grounding": {
+    "stimulus_source": "none",
+    "visual_asset_id": null,
+    "approved_stimulus_id": null,
+    "grounding_status": "missing_visual_incomplete",
+    "extraction_provenance": null,
+    "verified_facts_count": 0
+  },
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single submission and is NEVER a 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ phản ánh bài nộp đơn lẻ này."
+    },
+    {
+      "code": "task1_visual_context_missing",
+      "message": "Academic Task 1 visual source is missing; TA and overall_estimate are withheld as null.",
+      "message_vi": "Thiếu dữ liệu nguồn biểu đồ Academic Task 1; giữ TA và overall_estimate là null."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "created_at": "2026-12-08T12:02:00Z",
+  "materialized_at": "2026-12-08T12:02:01Z"
+}

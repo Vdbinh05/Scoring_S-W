@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "api_profile_required",
+    "message": "Send X-SW-API-Profile: custom-practice-v1 to use these fields.",
+    "retryable": false,
+    "request_id": "req_216dc0fe49dc6b8f14b419a0072ba053",
+    "details": [
+      {
+        "field": "source",
+        "issue": "Requires custom-practice-v1."
+      }
+    ]
+  }
+}

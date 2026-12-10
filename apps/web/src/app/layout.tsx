@@ -1,34 +1,62 @@
 import type { Metadata } from 'next';
-import { Be_Vietnam_Pro, Source_Serif_4 } from 'next/font/google';
+import localFont from 'next/font/local';
 import React from 'react';
-import './globals.css';
-import { AppShell } from '@/components/AppShell';
-import { LabProvider } from '@/components/LabProvider';
+import { LumiBandProvider } from '@/components/lumiband/LumiBandProvider';
+import '@/styles/lumiband.css';
 
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
+const beVietnamPro = localFont({
+  src: [
+    {
+      path: '../styles/fonts/BeVietnamPro-Regular.ttf',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../styles/fonts/BeVietnamPro-SemiBold.ttf',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: '../styles/fonts/BeVietnamPro-Bold.ttf',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../styles/fonts/BeVietnamPro-ExtraBold.ttf',
+      weight: '800',
+      style: 'normal',
+    },
+  ],
   variable: '--font-be-vietnam',
   display: 'swap',
 });
 
-const sourceSerif4 = Source_Serif_4({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '600'],
+const sourceSerif4 = localFont({
+  src: '../styles/fonts/SourceSerif4-Variable.ttf',
   variable: '--font-source-serif',
   display: 'swap',
 });
 
+const iconDirectory = '/lumiband/assets/icons';
+
 export const metadata: Metadata = {
-  title: 'IELTS AI Lab | Personal Speaking & Writing Studio',
+  icons: {
+    icon: [16, 32, 48, 192, 512].map((size) => ({
+      url: `${iconDirectory}/mimi-icon-${size}.png`,
+      sizes: `${size}x${size}`,
+      type: 'image/png',
+    })),
+    apple: { url: `${iconDirectory}/mimi-apple-touch.png`, sizes: '180x180' },
+  },
+  title: 'LumiBand | Không Gian Tự Luyện IELTS Speaking & Writing',
   description:
-    'Bilingual Vietnamese and English personal IELTS Speaking and Writing practice studio on sw-api-v1.',
+    'Xưởng học cá nhân IELTS Speaking & Writing cùng cáo nhỏ Mimi: hai phòng học tách biệt, nhận xét gắn bằng chứng từng câu chữ và lưu nháp an toàn trên thiết bị.',
 };
 
 export default function RootLayout({
   children,
 }: {
-  children: React.ReactNode;
+  readonly children: React.ReactNode;
 }) {
   return (
     <html
@@ -41,9 +69,7 @@ export default function RootLayout({
         <meta name="text-scale" content="scale" />
       </head>
       <body>
-        <LabProvider>
-          <AppShell>{children}</AppShell>
-        </LabProvider>
+        <LumiBandProvider>{children}</LumiBandProvider>
       </body>
     </html>
   );

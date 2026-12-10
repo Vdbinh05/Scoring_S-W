@@ -1,0 +1,290 @@
+{
+  "contract_version": "sw-api-v2",
+  "endpoint_limits_bytes": {
+    "default_json_bytes": 65536,
+    "visual_asset_upload_bytes": 5242880,
+    "audio_artifact_upload_bytes": 26214400
+  },
+  "features": [
+    {
+      "id": "auth.invitation_session",
+      "skill": "platform",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "ready",
+      "reason": "Role-bearing Argon2id cookie session, CSRF protection, and account preferences active.",
+      "modes": [],
+      "prerequisites": []
+    },
+    {
+      "id": "writing.task2.scoring",
+      "skill": "writing",
+      "task": "task2",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "Local deterministic fixture examiner enabled for Daily development; cloud providers unset.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "verified_free_text_provider_or_local_fixture"
+      ]
+    },
+    {
+      "id": "writing.task1.scoring",
+      "skill": "writing",
+      "task": "task1",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "The local fixture supports GT letters and Academic registry stimuli. Private uploads without verified source facts receive partial feedback.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "grounded_visual_or_gt_letter_context"
+      ]
+    },
+    {
+      "id": "writing.full_composite",
+      "skill": "writing",
+      "task": "full_writing",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "Full Writing 1:2 composite (sw-rounding-v1) active for compatible owned Task 1 + Task 2 assessments.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "compatible_materialized_task1_and_task2_assessments"
+      ]
+    },
+    {
+      "id": "writing.prompt_ocr",
+      "skill": "writing",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "unavailable",
+      "reason": "OCR_AUTO=UNAVAILABLE: automated prompt-text OCR from uploaded images is not available; paste or transcribe the prompt text manually (and optionally attach a chart/diagram image via POST /api/v2/writing/visual-assets).",
+      "modes": [],
+      "prerequisites": [
+        "manual_prompt_transcription_fallback"
+      ]
+    },
+    {
+      "id": "speaking.assessment",
+      "skill": "speaking",
+      "task": "speaking_full",
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "experimental",
+      "reason": "Local synthetic ASR/PA lifecycle active in dev fixture mode; Mock mode closed pending human calibration.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": [
+        "verified_audio_artifact",
+        "consent_cloud_audio_for_live_providers"
+      ]
+    },
+    {
+      "id": "byok.azure_speech",
+      "skill": "speaking",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "unavailable",
+      "reason": "byok_master_key_missing: BYOK_MASTER_KEY_B64 is not configured on this server.",
+      "modes": [],
+      "prerequisites": [
+        "BYOK_MASTER_KEY_B64",
+        "azure_portal_f0_verification"
+      ]
+    },
+    {
+      "id": "privacy.self_service",
+      "skill": "platform",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "ready",
+      "reason": "Owner-scoped metadata-only data export (export_scope=metadata_only; excludes uploaded audio/visual binary media) and step-up account erasure with storage compensation active.",
+      "modes": [],
+      "prerequisites": [
+        "ENABLE_PRIVACY_SELF_SERVICE"
+      ]
+    },
+    {
+      "id": "privacy.media_archive_export",
+      "skill": "platform",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "unavailable",
+      "reason": "full_media_archive_unsupported: export_scope=metadata_only (includes_uploaded_media=false; full_media_archive_supported=false). Uploaded audio and visual binary media archive export is not supported in sw-api-v2.",
+      "modes": [],
+      "prerequisites": [
+        "media_archive_export_not_implemented"
+      ]
+    },
+    {
+      "id": "learning.question_bank",
+      "skill": "platform",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "ready",
+      "reason": "Clean-room practice question catalog with explicit provenance active.",
+      "modes": [
+        "daily"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "learning.vocab_export",
+      "skill": "platform",
+      "task": null,
+      "module_support": [
+        "academic",
+        "general_training"
+      ],
+      "status": "ready",
+      "reason": "Vocabulary export enabled.",
+      "modes": [],
+      "prerequisites": [
+        "ENABLE_LEARNING_FEATURES"
+      ]
+    },
+    {
+      "id": "writing.task1.private_visual_verification",
+      "skill": "writing",
+      "task": "task1",
+      "module_support": [
+        "academic"
+      ],
+      "status": "ready",
+      "reason": "Local evidence verification for supported labeled bar charts, line graphs and numeric tables. Text scoring requires a ready examiner and any required text consent.",
+      "modes": [],
+      "prerequisites": [
+        "SW_CHART_TESSERACT_PATH",
+        "SW_CHART_TESSDATA_DIR"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "provider_id": "deterministic-synthetic-stub",
+      "modality": "text",
+      "status": "experimental",
+      "reason": "Explicit deterministic test/fixture examiner enabled; not a calibrated IELTS examiner.",
+      "requires_cloud_consent": false,
+      "consent_scope": "none",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "groq",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "missing_credentials: GROQ_API_KEY is not configured in server environment.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_text",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "gemini",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "missing_credentials: GEMINI_API_KEY is not configured in server environment.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_text",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "openrouter",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "missing_credentials: OPENROUTER_API_KEY is not configured in server environment.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_text",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "azure_speech",
+      "modality": "pronunciation",
+      "status": "unavailable",
+      "reason": "byok_master_key_missing: BYOK_MASTER_KEY_B64 is not configured on this server.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_audio",
+      "free_tier_only": true,
+      "supports_byok": true
+    },
+    {
+      "provider_id": "claude",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "disabled_by_policy: Claude runtime adapter is disabled in this milestone.",
+      "requires_cloud_consent": true,
+      "consent_scope": "cloud_text",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "ollama_local",
+      "modality": "text",
+      "status": "unavailable",
+      "reason": "disabled_by_policy: ENABLE_OLLAMA_LOCAL=false (no local model pulled).",
+      "requires_cloud_consent": false,
+      "consent_scope": "none",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "groq_vision",
+      "modality": "vision",
+      "status": "unavailable",
+      "reason": "private_visual_requires_independent_evidence: private uploads lack verified source facts.",
+      "requires_cloud_consent": false,
+      "consent_scope": "none",
+      "free_tier_only": true,
+      "supports_byok": false
+    },
+    {
+      "provider_id": "groq_whisper",
+      "modality": "audio_asr",
+      "status": "experimental",
+      "reason": "Local synthetic ASR fixture active for dev; live Whisper ASR requires GROQ_API_KEY + GROQ_FREE_TIER_VERIFIED=true.",
+      "requires_cloud_consent": false,
+      "consent_scope": "none",
+      "free_tier_only": true,
+      "supports_byok": false
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "assessment_id": "01a25c40-2207-7347-8196-e934008301e5",
+  "submission_id": "01a25c40-2200-7417-9621-8ad48692403b",
+  "skill": "writing",
+  "task": "task1",
+  "module": "academic",
+  "mode": "daily",
+  "quality": "provisional",
+  "overall_estimate": 4.0,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "TA",
+      "band": 3.5,
+      "rationale": "Severely underdeveloped summary or contains meta-instructions; grounded source features are unaddressed.",
+      "rationale_vi": "Bài tóm tắt quá ngắn hoặc chứa câu lệnh ngoài lề; chưa báo cáo các đặc điểm dữ liệu nguồn."
+    },
+    {
+      "code": "CC",
+      "band": 4.0,
+      "rationale": "Groups information logically across paragraphs with clear cohesive links.",
+      "rationale_vi": "Nhóm thông tin hợp lý giữa các đoạn văn với phương tiện liên kết rõ ràng."
+    },
+    {
+      "code": "LR",
+      "band": 4.0,
+      "rationale": "Uses task-appropriate lexical collocations with accurate word choice.",
+      "rationale_vi": "Sử dụng cụm từ vựng phù hợp yêu cầu bài viết với cách chọn từ chính xác."
+    },
+    {
+      "code": "GRA",
+      "band": 4.0,
+      "rationale": "Controls simple and complex sentence structures with reliable punctuation.",
+      "rationale_vi": "Kiểm soát tốt cấu trúc câu đơn, câu phức và dấu câu."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-ta-1",
+      "kind": "text",
+      "criterion": "TA",
+      "quote": "[synthetic_input; not an accuracy measurement] Overall, the categories show different totals. In the chart, Bi",
+      "start": 0,
+      "end": 110,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí TA trên chuỗi gốc."
+    },
+    {
+      "id": "ev-cc-2",
+      "kind": "text",
+      "criterion": "CC",
+      "quote": "[synthetic_input; not an accuracy measurement] Overall, the categories show different totals. In the chart, Bi",
+      "start": 0,
+      "end": 110,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí CC trên chuỗi gốc."
+    },
+    {
+      "id": "ev-lr-3",
+      "kind": "text",
+      "criterion": "LR",
+      "quote": "[synthetic_input; not an accuracy measurement] Overall, the categories show different totals. In the chart, Bi",
+      "start": 0,
+      "end": 110,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí LR trên chuỗi gốc."
+    },
+    {
+      "id": "ev-gra-4",
+      "kind": "text",
+      "criterion": "GRA",
+      "quote": "[synthetic_input; not an accuracy measurement] Overall, the categories show different totals. In the chart, Bi",
+      "start": 0,
+      "end": 110,
+      "comment": "Trích dẫn nguyên văn kiểm chứng tiêu chí GRA trên chuỗi gốc."
+    }
+  ],
+  "speaking_transcript": null,
+  "visual_grounding": {
+    "stimulus_source": "private_upload",
+    "visual_asset_id": "01a25c40-21f1-7b26-8c17-ba953186e3bb",
+    "approved_stimulus_id": null,
+    "grounding_status": "grounded",
+    "extraction_provenance": "tesseract_eng_pixel_geometry_v1",
+    "verified_facts_count": 4
+  },
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 1 submission and is NEVER an official 4-skill IELTS Overall Band Score or 1:2 combined Writing band.",
+      "message_vi": "overall_estimate chỉ ước lượng cho riêng bài Writing Task 1 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng hay điểm gộp Writing 1:2."
+    },
+    {
+      "code": "uncalibrated_provisional_estimate",
+      "message": "Provisional automated rubric estimate; not anchored to a human-calibrated cohort (versions.calibration is null).",
+      "message_vi": "Điểm ước lượng tự động tạm thời (provisional), chưa hiệu chuẩn trên tập dữ liệu chấm chuẩn của giám khảo."
+    },
+    {
+      "code": "deterministic_fixture_examiner",
+      "message": "Evaluated by deterministic offline fixture examiner (`synthetic_input; not an accuracy measurement`); not a live LLM or human IELTS examiner.",
+      "message_vi": "Được chấm bởi bộ kiểm thử tất định cục bộ (`synthetic_input; not an accuracy measurement`); không phải giám khảo IELTS thật."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "assessment_scope": "full_task",
+  "question_source": "custom_inline",
+  "custom_question_id": null,
+  "question_item_id": null,
+  "prompt_snapshot": {
+    "question_source": "custom_inline",
+    "custom_question_id": null,
+    "custom_question_version": null,
+    "title": null,
+    "skill": "writing",
+    "task": "task1",
+    "module": "academic",
+    "task_subtype": "academic_visual_report",
+    "assessment_scope": "full_task",
+    "prompt": "The bar chart below shows City Bicycle Trips (trips). Summarise the main features.",
+    "prompt_id": null,
+    "prompt_version": "v1",
+    "stimulus_source": "private_upload",
+    "approved_stimulus_id": null,
+    "visual_asset_id": "01a25c40-21f1-7b26-8c17-ba953186e3bb",
+    "visual_asset_sha256": "64c78f2fbed013c4cb2e6f12d2899ffd4265d995e04b8f94bfe443eded190df9",
+    "visual_asset_mime": "image/png",
+    "visual_asset_stimulus_kind": "bar_chart",
+    "gt_letter_context": null,
+    "visual_prompt_transcription_confirmed": true,
+    "question_item_id": null,
+    "questions": null,
+    "topic_context": null,
+    "cue_card_topic": null,
+    "cue_card_bullets": null,
+    "preparation_seconds": null,
+    "speaking_parts": null
+  },
+  "created_at": "2026-12-09T19:20:36.615045Z",
+  "materialized_at": "2026-12-09T19:20:37.724738Z"
+}

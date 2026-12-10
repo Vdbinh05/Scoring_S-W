@@ -1,0 +1,18 @@
+{
+  "task": "part1",
+  "mode": "daily",
+  "parts": [
+    {
+      "part": "part1",
+      "prompt": "[synthetic_input; not an accuracy measurement] Do you prefer public transport or driving?",
+      "question_id": "spk-p1-transit-v1",
+      "question_version": "v1",
+      "audio_artifact_id": "0193a600-1001-7000-8000-000000000001"
+    }
+  ],
+  "consent": {
+    "cloud_text": false,
+    "cloud_audio": false
+  },
+  "locale": "vi"
+}

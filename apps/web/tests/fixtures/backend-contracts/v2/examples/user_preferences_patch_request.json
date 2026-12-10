@@ -1,0 +1,5 @@
+{
+  "default_cloud_text_consent": true,
+  "default_cloud_audio_consent": false,
+  "preferred_locale": "vi"
+}

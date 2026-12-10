@@ -1,0 +1,18 @@
+{
+  "user": {
+    "user_id": "0193a500-0000-7000-8000-000000000001",
+    "email": "learner1@example.invalid",
+    "display_name": "Learner One",
+    "role": "user",
+    "locale": "vi"
+  },
+  "preferences": {
+    "default_cloud_text_consent": false,
+    "default_cloud_image_consent": false,
+    "default_cloud_audio_consent": false,
+    "preferred_locale": "vi",
+    "updated_at": "2026-12-08T12:00:00Z"
+  },
+  "csrf_token": "8b7d4e2f9a1c6b3d0e5f8a2c4d6e8f0a",
+  "expires_at": "2026-12-09T12:00:00Z"
+}

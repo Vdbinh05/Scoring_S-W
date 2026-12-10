@@ -1,0 +1,12 @@
+{
+  "visual_asset_id": "0193a5f0-4b10-7c20-9a11-001122334455",
+  "owner_user_id": "0193a500-0000-7000-8000-000000000001",
+  "media_type": "image/png",
+  "byte_length": 48210,
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "width_px": 1024,
+  "height_px": 640,
+  "stimulus_kind": "bar_chart",
+  "retention_expires_at": "2027-01-07T12:00:00Z",
+  "created_at": "2026-12-08T12:00:00Z"
+}

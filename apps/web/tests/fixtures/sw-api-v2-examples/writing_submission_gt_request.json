@@ -1,0 +1,25 @@
+{
+  "module": "general_training",
+  "task": "task1",
+  "task_subtype": "gt_letter",
+  "mode": "daily",
+  "prompt_id": "gt-letter-community-hall-v1",
+  "prompt_version": "v1",
+  "prompt": "[synthetic_input; not an accuracy measurement] Write a letter to your local council about a community table tennis room.",
+  "answer": "[synthetic_input; not an accuracy measurement] Dear Sir or Madam, I am writing to propose repairs to the community hall lighting and timetable. Yours faithfully, Alex.",
+  "gt_letter_context": {
+    "purpose": "Propose community hall improvements to local council",
+    "required_bullets": [
+      "Explain current facility problem",
+      "Suggest specific schedule and lighting improvements",
+      "Offer volunteer assistance"
+    ],
+    "expected_register": "formal"
+  },
+  "stimulus_source": "none",
+  "consent": {
+    "cloud_text": false,
+    "cloud_image": false
+  },
+  "locale": "vi"
+}

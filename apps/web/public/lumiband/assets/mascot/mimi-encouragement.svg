@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" fill="none" role="img" aria-label="Mimi khích lệ tinh thần tự học">
+      
+  <defs>
+    <linearGradient id="furGrad" x1="0.1" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#FFA07A"/>
+      <stop offset="52%" stop-color="#EE6B4B"/>
+      <stop offset="100%" stop-color="#C84428"/>
+    </linearGradient>
+    <linearGradient id="earInner" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#FFF8F1"/>
+      <stop offset="100%" stop-color="#FFD2BE"/>
+    </linearGradient>
+    <linearGradient id="creamFur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="100%" stop-color="#F6E7DA"/>
+    </linearGradient>
+    <linearGradient id="scarfGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9688FA"/>
+      <stop offset="100%" stop-color="#5645E3"/>
+    </linearGradient>
+    <linearGradient id="sapphireGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#527BFF"/>
+      <stop offset="100%" stop-color="#1E44C8"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <filter id="softDrop" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#16152A" flood-opacity="0.11"/>
+    </filter>
+  </defs>
+
+      <path d="M190 58 C190 51, 200 51, 200 58 C200 51, 210 51, 210 58 C210 67, 200 74, 200 74 C200 74, 190 67, 190 58 Z" fill="#EE6B4B"/>
+      
+    <g class="mimi-tail">
+      <path d="M90 184 C54 192, 26 168, 22 134 C20 120, 32 114, 44 122 C66 136, 82 154, 94 172 Z" fill="url(#furGrad)" stroke="#9E3119" stroke-width="1.4"/>
+      <path d="M22 134 C20 120, 32 114, 44 122 C50 126, 55 130, 59 135 L50 139 L53 147 L43 148 L44 156 C32 151, 24 143, 22 134 Z" fill="url(#creamFur)"/>
+    </g>
+    
+    <ellipse cx="122" cy="215" rx="44" ry="7.5" fill="#16152A" opacity="0.09"/>
+    <g class="mimi-torso">
+      <path d="M97 188 L95 208 C95 213, 111 213, 111 208 L110 188 Z" fill="#C84428"/>
+      <path d="M131 188 L130 208 C130 213, 146 213, 146 208 L144 188 Z" fill="#C84428"/>
+      <ellipse cx="102" cy="210" rx="11" ry="5.5" fill="#EE6B4B"/>
+      <ellipse cx="139" cy="210" rx="11" ry="5.5" fill="#EE6B4B"/>
+      <path d="M92 136 C96 128, 144 128, 148 136 L154 178 C155 193, 140 198, 120 198 C100 198, 85 193, 86 178 Z" fill="url(#furGrad)"/>
+      <path d="M103 144 C108 138, 132 138, 137 144 L140 182 C140 192, 100 192, 100 182 Z" fill="url(#creamFur)"/>
+    </g>
+    <path d="M91 148 C70 138, 56 118, 65 109 C72 102, 85 115, 95 137 Z" fill="url(#furGrad)"/><ellipse cx="66" cy="111" rx="6.5" ry="6" fill="#3B2CB8" opacity="0.18"/><circle cx="65" cy="110" r="6" fill="#FFFDF9"/><path d="M149 148 C170 140, 180 123, 171 114 C163 106, 151 119, 145 137 Z" fill="url(#furGrad)"/>
+    <g class="mimi-scarf">
+      <rect x="85" y="128" width="70" height="17" rx="8.5" fill="url(#scarfGrad)" stroke="#3B2CB8" stroke-width="1.4"/>
+      <path d="M97 139 L89 172 C89 176, 105 178, 107 172 L112 142 Z" fill="url(#scarfGrad)" stroke="#3B2CB8" stroke-width="1.2"/>
+      <path d="M91 174 L89 180 M96 175 L95 181 M101 175 L101 181 M105 174 L106 180" stroke="#7868F6" stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M92 136 Q120 142 148 136" stroke="#C5BCFF" stroke-width="1.8" fill="none" stroke-dasharray="4 4"/>
+    </g>
+    
+    <g class="mimi-head" transform="rotate(4 120 96)" filter="url(#softDrop)">
+      <!-- Wide-base triangular pointed Fennec Fox Ears -->
+      <g class="mimi-ears">
+        <path d="M70 84 C54 56, 40 30, 38 16 C54 17, 84 32, 105 60 Z" fill="url(#furGrad)" stroke="#9E3119" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M74 78 C61 56, 49 35, 47 25 C59 27, 81 39, 97 62 L89 65 L91 72 L82 72 Z" fill="url(#earInner)"/>
+        <path d="M170 84 C186 56, 200 30, 202 16 C186 17, 156 32, 135 60 Z" fill="url(#furGrad)" stroke="#9E3119" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M166 78 C179 56, 191 35, 193 25 C181 27, 159 39, 143 62 L151 65 L149 72 L158 72 Z" fill="url(#earInner)"/>
+      </g>
+      <!-- Fox Head with Pointed Cheek Ruffs -->
+      <path d="M72 78 C84 54, 156 54, 168 78 L182 100 L171 105 L177 112 C160 126, 142 132, 120 133 C98 132, 80 126, 63 112 L69 105 L58 100 Z" fill="url(#furGrad)" stroke="#9E3119" stroke-width="1.2" stroke-linejoin="round"/>
+      <!-- Fox Cream Cheek & Muzzle Mask (classic V-bridge between eyes) -->
+      <path d="M58 100 C74 96, 94 100, 111 108 L120 98 L129 108 C146 100, 166 96, 182 100 L171 105 L177 112 C160 126, 142 132, 120 133 C98 132, 80 126, 63 112 L69 105 Z" fill="url(#creamFur)"/>
+      <!-- Cute Cream Eyebrow Pips & Top Fur Tuft -->
+      <ellipse cx="101" cy="75" rx="5" ry="2.5" fill="#FFFDF9"/>
+      <ellipse cx="139" cy="75" rx="5" ry="2.5" fill="#FFFDF9"/>
+      <path d="M113 58 L119 48 L123 56 L129 50 L129 59 Z" fill="#EE6B4B"/>
+      <!-- Warm Coral Blush -->
+      <ellipse cx="83" cy="109" rx="7" ry="3.8" fill="#FF8566" opacity="0.5"/>
+      <ellipse cx="157" cy="109" rx="7" ry="3.8" fill="#FF8566" opacity="0.5"/>
+      
+        <path d="M93 95 Q101 86 109 95" stroke="#16152A" stroke-width="3.2" stroke-linecap="round" fill="none"/>
+        <path d="M131 95 Q139 86 147 95" stroke="#16152A" stroke-width="3.2" stroke-linecap="round" fill="none"/>
+        
+      <!-- Signature Round Midnight-Navy Glasses -->
+      <g class="mimi-glasses">
+        <circle cx="101" cy="94" r="15.2" fill="none" stroke="#16152A" stroke-width="3.3"/>
+        <circle cx="139" cy="94" r="15.2" fill="none" stroke="#16152A" stroke-width="3.3"/>
+        <path d="M116.2 94 Q120 90.5 123.8 94" fill="none" stroke="#16152A" stroke-width="3.1" stroke-linecap="round"/>
+        <path d="M85.8 92 L71 89 M154.2 92 L169 89" stroke="#16152A" stroke-width="2.6" stroke-linecap="round"/>
+      </g>
+      <!-- Fox Triangular Nose & Mouth -->
+      <path d="M114.5 104.5 Q120 102.5 125.5 104.5 Q123.5 110 120 110.5 Q116.5 110 114.5 104.5 Z" fill="#16152A"/>
+      <path d="M112 113 Q120 119 128 113" stroke="#16152A" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+      
+    </g>
+    
+      <g transform="translate(158, 122)">
+        <rect x="0" y="6" width="24" height="22" rx="6" fill="#FFFDF9" stroke="#16152A" stroke-width="2.2"/>
+        <path d="M24 11 C31 11, 31 23, 24 23" stroke="#16152A" stroke-width="2.2" fill="none"/>
+        <path d="M8 2 Q10 -4 12 2 M16 2 Q18 -4 20 2" stroke="#EE6B4B" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+      </g>
+    </svg>

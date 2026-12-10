@@ -140,6 +140,40 @@ export const SYNTHETIC_QUESTION_BANK: readonly SyntheticPromptItem[] = [
     sourceLabel: 'IELTS AI Lab Original Synthetic Item',
     licenseLabel: 'Internal Synthetic (CC0 / Format inspired by public descriptor overview)',
   },
+  {
+    id: 'wrt-t1-acad-bar',
+    skill: 'writing',
+    task: 'task1',
+    module: 'academic',
+    topicTag: 'Higher Education & Study Habits',
+    titleVi: 'Biểu đồ cột số giờ tự học trung bình của sinh viên 4 khoa (Academic Task 1)',
+    titleEn: 'Weekly Independent Study Hours Across Four University Faculties (Academic Task 1)',
+    promptEn:
+      'The bar chart compares the average number of hours per week spent on independent study by undergraduates across four faculties (Engineering, Humanities, Business, and Medicine) in 2015 and 2025. Summarise the information by selecting and reporting the main features, and make comparisons where relevant.',
+    guidanceVi:
+      'Gợi ý cấu trúc: Viết đoạn Overview nêu xu hướng tăng ở cả 4 khoa và bước vượt lên của ngành Kỹ thuật.',
+    guidanceEn:
+      'Practice tip: Write a clear Overview noting upward trends across all four faculties and Engineering overtaking Humanities.',
+    sourceLabel: 'LumiBand Original Synthetic Item',
+    licenseLabel: 'Internal Synthetic (CC0 / Safe for Cloud & Local Verification)',
+  },
+  {
+    id: 'wrt-t2-public-health',
+    skill: 'writing',
+    task: 'task2',
+    module: 'academic',
+    topicTag: 'Public Health & Policy',
+    titleVi: 'Chính sách y tế công cộng so với trách nhiệm lối sống cá nhân',
+    titleEn: 'Government Policy vs Individual Responsibility for Public Health',
+    promptEn:
+      'Some people believe that governments should take primary responsibility for improving public health through regulations and public facilities, while others think individuals must manage their own diet and lifestyle. Discuss both views and give your own opinion.',
+    guidanceVi:
+      'Gợi ý cấu trúc: Phân tích vai trò hạ tầng và quy định nhà nước song song với thói quen sinh hoạt hằng ngày của cá nhân.',
+    guidanceEn:
+      'Practice tip: Balance structural state regulation and public facilities with daily individual lifestyle habits.',
+    sourceLabel: 'LumiBand Original Synthetic Item',
+    licenseLabel: 'Internal Synthetic (CC0 / Safe for Cloud & Local Verification)',
+  },
 ] as const;
 
 export function localizeApiErrorMessage(

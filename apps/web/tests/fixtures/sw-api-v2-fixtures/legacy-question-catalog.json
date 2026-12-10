@@ -1,0 +1,64 @@
+{
+  "items": [
+    {
+      "question_id": "w-t2-urban-green-spaces-v1",
+      "version": "v1",
+      "skill": "writing",
+      "task": "task2",
+      "module": "academic",
+      "stimulus_kind": null,
+      "prompt": "[synthetic_input; not an accuracy measurement] Some cities prioritize expanding public parks, while others allocate urban land primarily to housing. Discuss both views and give your opinion.",
+      "structured_visual_context": null,
+      "provenance": "synthetic_input; not an accuracy measurement"
+    },
+    {
+      "question_id": "w-t1-gt-community-hall-v1",
+      "version": "v1",
+      "skill": "writing",
+      "task": "task1",
+      "module": "general_training",
+      "stimulus_kind": null,
+      "prompt": "[synthetic_input; not an accuracy measurement] Write a letter to your local council proposing repairs and updated evening hours for a neighbourhood community hall.",
+      "structured_visual_context": null,
+      "provenance": "synthetic_input; not an accuracy measurement"
+    },
+    {
+      "question_id": "acad-solar-bar-2018-2024-v1",
+      "version": "v1",
+      "skill": "writing",
+      "task": "task1",
+      "module": "academic",
+      "stimulus_kind": "bar_chart",
+      "prompt": "[synthetic_input; not an accuracy measurement] The bar chart compares household solar adoption (%) across three regions in 2018, 2021, and 2024. Summarise the main features and make comparisons.",
+      "structured_visual_context": {
+        "stimulus_kind": "bar_chart",
+        "title": "Household Solar Adoption (%) 2018-2024",
+        "unit": "percent",
+        "time_points": [
+          "2018",
+          "2021",
+          "2024"
+        ],
+        "facts": [
+          "North Coast: 12% (2018), 24% (2021), 39% (2024)",
+          "Central Valley: 18% (2018), 29% (2021), 44% (2024)",
+          "Highland Basin: 7% (2018), 9% (2021), 14% (2024)"
+        ],
+        "stages": [],
+        "source_provenance": "synthetic_input; not an accuracy measurement"
+      },
+      "provenance": "synthetic_input; not an accuracy measurement"
+    },
+    {
+      "question_id": "spk-p1-transit-v1",
+      "version": "v1",
+      "skill": "speaking",
+      "task": "part1",
+      "module": null,
+      "stimulus_kind": null,
+      "prompt": "[synthetic_input; not an accuracy measurement] How do you usually commute on weekdays, and what would make public transport more convenient in your area?",
+      "structured_visual_context": null,
+      "provenance": "synthetic_input; not an accuracy measurement"
+    }
+  ]
+}

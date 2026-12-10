@@ -1,0 +1,9 @@
+{
+  "erasure_receipt_id": "0193a610-9000-7000-8000-eeeeeeeeeeee",
+  "status": "erased",
+  "purged_private_artifacts": 2,
+  "pending_storage_compensations": 0,
+  "cancelled_jobs": 0,
+  "session_revoked": true,
+  "completed_at": "2026-12-08T12:30:00Z"
+}

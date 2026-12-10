@@ -1,0 +1,212 @@
+{
+  "assessment_id": "01a25c40-21b2-7acb-843b-282a26e737a4",
+  "submission_id": "01a25c40-215e-7801-8c25-fa87c79e09ab",
+  "skill": "speaking",
+  "task": "part1",
+  "module": null,
+  "mode": "daily",
+  "quality": "incomplete",
+  "overall_estimate": null,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "FC",
+      "band": 6.5,
+      "rationale": "Maintains coherent spoken turns across prompts while preserving natural filler pacing in verbatim ASR.",
+      "rationale_vi": "Duy trì lượt nói mạch lạc qua các câu hỏi theo bản chép lời ASR nguyên văn."
+    },
+    {
+      "code": "LR",
+      "band": 6.5,
+      "rationale": "Uses topic-appropriate spoken collocations with clear communicative meaning.",
+      "rationale_vi": "Sử dụng cụm từ vựng nói phù hợp chủ đề với nghĩa rõ ràng."
+    },
+    {
+      "code": "GRA",
+      "band": 6.5,
+      "rationale": "Produces a reliable mix of simple and subordinate spoken clauses.",
+      "rationale_vi": "Sử dụng ổn định cả mệnh đề đơn và mệnh đề phụ trong lời nói."
+    },
+    {
+      "code": "P",
+      "band": null,
+      "rationale": "Pronunciation (P) withheld as null (pronunciation_requires_audio_assessment); P is never guessed from ASR transcript text or assigned 0.",
+      "rationale_vi": "Giữ tiêu chí Phát âm (P) là null (pronunciation_requires_audio_assessment); tuyệt đối không đoán từ văn bản ASR hoặc gán 0."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-asr-part1-1",
+      "kind": "audio",
+      "criterion": "FC",
+      "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+      "part": "part1",
+      "start_ms": 0,
+      "end_ms": 3000,
+      "transcript_quote": "[synthetic_input; not an accuracy measurement] Um I usually travel by public metro uh because it is reliable.",
+      "evidence_source": "asr_transcript",
+      "source_model_version": "deterministic-fake-whisper-v1",
+      "comment": "Verbatim ASR turn evidence (part1)."
+    },
+    {
+      "id": "ev-asr-part1-lr",
+      "kind": "audio",
+      "criterion": "LR",
+      "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+      "part": "part1",
+      "start_ms": 0,
+      "end_ms": 3000,
+      "transcript_quote": "[synthetic_input; not an accuracy measurement] Um I usually travel by public metro uh because it is reliable.",
+      "evidence_source": "asr_transcript",
+      "source_model_version": "deterministic-fake-whisper-v1",
+      "comment": "Verbatim ASR LR evidence (part1)."
+    },
+    {
+      "id": "ev-asr-part1-gra",
+      "kind": "audio",
+      "criterion": "GRA",
+      "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+      "part": "part1",
+      "start_ms": 0,
+      "end_ms": 3000,
+      "transcript_quote": "[synthetic_input; not an accuracy measurement] Um I usually travel by public metro uh because it is reliable.",
+      "evidence_source": "asr_transcript",
+      "source_model_version": "deterministic-fake-whisper-v1",
+      "comment": "Verbatim ASR GRA evidence (part1)."
+    }
+  ],
+  "speaking_transcript": {
+    "raw_text": "[synthetic_input; not an accuracy measurement] Um I usually travel by public metro uh because it is reliable.",
+    "normalized_text": "[synthetic_input; not an accuracy measurement] I usually travel by public metro because it is reliable.",
+    "segments": [
+      {
+        "id": "seg-part1-1",
+        "part": "part1",
+        "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+        "verbatim_text": "[synthetic_input; not an accuracy measurement] Um I usually travel by public metro uh because it is reliable.",
+        "start_ms": 0,
+        "end_ms": 3000
+      }
+    ],
+    "words": [
+      {
+        "word": "Um",
+        "part": "part1",
+        "start_ms": 0,
+        "end_ms": 200
+      },
+      {
+        "word": "I",
+        "part": "part1",
+        "start_ms": 200,
+        "end_ms": 3000
+      }
+    ],
+    "asr_model_version": "deterministic-fake-whisper-v1",
+    "decoded_duration_ms": 3000,
+    "admission_estimated_seconds": 3,
+    "provider_reported_seconds": 3,
+    "billed_seconds": 10,
+    "pa_summary": {
+      "executed": false,
+      "mode": "not_executed",
+      "region": null,
+      "assessed_words_count": 0,
+      "accuracy_score_0_100": null,
+      "fluency_score_0_100": null,
+      "note": "Acoustic PA not executed (skipped_no_byok); Pronunciation (P) withheld as null."
+    }
+  },
+  "visual_grounding": null,
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 2 submission and is NEVER an official 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ ước lượng cho riêng bài Writing Task 2 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
+    },
+    {
+      "code": "single_question_speaking_practice_only",
+      "message": "Single-question Speaking practice provides per-question diagnostic feedback only; overall_estimate is always withheld as null and never averaged into a full IELTS Speaking band or a 4-skill IELTS Overall Band Score.",
+      "message_vi": "Luyện tập Speaking từng câu lẻ chỉ cung cấp nhận xét chẩn đoán theo từng câu; overall_estimate luôn được giữ là null và tuyệt đối không tính trung bình thành band Speaking toàn bài hay điểm IELTS Overall 4 kỹ năng."
+    },
+    {
+      "code": "uncalibrated_provisional_estimate",
+      "message": "Provisional automated rubric estimate; not anchored to a human-calibrated cohort (versions.calibration is null).",
+      "message_vi": "Điểm ước lượng tự động tạm thời (provisional), chưa hiệu chuẩn trên tập dữ liệu chấm chuẩn của giám khảo."
+    },
+    {
+      "code": "pronunciation_requires_audio_assessment",
+      "message": "Pronunciation (P) requires verified raw audio and acoustic pronunciation assessment; P and overall_estimate are withheld as null (never 0 or guessed from transcript text).",
+      "message_vi": "Tiêu chí Phát âm (P) bắt buộc có âm thanh gốc và phân tích âm học hợp lệ; P và overall_estimate được giữ là null (không bao giờ gán 0 hoặc đoán từ văn bản ASR)."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "asr=deterministic-fake-whisper-v1;examiner_a=deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "asr",
+      "provider_id": "fake_whisper_asr",
+      "model_version": "deterministic-fake-whisper-v1"
+    },
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "assessment_scope": "single_question",
+  "question_source": "custom_inline",
+  "custom_question_id": null,
+  "question_item_id": "q1",
+  "prompt_snapshot": {
+    "question_source": "custom_inline",
+    "custom_question_id": null,
+    "custom_question_version": null,
+    "title": null,
+    "skill": "speaking",
+    "task": "part1",
+    "module": null,
+    "task_subtype": null,
+    "assessment_scope": "single_question",
+    "prompt": "[synthetic_input; not an accuracy measurement] What local activity would you try this weekend?",
+    "prompt_id": null,
+    "prompt_version": "v1",
+    "stimulus_source": null,
+    "approved_stimulus_id": null,
+    "visual_asset_id": null,
+    "visual_asset_sha256": null,
+    "visual_asset_mime": null,
+    "visual_asset_stimulus_kind": null,
+    "gt_letter_context": null,
+    "visual_prompt_transcription_confirmed": null,
+    "question_item_id": "q1",
+    "questions": null,
+    "topic_context": null,
+    "cue_card_topic": null,
+    "cue_card_bullets": null,
+    "preparation_seconds": null,
+    "speaking_parts": [
+      {
+        "part": "part1",
+        "prompt": "[synthetic_input; not an accuracy measurement] What local activity would you try this weekend?",
+        "question_id": null,
+        "question_version": "v1",
+        "question_item_id": "q1",
+        "questions": null,
+        "topic_context": null,
+        "cue_card_topic": null,
+        "cue_card_bullets": null,
+        "preparation_seconds": null,
+        "audio_artifact_id": "01a25c40-2145-71eb-a607-901cb3204bd1",
+        "audio_artifact_sha256": "d303811b8c84619667cd0501342f84ec6cbe69f7aa3856dcf52fabda374c92b8",
+        "question_text_sha256": "ec86c9594af4f97c1a41d05d097bdf197a60eecb5c574f74aa358fe2d0cdb232"
+      }
+    ]
+  },
+  "created_at": "2026-12-09T19:20:36.530254Z",
+  "materialized_at": "2026-12-09T19:20:36.556015Z"
+}

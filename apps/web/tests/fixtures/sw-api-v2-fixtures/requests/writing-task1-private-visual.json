@@ -1,0 +1,15 @@
+{
+  "module": "academic",
+  "task": "task1",
+  "task_subtype": "academic_visual_report",
+  "mode": "daily",
+  "prompt": "The bar chart below shows City Bicycle Trips (trips). Summarise the main features.",
+  "answer": "[synthetic_input; not an accuracy measurement] Overall, the categories show different totals. In the chart, Birch recorded 24 trips, Elm recorded 58 trips, Oak recorded 37 trips, Pine recorded 71 trips.",
+  "consent": {
+    "cloud_text": false,
+    "cloud_image": false
+  },
+  "stimulus_source": "private_upload",
+  "visual_asset_id": "01a25c40-21f1-7b26-8c17-ba953186e3bb",
+  "visual_prompt_transcription_confirmed": true
+}

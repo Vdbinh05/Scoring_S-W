@@ -1,0 +1,291 @@
+{
+  "contract_id": "sw-api-v2",
+  "consumed_be_sha": "e79055183d07f58b9e912204a8acb10ad90c37b4",
+  "parent_be_sha": "c5a763738a28e991667352f194f907ff43bdd1be",
+  "openapi_sha256": "23d0f3627aa564febcb361f9e100c168a1bae0e2acbae2d111591ac9ddaf33fd",
+  "lock_sha256": "119b0e686648536716bf4ea97a5ef49e8d9c6e24dbc73880009bc0cbadb9eb3e",
+  "types_sha256": "46bb0d59f3cb4377cbbd2a00ca307ddab2b102155de1419ceef56795b1ff9f20",
+  "schemas_sha256": "1d265ddd7bfaa4616bc96c86fead577670a0717db54fb3f7084b3301aa60f37e",
+  "paths_count": 34,
+  "operations_count": 43,
+  "negotiated_operations_count": 17,
+  "negotiated_operations": [
+    "GET /api/v2/assessments",
+    "GET /api/v2/assessments/{assessment_id}",
+    "GET /api/v2/assessments/{assessment_id}/disputes",
+    "GET /api/v2/jobs/{job_id}",
+    "GET /api/v2/questions",
+    "GET /api/v2/speaking/audio-artifacts/{audio_artifact_id}",
+    "GET /api/v2/submissions",
+    "GET /api/v2/submissions/{submission_id}",
+    "GET /api/v2/vocabulary",
+    "POST /api/v2/assessments",
+    "POST /api/v2/assessments/{assessment_id}/disputes",
+    "POST /api/v2/jobs/{job_id}/cancel",
+    "POST /api/v2/jobs/{job_id}/retry",
+    "POST /api/v2/privacy/export",
+    "POST /api/v2/speaking/audio-artifacts",
+    "POST /api/v2/speaking/submissions",
+    "POST /api/v2/writing/submissions"
+  ],
+  "operations": [
+    {
+      "method": "POST",
+      "path": "/api/v2/admin/invitations",
+      "operationId": "createAdminInvitationV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/providers",
+      "operationId": "getAdminProvidersV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assessments",
+      "operationId": "listAssessmentsV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/assessments",
+      "operationId": "createAssessmentV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assessments/{assessment_id}",
+      "operationId": "getAssessmentV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assessments/{assessment_id}/disputes",
+      "operationId": "listAssessmentDisputesV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/assessments/{assessment_id}/disputes",
+      "operationId": "createAssessmentDisputeV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/csrf",
+      "operationId": "getCsrfTokenV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/login",
+      "operationId": "loginSessionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auth/logout",
+      "operationId": "logoutSessionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/auth/me",
+      "operationId": "getCurrentSessionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/byok/connections",
+      "operationId": "listByokConnectionsV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/byok/connections",
+      "operationId": "upsertByokConnectionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/byok/connections/{connection_id}",
+      "operationId": "getByokConnectionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/byok/connections/{connection_id}/disconnect",
+      "operationId": "disconnectByokConnectionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/byok/connections/{connection_id}/rotate",
+      "operationId": "rotateByokConnectionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/byok/connections/{connection_id}/verify",
+      "operationId": "verifyByokConnectionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/capabilities",
+      "operationId": "getCapabilitiesV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/jobs/{job_id}",
+      "operationId": "getJobStatusV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/jobs/{job_id}/cancel",
+      "operationId": "cancelJobV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/jobs/{job_id}/retry",
+      "operationId": "retryJobV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/privacy/delete",
+      "operationId": "deleteMyAccountPrivacyV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/privacy/export",
+      "operationId": "exportMyPrivacyDataV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/questions",
+      "operationId": "listQuestionsV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/questions",
+      "operationId": "createCustomQuestionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/questions/{question_id}",
+      "operationId": "getQuestionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/questions/{question_id}",
+      "operationId": "updateCustomQuestionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/questions/{question_id}",
+      "operationId": "deleteCustomQuestionV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/speaking/audio-artifacts",
+      "operationId": "uploadSpeakingAudioArtifactV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/speaking/audio-artifacts/{audio_artifact_id}",
+      "operationId": "getSpeakingAudioArtifactV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/speaking/audio-artifacts/{audio_artifact_id}",
+      "operationId": "deleteSpeakingAudioArtifactV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/speaking/submissions",
+      "operationId": "createSpeakingSubmissionV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/submissions",
+      "operationId": "listSubmissionsV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/submissions/{submission_id}",
+      "operationId": "getSubmissionSnapshotV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me/preferences",
+      "operationId": "getUserPreferencesV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/users/me/preferences",
+      "operationId": "updateUserPreferencesV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/vocabulary",
+      "operationId": "listVocabularyV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/writing/composites",
+      "operationId": "createWritingCompositeV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/writing/composites/{composite_id}",
+      "operationId": "getWritingCompositeV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/writing/submissions",
+      "operationId": "createWritingSubmissionV2",
+      "supportsExtendedProfile": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/writing/visual-assets",
+      "operationId": "uploadWritingVisualAssetV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/writing/visual-assets/{visual_asset_id}",
+      "operationId": "getWritingVisualAssetV2",
+      "supportsExtendedProfile": false
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/writing/visual-assets/{visual_asset_id}",
+      "operationId": "deleteWritingVisualAssetV2",
+      "supportsExtendedProfile": false
+    }
+  ]
+}

@@ -1,0 +1,929 @@
+{
+  "label": "synthetic_input; not an accuracy measurement",
+  "renderer": "Pillow 12.2.0",
+  "images": {
+    "r001": {
+      "id": "r001",
+      "image": "r001.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "sha256": "64c78f2fbed013c4cb2e6f12d2899ffd4265d995e04b8f94bfe443eded190df9",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "b93fb7afa628a1482d425e4b7c2ac4f92335b5961ec3faebbab1a80c91035289",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": [
+        {
+          "category": "Birch",
+          "series": null,
+          "value": 24,
+          "unit": "trips",
+          "label_box": [
+            186,
+            563,
+            253,
+            584
+          ],
+          "value_box": [
+            204,
+            405,
+            236,
+            424
+          ],
+          "mark": [
+            220,
+            442
+          ]
+        },
+        {
+          "category": "Elm",
+          "series": null,
+          "value": 58,
+          "unit": "trips",
+          "label_box": [
+            385,
+            564,
+            432,
+            584
+          ],
+          "value_box": [
+            393,
+            263,
+            425,
+            282
+          ],
+          "mark": [
+            409,
+            300
+          ]
+        },
+        {
+          "category": "Oak",
+          "series": null,
+          "value": 37,
+          "unit": "trips",
+          "label_box": [
+            573,
+            564,
+            623,
+            584
+          ],
+          "value_box": [
+            582,
+            350,
+            614,
+            369
+          ],
+          "mark": [
+            598,
+            387
+          ]
+        },
+        {
+          "category": "Pine",
+          "series": null,
+          "value": 71,
+          "unit": "trips",
+          "label_box": [
+            758,
+            565,
+            815,
+            584
+          ],
+          "value_box": [
+            771,
+            208,
+            803,
+            227
+          ],
+          "mark": [
+            787,
+            245
+          ]
+        }
+      ]
+    },
+    "r002": {
+      "id": "r002",
+      "image": "r002.png",
+      "dimensions": [
+        1050,
+        680
+      ],
+      "sha256": "ea34dbf2ea0c913dca89e1ac39442102675ed8b5ce72cc5ae74d26632a393b62",
+      "stimulus_kind": "line_graph",
+      "decoded_rgba_sha256": "12b53b758d499be42476375bd80ca2144a1874c9500cb631c3928b2b92f5a5e2",
+      "title": "Reservoir Water Levels",
+      "unit": "metres",
+      "facts": [
+        {
+          "category": "2014",
+          "series": null,
+          "value": 28,
+          "unit": "metres",
+          "label_box": [
+            199,
+            602,
+            263,
+            623
+          ],
+          "value_box": [
+            215,
+            414,
+            247,
+            435
+          ],
+          "mark": [
+            231,
+            454
+          ]
+        },
+        {
+          "category": "2017",
+          "series": null,
+          "value": 41,
+          "unit": "metres",
+          "label_box": [
+            411,
+            602,
+            475,
+            623
+          ],
+          "value_box": [
+            427,
+            354,
+            459,
+            375
+          ],
+          "mark": [
+            443,
+            394
+          ]
+        },
+        {
+          "category": "2020",
+          "series": null,
+          "value": 59,
+          "unit": "metres",
+          "label_box": [
+            622,
+            602,
+            686,
+            623
+          ],
+          "value_box": [
+            638,
+            272,
+            670,
+            293
+          ],
+          "mark": [
+            654,
+            312
+          ]
+        },
+        {
+          "category": "2023",
+          "series": null,
+          "value": 46,
+          "unit": "metres",
+          "label_box": [
+            834,
+            602,
+            898,
+            623
+          ],
+          "value_box": [
+            850,
+            331,
+            882,
+            352
+          ],
+          "mark": [
+            866,
+            371
+          ]
+        }
+      ]
+    },
+    "r003": {
+      "id": "r003",
+      "image": "r003.png",
+      "dimensions": [
+        870,
+        540
+      ],
+      "sha256": "b8563a7621808eed026edcaf38012421a747024c0354206b53e992c21aadddf6",
+      "stimulus_kind": "table",
+      "decoded_rgba_sha256": "59f70acc53e2052732ec7de839c229bdeb2fba2c68824a839604e57a04325ee7",
+      "title": "Library Book Loans",
+      "unit": "items",
+      "facts": [
+        {
+          "category": "North",
+          "series": "Spring",
+          "value": 42,
+          "unit": "items",
+          "label_box": [
+            179,
+            238,
+            251,
+            259
+          ],
+          "series_box": [
+            400,
+            159,
+            484,
+            183
+          ],
+          "value_box": [
+            426,
+            240,
+            458,
+            259
+          ]
+        },
+        {
+          "category": "North",
+          "series": "Autumn",
+          "value": 64,
+          "unit": "items",
+          "label_box": [
+            179,
+            238,
+            251,
+            259
+          ],
+          "series_box": [
+            618,
+            159,
+            719,
+            178
+          ],
+          "value_box": [
+            653,
+            240,
+            685,
+            259
+          ]
+        },
+        {
+          "category": "South",
+          "series": "Spring",
+          "value": 36,
+          "unit": "items",
+          "label_box": [
+            177,
+            319,
+            252,
+            340
+          ],
+          "series_box": [
+            400,
+            159,
+            484,
+            183
+          ],
+          "value_box": [
+            426,
+            321,
+            458,
+            340
+          ]
+        },
+        {
+          "category": "South",
+          "series": "Autumn",
+          "value": 83,
+          "unit": "items",
+          "label_box": [
+            177,
+            319,
+            252,
+            340
+          ],
+          "series_box": [
+            618,
+            159,
+            719,
+            178
+          ],
+          "value_box": [
+            653,
+            321,
+            685,
+            340
+          ]
+        },
+        {
+          "category": "East",
+          "series": "Spring",
+          "value": 55,
+          "unit": "items",
+          "label_box": [
+            188,
+            402,
+            242,
+            421
+          ],
+          "series_box": [
+            400,
+            159,
+            484,
+            183
+          ],
+          "value_box": [
+            426,
+            402,
+            458,
+            421
+          ]
+        },
+        {
+          "category": "East",
+          "series": "Autumn",
+          "value": 29,
+          "unit": "items",
+          "label_box": [
+            188,
+            402,
+            242,
+            421
+          ],
+          "series_box": [
+            618,
+            159,
+            719,
+            178
+          ],
+          "value_box": [
+            653,
+            402,
+            685,
+            421
+          ]
+        }
+      ]
+    },
+    "r004": {
+      "id": "r004",
+      "image": "r004.png",
+      "dimensions": [
+        1100,
+        650
+      ],
+      "sha256": "1cebbe281931762b6dea1230365ec56c5255694975709c293d80224619df8dfa",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "4f50b5dd0af1dd4d8e2454004caf66225b36e6c146b49657569886b7b9ea15cd",
+      "title": "Weekend Museum Visits",
+      "unit": "visits",
+      "facts": [
+        {
+          "category": "Gallery",
+          "series": null,
+          "value": 46,
+          "unit": "visits",
+          "label_box": [
+            226,
+            572,
+            324,
+            599
+          ],
+          "value_box": [
+            259,
+            315,
+            291,
+            336
+          ],
+          "mark": [
+            275,
+            355
+          ]
+        },
+        {
+          "category": "Garden",
+          "series": null,
+          "value": 81,
+          "unit": "visits",
+          "label_box": [
+            522,
+            572,
+            624,
+            593
+          ],
+          "value_box": [
+            557,
+            165,
+            589,
+            186
+          ],
+          "mark": [
+            573,
+            205
+          ]
+        },
+        {
+          "category": "Pavilion",
+          "series": null,
+          "value": 62,
+          "unit": "visits",
+          "label_box": [
+            817,
+            572,
+            928,
+            593
+          ],
+          "value_box": [
+            857,
+            247,
+            889,
+            268
+          ],
+          "mark": [
+            873,
+            287
+          ]
+        }
+      ]
+    },
+    "r005": {
+      "id": "r005",
+      "image": "r005.png",
+      "dimensions": [
+        900,
+        600
+      ],
+      "sha256": "ae2e3868a19c3d8ee06071b40a53238e1c98af087202ffe7b65f4491274f6011",
+      "stimulus_kind": "line_graph",
+      "decoded_rgba_sha256": "edcfa48ec8a24916ac16b06ab592afd1abc833ab8ffb7fa579660b7baefdfeb9",
+      "title": "Market Bread Sales",
+      "unit": "loaves",
+      "facts": [
+        {
+          "category": "2018",
+          "series": null,
+          "value": 74,
+          "unit": "loaves",
+          "label_box": [
+            180,
+            525,
+            244,
+            544
+          ],
+          "value_box": [
+            196,
+            185,
+            228,
+            204
+          ],
+          "mark": [
+            212,
+            222
+          ]
+        },
+        {
+          "category": "2020",
+          "series": null,
+          "value": 28,
+          "unit": "loaves",
+          "label_box": [
+            354,
+            525,
+            418,
+            544
+          ],
+          "value_box": [
+            370,
+            359,
+            402,
+            378
+          ],
+          "mark": [
+            386,
+            396
+          ]
+        },
+        {
+          "category": "2022",
+          "series": null,
+          "value": 45,
+          "unit": "loaves",
+          "label_box": [
+            529,
+            525,
+            593,
+            544
+          ],
+          "value_box": [
+            545,
+            295,
+            577,
+            314
+          ],
+          "mark": [
+            561,
+            332
+          ]
+        },
+        {
+          "category": "2024",
+          "series": null,
+          "value": 69,
+          "unit": "loaves",
+          "label_box": [
+            703,
+            525,
+            767,
+            544
+          ],
+          "value_box": [
+            719,
+            204,
+            751,
+            223
+          ],
+          "mark": [
+            735,
+            241
+          ]
+        }
+      ]
+    },
+    "r006": {
+      "id": "r006",
+      "image": "r006.png",
+      "dimensions": [
+        1010,
+        575
+      ],
+      "sha256": "69e7ceeedca7811bd31541a0f7f1862bdb98e841d5a199f3d112d8c28c551566",
+      "stimulus_kind": "table",
+      "decoded_rgba_sha256": "5693bdf382b458dd4e46e64062ae9178693c19106f392440792b46bacd5daa85",
+      "title": "Community Garden Harvests",
+      "unit": "kilograms",
+      "facts": [
+        {
+          "category": "Beans",
+          "series": "June",
+          "value": 24,
+          "unit": "kilograms",
+          "label_box": [
+            195,
+            251,
+            282,
+            272
+          ],
+          "series_box": [
+            479,
+            161,
+            547,
+            182
+          ],
+          "value_box": [
+            497,
+            251,
+            529,
+            272
+          ]
+        },
+        {
+          "category": "Beans",
+          "series": "July",
+          "value": 39,
+          "unit": "kilograms",
+          "label_box": [
+            195,
+            251,
+            282,
+            272
+          ],
+          "series_box": [
+            758,
+            161,
+            816,
+            188
+          ],
+          "value_box": [
+            771,
+            251,
+            803,
+            272
+          ]
+        },
+        {
+          "category": "Onions",
+          "series": "June",
+          "value": 66,
+          "unit": "kilograms",
+          "label_box": [
+            188,
+            341,
+            289,
+            362
+          ],
+          "series_box": [
+            479,
+            161,
+            547,
+            182
+          ],
+          "value_box": [
+            497,
+            341,
+            529,
+            362
+          ]
+        },
+        {
+          "category": "Onions",
+          "series": "July",
+          "value": 81,
+          "unit": "kilograms",
+          "label_box": [
+            188,
+            341,
+            289,
+            362
+          ],
+          "series_box": [
+            758,
+            161,
+            816,
+            188
+          ],
+          "value_box": [
+            771,
+            341,
+            803,
+            362
+          ]
+        },
+        {
+          "category": "Carrots",
+          "series": "June",
+          "value": 92,
+          "unit": "kilograms",
+          "label_box": [
+            187,
+            431,
+            290,
+            452
+          ],
+          "series_box": [
+            479,
+            161,
+            547,
+            182
+          ],
+          "value_box": [
+            497,
+            431,
+            529,
+            452
+          ]
+        },
+        {
+          "category": "Carrots",
+          "series": "July",
+          "value": 74,
+          "unit": "kilograms",
+          "label_box": [
+            187,
+            431,
+            290,
+            452
+          ],
+          "series_box": [
+            758,
+            161,
+            816,
+            188
+          ],
+          "value_box": [
+            771,
+            431,
+            803,
+            452
+          ]
+        }
+      ]
+    },
+    "r007": {
+      "id": "r007",
+      "image": "r007.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "sha256": "7b0de797c8dcd17c9c3d664fb68f2e70e657c94b003f923ffa8ddc304ecd9214",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "c8299197496ac6c6d8de958d5fbdfda2ca6f2f4cca095b1ae0f266dd6285ab3c",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r008": {
+      "id": "r008",
+      "image": "r008.png",
+      "dimensions": [
+        1050,
+        680
+      ],
+      "sha256": "6fda79bb22819e114b87d8204c3a108a21203950ed26ee8e52682e08c0681e19",
+      "stimulus_kind": "line_graph",
+      "decoded_rgba_sha256": "303394ddacee5c6558ed1e1f2e79d9624f7fe93e19ff20e655aea10f6e3f7630",
+      "title": "Reservoir Water Levels",
+      "unit": "metres",
+      "facts": []
+    },
+    "r009": {
+      "id": "r009",
+      "image": "r009.png",
+      "dimensions": [
+        420,
+        640
+      ],
+      "sha256": "d80d82eb2a0afc6e20c18e800dd4072da68fb799fa04060ecc292959e0d93c31",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "b52d21bc95322fb2787b7741adc984112a8e35712612c6cc105731a9aed0543d",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r010": {
+      "id": "r010",
+      "image": "r010.png",
+      "dimensions": [
+        900,
+        600
+      ],
+      "sha256": "3759c825b9fa2e505f057e3710832522fe156b19921eba997e37203623b72932",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "095513d90f4635f03194f38ee961f7703b42400ee685ae7b84a9b6c3b687cde8",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r011": {
+      "id": "r011",
+      "image": "r011.png",
+      "dimensions": [
+        900,
+        600
+      ],
+      "sha256": "f9809bd00c4e561a47d0aa7dfafd94afdd27d41ed673bf2be9aa5a1195de6ce5",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "942dcd30f2ceecbf66b0b4145766842effa6297be9815d41a0a2101c6267c165",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r012": {
+      "id": "r012",
+      "image": "r012.png",
+      "dimensions": [
+        900,
+        600
+      ],
+      "sha256": "7e1519980f04b7a94bab0d0c4fa116bedc42880277e4ff28f52aaf6f81a2d876",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "00614c086fa8e5355e04094f2e048c53ce8c5d6a38726f75469989fb561d9c37",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r013": {
+      "id": "r013",
+      "image": "r013.png",
+      "dimensions": [
+        900,
+        600
+      ],
+      "sha256": "052f5bf4222cc783da8ac2613a2b0e58b9d029581f5ed51fcf4e540761f9b102",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "fb3b0ac8381940520c5d4c31e91a8b0d0ea13af6c33d5562f80a246d95bea9de",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    },
+    "r014": {
+      "id": "r014",
+      "image": "r014.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "sha256": "f9a40afbd1c48fa4382c1b45c8b70fc7ce143baffd5363f51cfa6da2d3f8bb32",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "49a68540576bd74a876aa6391ff8ee55ad8a6c8b979eb3c8f342c7d6a8c2b08c",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": [
+        {
+          "category": "Birch",
+          "series": null,
+          "value": 54,
+          "unit": "trips",
+          "label_box": [
+            186,
+            563,
+            253,
+            584
+          ],
+          "value_box": [
+            204,
+            279,
+            236,
+            298
+          ],
+          "mark": [
+            220,
+            316
+          ]
+        },
+        {
+          "category": "Elm",
+          "series": null,
+          "value": 68,
+          "unit": "trips",
+          "label_box": [
+            385,
+            564,
+            432,
+            584
+          ],
+          "value_box": [
+            393,
+            221,
+            425,
+            240
+          ],
+          "mark": [
+            409,
+            258
+          ]
+        },
+        {
+          "category": "Oak",
+          "series": null,
+          "value": 47,
+          "unit": "trips",
+          "label_box": [
+            573,
+            564,
+            623,
+            584
+          ],
+          "value_box": [
+            582,
+            309,
+            614,
+            328
+          ],
+          "mark": [
+            598,
+            346
+          ]
+        },
+        {
+          "category": "Pine",
+          "series": null,
+          "value": 82,
+          "unit": "trips",
+          "label_box": [
+            758,
+            565,
+            815,
+            584
+          ],
+          "value_box": [
+            771,
+            162,
+            803,
+            181
+          ],
+          "mark": [
+            787,
+            199
+          ]
+        }
+      ]
+    },
+    "r015": {
+      "id": "r015",
+      "image": "r015.png",
+      "dimensions": [
+        920,
+        620
+      ],
+      "sha256": "a7635c6bc1d0fbbb321f24f55e8e87e158992a322329cc12e5ba22b9e860973b",
+      "stimulus_kind": "bar_chart",
+      "decoded_rgba_sha256": "8c57371b3632dc2481d8c22f8ae46c9e71110bf6f5030720841df124cc46fd39",
+      "title": "City Bicycle Trips",
+      "unit": "trips",
+      "facts": []
+    }
+  }
+}

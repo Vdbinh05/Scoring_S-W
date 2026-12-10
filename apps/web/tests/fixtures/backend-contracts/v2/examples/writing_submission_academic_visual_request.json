@@ -1,0 +1,18 @@
+{
+  "module": "academic",
+  "task": "task1",
+  "task_subtype": "academic_visual_report",
+  "mode": "daily",
+  "prompt_id": "acad-solar-bar-2018-2024-v1",
+  "prompt_version": "v1",
+  "prompt": "[synthetic_input; not an accuracy measurement] The bar chart compares household solar adoption (%) in three regions in 2018, 2021, and 2024.",
+  "answer": "[synthetic_input; not an accuracy measurement]\r\nOverall, solar adoption climbed steadily across all three regions.\r\n📊 Tỷ lệ điện mặt trời expanded most noticeably, as Central Valley rose from 18% in 2018 to 44% in 2024.\r\nWhereas Highland Basin remained below 15%, North Coast more than tripled its share.",
+  "stimulus_source": "approved_dataset",
+  "session_id": "sess-writing-full-01",
+  "consent": {
+    "cloud_text": false,
+    "cloud_image": false
+  },
+  "locale": "vi",
+  "approved_stimulus_id": "acad-solar-bar-2018-2024-v1"
+}

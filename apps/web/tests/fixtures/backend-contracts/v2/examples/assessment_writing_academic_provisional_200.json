@@ -1,0 +1,111 @@
+{
+  "assessment_id": "0193a5f1-1111-7000-8000-111111111111",
+  "submission_id": "0193a5f1-0001-7000-8000-000000000001",
+  "skill": "writing",
+  "task": "task1",
+  "module": "academic",
+  "mode": "daily",
+  "quality": "provisional",
+  "overall_estimate": 6.5,
+  "is_four_skill_ielts_overall": false,
+  "criteria": [
+    {
+      "code": "TA",
+      "band": 6.5,
+      "rationale": "Selects and reports key regional trends accurately from grounded chart data.",
+      "rationale_vi": "Chọn lọc và báo cáo đúng xu hướng chính từ dữ liệu biểu đồ nguồn."
+    },
+    {
+      "code": "CC",
+      "band": 6.5,
+      "rationale": "Clear overview followed by logical regional comparisons.",
+      "rationale_vi": "Có câu tổng quan rõ và so sánh logic giữa các vùng."
+    },
+    {
+      "code": "LR",
+      "band": 6.5,
+      "rationale": "Accurate trend and proportion vocabulary.",
+      "rationale_vi": "Từ vựng mô tả xu hướng và tỷ lệ chính xác."
+    },
+    {
+      "code": "GRA",
+      "band": 6.5,
+      "rationale": "Controlled comparative and subordinate clauses.",
+      "rationale_vi": "Kiểm soát tốt mệnh đề so sánh và phụ thuộc."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-ta-1",
+      "kind": "text",
+      "criterion": "TA",
+      "quote": "Central Valley rose from 18% in 2018 to 44% in 2024",
+      "start": 176,
+      "end": 227,
+      "comment": "Grounded against Central Valley 18% -> 44% source series."
+    },
+    {
+      "id": "ev-cc-1",
+      "kind": "text",
+      "criterion": "CC",
+      "quote": "Overall, solar adoption climbed steadily across all three regions",
+      "start": 48,
+      "end": 113,
+      "comment": "Clear macro overview."
+    },
+    {
+      "id": "ev-lr-1",
+      "kind": "text",
+      "criterion": "LR",
+      "quote": "📊 Tỷ lệ điện mặt trời expanded most noticeably",
+      "start": 116,
+      "end": 171,
+      "comment": "Preserves non-BMP emoji + NFD Vietnamese code points."
+    },
+    {
+      "id": "ev-gra-1",
+      "kind": "text",
+      "criterion": "GRA",
+      "quote": "Whereas Highland Basin remained below 15%, North Coast more than tripled its share.",
+      "start": 230,
+      "end": 313,
+      "comment": "Contrastive subordinate structure."
+    }
+  ],
+  "speaking_transcript": null,
+  "visual_grounding": {
+    "stimulus_source": "approved_dataset",
+    "visual_asset_id": null,
+    "approved_stimulus_id": "acad-solar-bar-2018-2024-v1",
+    "grounding_status": "grounded",
+    "extraction_provenance": "approved_dataset:acad-solar-bar-2018-2024-v1; synthetic_input; not an accuracy measurement",
+    "verified_facts_count": 3
+  },
+  "limitations": [
+    {
+      "code": "single_task_scope_only",
+      "message": "overall_estimate reflects only this single Writing Task 1 submission and is NEVER an official 4-skill IELTS Overall Band Score.",
+      "message_vi": "overall_estimate chỉ áp dụng cho riêng bài Writing Task 1 này, tuyệt đối KHÔNG phải điểm IELTS Overall 4 kỹ năng."
+    },
+    {
+      "code": "provisional_uncalibrated_estimate",
+      "message": "Score is uncalibrated against a verified human-graded IELTS cohort.",
+      "message_vi": "Điểm ước lượng chưa được hiệu chuẩn trên tập dữ liệu giám khảo người thật."
+    }
+  ],
+  "versions": {
+    "rubric": "sw-rubric-v1",
+    "protocol": "sw-blind-protocol-v1",
+    "model": "deterministic-synthetic-stub-v1",
+    "calibration": null
+  },
+  "model_runs": [
+    {
+      "role": "primary",
+      "provider_id": "deterministic-synthetic-stub",
+      "model_version": "deterministic-synthetic-stub-v1"
+    }
+  ],
+  "created_at": "2026-12-08T12:01:01Z",
+  "materialized_at": "2026-12-08T12:01:02Z"
+}

@@ -1,12 +1,10 @@
-'use client';
+import React, { Suspense } from 'react';
+import { WritingSplitEditorView } from '@/features/writing/WritingViews';
 
-import React from 'react';
-import { WritingDesk } from '@/components/WritingDesk';
-
-export default function WritingTask2Page() {
+export default function Page() {
   return (
-    <div data-testid="writing-task2-page">
-      <WritingDesk fixedTask="task2" />
-    </div>
+    <Suspense fallback={null}>
+      <WritingSplitEditorView />
+    </Suspense>
   );
 }
